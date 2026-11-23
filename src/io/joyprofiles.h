@@ -72,7 +72,8 @@ public:
 	static const t_joy_profile* find(const std::string& joyName);
 
 	/* Indice SDL del boton logico 'logical' en ese mando: el del perfil si lo hay
-	 * (-1 si el mando no tiene ese boton), y si no, el de siempre (sdlBtnOf). */
+	 * (-1 si el mando no tiene ese boton), y si no, el de siempre (sdlBtnOf),
+	 * salvo L2/R2 en Windows, que sin perfil son el eje de los gatillos (-1). */
 	static int sdlBtnOfLogical(const std::string& joyName, int logical);
 
 	/* true si el perfil dice que L2 o R2 son botones.  Entonces el eje 2 de
@@ -82,7 +83,8 @@ public:
 
 	/* Texto del boton SDL 'sdlBtn' de ese mando, de 'maxLen' caracteres como
 	 * mucho (0 = sin limite): la etiqueta del perfil; sin perfil, la tabla del
-	 * mando de Xbox (SDL_BTN_TO_XBOX) si el mando es de Xbox; si no, el numero. */
+	 * mando de Xbox (SDL_BTN_TO_XBOX) si el mando es XInput (su nombre lleva
+	 * "Xbox" o "XINPUT"); si no, el numero. */
 	static std::string buttonText(const std::string& joyName, int sdlBtn, std::size_t maxLen);
 
 	/* Numeracion de ejes del mando -> numeracion de la plataforma.

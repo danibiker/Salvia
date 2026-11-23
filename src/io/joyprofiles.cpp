@@ -282,6 +282,14 @@ int JoyProfiles::sdlBtnOfLogical(const std::string& joyName, int logical) {
 	if (p != NULL && logical >= 0 && logical < JOYPROF_LOGICAL) {
 		return p->btnOfLogical[logical];
 	}
+#ifndef _XBOX
+	/* Sin perfil, en Windows los gatillos no son botones: en un mando XInput son
+	 * el eje 2, los gatillos combinados (configurableSdlAxis). sdlBtnOf daria los
+	 * botones 10 y 11, que son los gatillos en la 360 pero en Windows son otra
+	 * cosa: un mando de Xbox Series por Bluetooth dice tener 16 botones, y L2/R2
+	 * salian atados a los botones 10 y 11 en vez de al eje. */
+	if (logical == JOYPROF_LOGICAL_L2 || logical == JOYPROF_LOGICAL_R2) return -1;
+#endif
 	return sdlBtnOf(logical);
 }
 
@@ -350,9 +358,13 @@ std::string JoyProfiles::buttonText(const std::string& joyName, int sdlBtn, std:
 	}
 
 #ifndef _XBOX
-	/* Sin perfil, la tabla de nombres solo vale para un mando de Xbox: es la
-	 * numeracion de XInput tal como llega por WinMM. */
-	if (normalize(joyName).find("xbox") == std::string::npos) {
+	/* Sin perfil, la tabla de nombres solo vale para un mando XInput: es su
+	 * numeracion tal como llega por WinMM. Se reconoce por el nombre, que lleva
+	 * "Xbox" o, por Bluetooth, "XINPUT" (en Windows en castellano, un mando de
+	 * Xbox Series se llama "Dispositivo de entrada Bluetooth de bajo consumo
+	 * compatible con XINPUT"). */
+	const std::string n = normalize(joyName);
+	if (n.find("xbox") == std::string::npos && n.find("xinput") == std::string::npos) {
 		return Constant::intToString(sdlBtn);
 	}
 #endif

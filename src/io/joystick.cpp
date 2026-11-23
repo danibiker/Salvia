@@ -565,6 +565,11 @@ std::string Joystick::saveButtonsConfig(std::string ruta, bool hotkeysAndFronten
 	if (hotkeysAndFrontend){
 		fileConfigJoystick.push_back(""); // Linea en blanco
 		fileConfigJoystick.push_back("[HOTKEYS]");
+		/* Estas dos secciones son del mando del puerto 0 y no llevaban su nombre: al
+		 * cargarlas con otro mando enchufado se aplicaban sus numeros de boton tal
+		 * cual (ver el name= de [HOTKEYS] en loadButtonsRetro). */
+		if (!inputs.physicalNames[0].empty())
+			fileConfigJoystick.push_back("name=" + inputs.physicalNames[0]);
 		std::string btns = "btns=";
 		for (int i = 0; i < MAX_SDL_BUTTONS; i++)
 			btns += Constant::intToString(inputs.mapperHotkeys.sdlToBtn[0][i]) + (i < MAX_SDL_BUTTONS - 1 ? "," : "");
@@ -582,6 +587,8 @@ std::string Joystick::saveButtonsConfig(std::string ruta, bool hotkeysAndFronten
 
 		fileConfigJoystick.push_back(""); // Linea en blanco
 		fileConfigJoystick.push_back("[FRONTEND]");
+		if (!inputs.physicalNames[0].empty())
+			fileConfigJoystick.push_back("name=" + inputs.physicalNames[0]);
 		btns = "btns=";
 		for (int i = 0; i < MAX_SDL_BUTTONS; i++)
 			btns += Constant::intToString(inputs.mapperFrontend.sdlToBtn[0][i]) + (i < MAX_SDL_BUTTONS - 1 ? "," : "");
@@ -642,6 +649,8 @@ bool Joystick::loadButtonsRetro(std::string ruta) {
      * resuelven al final, cuando ya se conocen todos los perfiles del fichero. */
     std::map<int, std::string> asignaciones;
     std::string currentSection = "";
+    /* [HOTKEYS]/[FRONTEND] guardadas con otro mando (ver su name=) */
+    bool seccionDeOtroMando = false;
     std::string currentProfileName = "";
 
 	FileList::cargarVector(ruta, lineas);
@@ -656,6 +665,7 @@ bool Joystick::loadButtonsRetro(std::string ruta) {
         // Cambio de seccion
         if (line[0] == '[' && line[line.size() - 1] == ']') {
             currentSection = line;
+            seccionDeOtroMando = false;
             continue;
         }
 	
@@ -713,6 +723,22 @@ bool Joystick::loadButtonsRetro(std::string ruta) {
                 asignaciones[p] = line.substr(eqPos + 1);
             }
         } else if (currentSection == "[HOTKEYS]" || currentSection == "[FRONTEND]") {
+            /* name= dice con que mando se guardo la seccion (va antes que el resto).
+             * En Windows, con otro mando en el puerto 0, sus numeros de boton no
+             * significan lo mismo y se quedan los defaults de este (los de su perfil,
+             * o los del mando de Xbox). Sin name= (ficheros anteriores) se aplica
+             * como siempre. En la 360 todos los mandos son el mismo. */
+            if (line.find("name=") == 0) {
+                #ifndef _XBOX
+                const std::string nombre = line.substr(5);
+                seccionDeOtroMando = !inputs.physicalNames[0].empty() && nombre != inputs.physicalNames[0];
+                if (seccionDeOtroMando)
+                    LOG_DEBUG("loadButtonsRetro: %s es de '%s' y en el puerto 0 hay '%s': se quedan los defaults",
+                        currentSection.c_str(), nombre.c_str(), inputs.physicalNames[0].c_str());
+                #endif
+                continue;
+            }
+            if (seccionDeOtroMando) continue;
             auto& targetMapper = (currentSection == "[HOTKEYS]") ? inputs.mapperHotkeys : inputs.mapperFrontend;
             if (line.find("btns=") == 0) {
                 std::vector<int> v = Constant::splitInt(line.substr(5), ',');
@@ -787,14 +813,22 @@ bool Joystick::loadButtonsRetro(std::string ruta) {
 			std::map<int, std::string>::iterator itAsig = asignaciones.find(p);
 			if (itAsig != asignaciones.end() && profiles.count(itAsig->second)) {
 				/* El perfil asignado puede ser de OTRO mando: el fichero se guardo con
-				 * otro enchufado. Si este mando tiene perfil en la base de datos
-				 * (io/joyprofiles.h), sus defaults ya son correctos y el mapeo del otro
-				 * no, porque los numeros de boton no significan lo mismo en los dos.
+				 * otro enchufado. En Windows los numeros de boton y de eje no significan
+				 * lo mismo en dos mandos distintos, asi que el mapeo de otro no sirve:
+				 * mejor los defaults de este (su perfil de io/joyprofiles.h, o los del
+				 * mando de Xbox, que es lo que da cualquier mando XInput). Antes solo se
+				 * hacia si el mando tenia perfil, y un mando de Xbox Series por
+				 * Bluetooth, que no lo tiene, cargaba el mapeo del Logitech.
 				 * "Nombre(1)" si es de este mando (dos iguales con mapeos distintos, ver
-				 * saveButtonsConfig) y se aplica. */
+				 * saveButtonsConfig) y se aplica. En la 360 todos los mandos son el
+				 * mismo (XInput con la numeracion fija de la consola) y siempre vale. */
 				const std::string &asignado = itAsig->second;
-				const bool deEsteMando = !fisico.empty() && asignado.compare(0, fisico.size(), fisico) == 0;
-				if (!deEsteMando && !fisico.empty() && JoyProfiles::find(fisico) != NULL) {
+				#ifdef _XBOX
+				const bool deOtroMando = false;
+				#else
+				const bool deOtroMando = !fisico.empty() && asignado.compare(0, fisico.size(), fisico) != 0;
+				#endif
+				if (deOtroMando) {
 					LOG_DEBUG("loadButtonsRetro: puerto %d ('%s'): el perfil '%s' es de otro mando, se quedan los defaults del suyo",
 						p, fisico.c_str(), asignado.c_str());
 				} else {
@@ -1137,7 +1171,16 @@ bool Joystick::pollKeys(int gameStatus){
 				 * FRONTEND_BTN_VAL) y sin esto no llegaban a axis_state con "Analog pad"
 				 * apagado, que es el caso normal. En la 360 combinedAxis es siempre false
 				 * (alli los gatillos son botones), asi que no cambia nada. */
-				const bool isPadInput = combinedAxis || (gameStatus != EMU_STARTED && inputs.frontAxisAsPad);
+				/* Un eje atado a L2/R2 del core tambien se digitaliza en el juego: son
+				 * los gatillos analogicos asignados a un eje en el menu del mando
+				 * (updateAxis), y getCoreAxis los lee de axis_state. Solo L2/R2: los
+				 * 'axis=' que traen los .joy antiguos para las direcciones del stick
+				 * (el viejo stick como cruceta) siguen sin hacer nada. */
+				const int axDstNeg = inputs.mapperCore.sdlToAxis[p][axis << 1];
+				const int axDstPos = inputs.mapperCore.sdlToAxis[p][(axis << 1) | 1];
+				const bool gatilloCore = axDstNeg == RETRO_DEVICE_ID_JOYPAD_L2 || axDstNeg == RETRO_DEVICE_ID_JOYPAD_R2
+				                      || axDstPos == RETRO_DEVICE_ID_JOYPAD_L2 || axDstPos == RETRO_DEVICE_ID_JOYPAD_R2;
+				const bool isPadInput = combinedAxis || gatilloCore || (gameStatus != EMU_STARTED && inputs.frontAxisAsPad);
 
                 {
 					int32_t raw = event.jaxis.value;

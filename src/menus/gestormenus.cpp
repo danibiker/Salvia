@@ -2515,7 +2515,16 @@ void GestorMenus::updateAxis(const SDL_Event &event){
 					/* Los gatillos son la excepcion: no son un boton en las dos plataformas
 					 * (en Windows son las dos mitades del eje 2), asi que esta es la unica
 					 * via de asignacion que les queda viva. */
-					if (k->btn == JOY_AXIS_L2 || k->btn == JOY_AXIS_R2) {
+					/* Los ids van en el espacio de cada mapper: en el del frontend los
+					 * gatillos son JOY_AXIS_L2/R2, y en el del core los botones L2/R2 de
+					 * la RetroPad. Antes solo se miraba el del frontend, y en el menu del
+					 * mando un gatillo analogico no se podia asignar: se ignoraba el eje
+					 * y la espera acababa por tiempo. */
+					const bool esMapperCore = (k->joyMapper == &k->joyInputs->mapperCore);
+					const bool esGatillo = esMapperCore
+						? (k->btn == RETRO_DEVICE_ID_JOYPAD_L2 || k->btn == RETRO_DEVICE_ID_JOYPAD_R2)
+						: (k->btn == JOY_AXIS_L2 || k->btn == JOY_AXIS_R2);
+					if (esGatillo) {
 						k->tipoKey = KEY_JOY_AXIS;
 						k->description = TipoKeyStr[k->tipoKey];
 						/* assignValue solo limpia dentro de su propia tabla, asi que hay que
