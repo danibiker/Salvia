@@ -61,6 +61,7 @@ Joystick::Joystick(){
 			axisCanon[p][a] = a;
 			axisReach[p][a] = false;
 		}
+		dpadIsAxis[p] = false;
 	}
 	infoButtonsDirty = true;
 }
@@ -148,6 +149,22 @@ bool Joystick::init_all_joysticks() {
 				}
 				if (traducido)
 					LOG_INFO("Joystick %d: ejes traducidos segun su perfil:%s", joyId, traza.c_str());
+			}
+			/* Mando que entrega la cruceta como ejes: lo dice su perfil, o, sin
+			 * perfil, que no tenga hat y si dos ejes (los mandos de NES/SNES por USB
+			 * baratos). Los defaults del core la convierten en cruceta y los menus
+			 * la leen aunque "Analog pad" este apagado. */
+			{
+				const t_joy_profile *prof = JoyProfiles::find(inputs.physicalNames[joyId]);
+				if (prof != NULL) {
+					dpadIsAxis[joyId] = !prof->dpadHat && (prof->dpadAxis[0] >= 0 || prof->dpadAxis[1] >= 0
+						|| prof->dpadAxis[2] >= 0 || prof->dpadAxis[3] >= 0);
+				} else {
+					dpadIsAxis[joyId] = SDL_JoystickNumHats(g_joysticks[joyId]) == 0
+						&& SDL_JoystickNumAxes(g_joysticks[joyId]) >= 2;
+				}
+				if (dpadIsAxis[joyId])
+					LOG_INFO("Joystick %d: la cruceta llega como ejes", joyId);
 			}
 			configMapperFrontend(inputs.mapperFrontend, joyId);
 			//Setting mappers for the core's emulator
@@ -255,10 +272,10 @@ void Joystick::configMapperRetro(t_joy_mapper& mapper, int joyId){
 		mapper.setBtnFromSdl(joyId, sdlBtn, configurablePortButtons[logical]);
 	}
 
-	/* Mando que entrega la cruceta como ejes (su perfil trae input_up_axis y no
-	 * h0up): no tiene hat, pero la cruceta del core se ata igual a las posiciones
-	 * de hat, que encienden sus direcciones de eje (ver el final de la funcion). */
-	const bool dpadPorEjes = (prof != NULL && !prof->dpadHat);
+	/* Mando que entrega la cruceta como ejes (dpadIsAxis, ver init_all_joysticks):
+	 * no tiene hat, pero la cruceta del core se ata igual a las posiciones de hat,
+	 * que encienden sus direcciones de eje (ver el final de la funcion). */
+	const bool dpadPorEjes = dpadIsAxis[joyId];
 
 	if (nhats >= 1 || dpadPorEjes){
 		for (int hatDir = 0; hatDir < hatsDirections; hatDir++){
@@ -294,7 +311,10 @@ void Joystick::configMapperRetro(t_joy_mapper& mapper, int joyId){
 	if (dpadPorEjes){
 		static const int hatOfDir[4] = { SDL_HAT_UP, SDL_HAT_DOWN, SDL_HAT_LEFT, SDL_HAT_RIGHT };
 		for (int d = 0; d < 4; d++){
-			const int virt = prof->dpadAxis[d];
+			/* Sin perfil, la de un mando sin hat va en los ejes 0 y 1:
+			 * arriba -1, abajo +1, izquierda -0, derecha +0 */
+			static const int dpadSinPerfil[4] = { 2, 3, 0, 1 };
+			const int virt = prof != NULL ? prof->dpadAxis[d] : dpadSinPerfil[d];
 			if (virt < 0 || virt > 3) continue;
 			/* virt va en la numeracion del mando; la del resto del codigo es la
 			 * de la plataforma (ver remapAxisEvent) */
@@ -1180,7 +1200,12 @@ bool Joystick::pollKeys(int gameStatus){
 				const int axDstPos = inputs.mapperCore.sdlToAxis[p][(axis << 1) | 1];
 				const bool gatilloCore = axDstNeg == RETRO_DEVICE_ID_JOYPAD_L2 || axDstNeg == RETRO_DEVICE_ID_JOYPAD_R2
 				                      || axDstPos == RETRO_DEVICE_ID_JOYPAD_L2 || axDstPos == RETRO_DEVICE_ID_JOYPAD_R2;
-				const bool isPadInput = combinedAxis || gatilloCore || (gameStatus != EMU_STARTED && inputs.frontAxisAsPad);
+				/* Mando con la cruceta en los ejes 0 y 1 (dpadIsAxis): en los menus esos
+				 * dos ejes son la cruceta aunque "Analog pad" este apagado, o no habria
+				 * forma de moverse por ellos. */
+				const bool crucetaEnMenu = dpadIsAxis[p] && axis < 2;
+				const bool isPadInput = combinedAxis || gatilloCore
+					|| (gameStatus != EMU_STARTED && (inputs.frontAxisAsPad || crucetaEnMenu));
 
                 {
 					int32_t raw = event.jaxis.value;

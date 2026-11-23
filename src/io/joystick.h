@@ -247,6 +247,8 @@ class Joystick{
 		 * init_all_joysticks con el perfil del mando (io/joyprofiles.h). */
 		int  axisCanon[MAX_PLAYERS][MAX_ANALOG_AXIS];
 		bool axisReach[MAX_PLAYERS][MAX_ANALOG_AXIS];
+		/* El mando entrega la cruceta como ejes (0 y 1) y no como hat */
+		bool dpadIsAxis[MAX_PLAYERS];
 
 		/* Estado del habilitador de hotkeys oculto (ver hotkeyEnablerToCore) */
 		static const uint32_t HK_PULSO_MS     = 100; //duracion del toque sintetico
