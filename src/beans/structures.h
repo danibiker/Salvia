@@ -542,7 +542,7 @@ static const int deadzoneValues[DEADZONE_STEPS] = {
 	1000, 2000, 5000, 10000, 15000, 20000, 25000
 };
 /* Indice del 5000 */
-#define DEADZONE_DEFAULT_IDX 2
+#define DEADZONE_DEFAULT_IDX 4
 
 struct t_joy_mapper{
 	/* SDL -> destino: indexadas por lo que entrega el mando */

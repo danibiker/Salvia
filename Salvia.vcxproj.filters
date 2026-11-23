@@ -131,6 +131,9 @@
     <ClCompile Include="src\io\joystick.cpp">
       <Filter>Source Files\io</Filter>
     </ClCompile>
+    <ClCompile Include="src\io\joyprofiles.cpp">
+      <Filter>Source Files\io</Filter>
+    </ClCompile>
     <ClCompile Include="src\io\dirutil.cpp">
       <Filter>Source Files\io</Filter>
     </ClCompile>
@@ -296,6 +299,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="src\io\joystick.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="src\io\joyprofiles.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="src\io\sync.h">

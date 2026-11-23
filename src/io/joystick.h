@@ -182,6 +182,13 @@ class Joystick{
 		void updateTypes();
 		HOTKEYS_LIST findHotkey();
 		void setInfoButtons();
+		/* Traduce el eje de un SDL_JOYAXISMOTION a la numeracion de la plataforma
+		 * segun el perfil del mando (JoyProfiles::axisMap). Lo llaman todos los que
+		 * leen esos eventos: pollKeys y el menu de asignacion (inputsmenu.h). */
+		void remapAxisEvent(SDL_Event &event);
+		/* true si la direccion virtual 'virt' (eje*2 + signo, numeracion de la
+		 * plataforma) le llega de algun eje del mando 'joyId'. */
+		bool isAxisDirAvailable(int joyId, int virt);
 
 		// Get the joytype index and make sure that the one we select is not RETRO_DEVICE_NONE if we
 		// have other options. Choose always RETRO_DEVICE_JOYPAD, if there was no device set
@@ -234,6 +241,12 @@ class Joystick{
 		int actualCursor;
 		CursorGestor *gestorCursor;
 		void setCursor(int cursor);
+
+		/* Eje SDL de cada mando -> eje de la plataforma, y que ejes de la
+		 * plataforma tienen un eje del mando detras. Los rellena
+		 * init_all_joysticks con el perfil del mando (io/joyprofiles.h). */
+		int  axisCanon[MAX_PLAYERS][MAX_ANALOG_AXIS];
+		bool axisReach[MAX_PLAYERS][MAX_ANALOG_AXIS];
 
 		/* Estado del habilitador de hotkeys oculto (ver hotkeyEnablerToCore) */
 		static const uint32_t HK_PULSO_MS     = 100; //duracion del toque sintetico

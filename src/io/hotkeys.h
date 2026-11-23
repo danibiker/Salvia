@@ -34,5 +34,6 @@ class Hotkeys{
 		Hotkeys(t_joy_state *inputs);
 		~Hotkeys();
 		HOTKEYS_LIST procesarHotkeys(t_joy_state *inputs);
+		void setDefaults(t_joy_state *inputs, int p, const int *sdlOfLogical);
 	private:
 };

@@ -6208,7 +6208,7 @@
       <ExceptionHandling>Async</ExceptionHandling>
       <WarningLevel>TurnOffAllWarnings</WarningLevel>
       <Optimization>Disabled</Optimization>
-      <PreprocessorDefinitions>WIN;__x86_64__;$(COMMON_PREPROCESSOR_DEBUG)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN;__x86_64__;$(COMMON_PREPROCESSOR_DEBUG);DEBUG_LOG</PreprocessorDefinitions>
       <RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary>
       <CompileAs>CompileAsCpp</CompileAs>
       <AdditionalIncludeDirectories>$(ADDITIONAL_INCLUDE_DIRS_WIN)</AdditionalIncludeDirectories>
@@ -8365,6 +8365,7 @@
       <ExcludedFromBuild>true</ExcludedFromBuild>
     </ClCompile>
     <ClCompile Include="src\io\joystick.cpp" />
+    <ClCompile Include="src\io\joyprofiles.cpp" />
     <ClCompile Include="src\io\sync.cpp" />
     <ClCompile Include="src\io\xbrz\xbrz.cpp">
       <ExcludedFromBuild>true</ExcludedFromBuild>
@@ -8440,6 +8441,7 @@
     <ClInclude Include="src\io\inputscore.h" />
     <ClInclude Include="src\io\inputsmenu.h" />
     <ClInclude Include="src\io\joystick.h" />
+    <ClInclude Include="src\io\joyprofiles.h" />
     <ClInclude Include="src\io\keyboard.h" />
     <ClInclude Include="src\io\progress_bar.h" />
     <ClInclude Include="src\io\sync.h" />

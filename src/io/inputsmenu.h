@@ -395,6 +395,9 @@ int processInputs(GameMenu*& gameMenu, ListMenu &listMenu, bool generalConfig){
                     break;
 				case SDL_JOYAXISMOTION:
 					//LOG_INFO("axis detectado: value %d axis: %d", (int)event.jaxis.value, (int)event.jaxis.axis);
+					/* El eje en la misma numeracion que ve pollKeys en el juego (perfil
+					 * del mando): si no, lo asignado aqui no casaria con lo que llega. */
+					gameMenu->joystick->remapAxisEvent(event);
 					gameMenu->configMenus->updateAxis(event); //event.jaxis.value, event.jaxis.axis
 					break;
 				default:

@@ -10,6 +10,7 @@
 #include <gfx/gfx_utils.h>
 #include <gfx/SDL_gfxPrimitives.h>
 #include <io/joystick.h>
+#include <io/joyprofiles.h>
 #include <image/icons.h>
 #include <utils/langmanager.h>
 #include <video/shaderpreset.h>
@@ -2895,10 +2896,12 @@ void GestorMenus::drawKeys(int i, OpcionKey *opt, SDL_Surface *video_page){
 	const int fontHeightRect = screenPos * face_h_big;
 	const SDL_Color& lineTextColor = i == this->curPos ? Constant::colors[clBlack].sdlColor : Constant::colors[clWhite].sdlColor;
 
-	std::string titulo = this->menuActual->titulo;
-	Constant::lowerCase(&titulo);
-	//bool isGamepadXbox = titulo.find("xbox") != std::string::npos;
-	bool isGamepadXbox = true;
+	/* Los nombres de los botones salen del mando de ESTA pantalla de asignacion
+	 * (su perfil, ver io/joyprofiles.h), y no del titulo del menu. Hats y ejes
+	 * siguen con sus tablas: la cruceta es igual en todos los mandos y la
+	 * numeracion de los ejes es de la plataforma. */
+	const std::string joyName = (opt->joyInputs != NULL && opt->gamepadId >= 0 && opt->gamepadId < MAX_PLAYERS)
+		? opt->joyInputs->physicalNames[opt->gamepadId] : std::string();
 
 	// 1. Manejo del temporizador (Early exit)
 	Uint32 elapsed = SDL_GetTicks() - opt->lastTimeAsked;
@@ -2918,18 +2921,15 @@ void GestorMenus::drawKeys(int i, OpcionKey *opt, SDL_Surface *video_page){
 			if (dst >= ANALOG_DST_HAT_BASE) {
 				const int h = dst - ANALOG_DST_HAT_BASE;
 				std::string keyStr = Constant::intToString(h);
-				if (isGamepadXbox && h < SDL_HAT_TO_XBOX_SIZE && !SDL_HAT_TO_XBOX[h].empty())
+				if (h < SDL_HAT_TO_XBOX_SIZE && !SDL_HAT_TO_XBOX[h].empty())
 					keyStr = SDL_HAT_TO_XBOX[h];
 				str = TipoKeyStr[KEY_JOY_HAT] + keyStr;
 			} else if (dst >= ANALOG_DST_BTN_BASE) {
 				const int b = dst - ANALOG_DST_BTN_BASE;
-				std::string keyStr = Constant::intToString(b);
-				if (isGamepadXbox && b < SDL_BTN_TO_XBOX_SIZE && SDL_BTN_TO_XBOX[b][0] != '\0')
-					keyStr = std::string(SDL_BTN_TO_XBOX[b]);
-				str = TipoKeyStr[KEY_JOY_BTN] + keyStr;
+				str = TipoKeyStr[KEY_JOY_BTN] + JoyProfiles::buttonText(joyName, b, 12);
 			} else if (dst >= 0) {
 				std::string axisStr = Constant::intToString(dst);
-				if (isGamepadXbox && dst < SDL_JOY_TO_XBOX_SIZE && !SDL_JOY_TO_XBOX[dst].empty())
+				if (dst < SDL_JOY_TO_XBOX_SIZE && !SDL_JOY_TO_XBOX[dst].empty())
 					axisStr = SDL_JOY_TO_XBOX[dst];
 				str = TipoKeyStr[KEY_JOY_ANALOG] + axisStr;
 			} else {
@@ -2971,19 +2971,17 @@ void GestorMenus::drawKeys(int i, OpcionKey *opt, SDL_Surface *video_page){
 			 * gatillos, y su sdlIdBtn es un numero de boton igual que el de
 			 * KEY_JOY_BTN, asi que va a la misma tabla de etiquetas. */
 			const bool isHat = (opt->tipoKey == KEY_JOY_HAT);
-			if (!isHat && isGamepadXbox) {
-				if (sdlIdBtn < SDL_BTN_TO_XBOX_SIZE && SDL_BTN_TO_XBOX[sdlIdBtn][0] != '\0')
-					keyStr = std::string(SDL_BTN_TO_XBOX[sdlIdBtn]);
-			} else if (isGamepadXbox) {
-				if (sdlIdBtn < SDL_HAT_TO_XBOX_SIZE && !SDL_HAT_TO_XBOX[sdlIdBtn].empty())
-					keyStr = SDL_HAT_TO_XBOX[sdlIdBtn];
+			if (!isHat) {
+				keyStr = JoyProfiles::buttonText(joyName, sdlIdBtn, 12);
+			} else if (sdlIdBtn < SDL_HAT_TO_XBOX_SIZE && !SDL_HAT_TO_XBOX[sdlIdBtn].empty()) {
+				keyStr = SDL_HAT_TO_XBOX[sdlIdBtn];
 			}
 			str = (isHat ? TipoKeyStr[KEY_JOY_HAT] : TipoKeyStr[KEY_JOY_BTN]) + keyStr;
 		}
 
 		if (sdlIdAxis > -1) {
 			std::string axisStr = Constant::intToString(sdlIdAxis);
-			if (isGamepadXbox && sdlIdAxis < SDL_JOY_TO_XBOX_SIZE && !SDL_JOY_TO_XBOX[sdlIdAxis].empty())
+			if (sdlIdAxis < SDL_JOY_TO_XBOX_SIZE && !SDL_JOY_TO_XBOX[sdlIdAxis].empty())
 				axisStr = SDL_JOY_TO_XBOX[sdlIdAxis];
 			str += (str.empty() ? "" : ", ") + TipoKeyStr[KEY_JOY_AXIS] + axisStr;
 		}
