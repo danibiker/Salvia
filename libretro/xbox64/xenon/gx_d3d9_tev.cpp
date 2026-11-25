@@ -329,6 +329,8 @@ struct TevTrabajo
 };
 static TevTrabajo s_trab[TEV_ASYNC_MAX];
 static HANDLE s_trabHilo = NULL, s_trabEv = NULL;
+/* [Salvia, core en DLL] 1 = el hilo tiene que terminar (gxd3d_tev_async_fin) */
+static volatile LONG s_trabSalir = 0;
 
 static DWORD WINAPI tev_trabajador(LPVOID p)
 {
@@ -337,6 +339,7 @@ static DWORD WINAPI tev_trabajador(LPVOID p)
     for (;;)
     {
         WaitForSingleObject(s_trabEv, INFINITE);
+        if (s_trabSalir) break;
         for (i = 0; i < TEV_ASYNC_MAX; i++)
         {
             TevTrabajo *t = &s_trab[i];
@@ -452,6 +455,24 @@ static void tev_async_vaciar(void)
             t->estado = 0;
         }
     }
+}
+
+/* [Salvia, core en DLL] Termina el hilo de compilacion.  En el ejecutable de
+ * un solo core vive lo que el proceso (ver la nota de arriba) y nadie llama a
+ * esto; con el core en una DLL lo llama `salvia_core_shutdown` antes de
+ * descargarla, porque el hilo se despertaria dentro de una DLL ya descargada.
+ * El siguiente `tev_async_encolar` lo vuelve a crear. */
+extern "C" void gxd3d_tev_async_fin(void)
+{
+    if (!s_trabHilo)
+        return;
+    tev_async_vaciar();
+    InterlockedExchange(&s_trabSalir, 1);
+    SetEvent(s_trabEv);
+    WaitForSingleObject(s_trabHilo, INFINITE);
+    CloseHandle(s_trabHilo); s_trabHilo = NULL;
+    CloseHandle(s_trabEv);   s_trabEv   = NULL;
+    InterlockedExchange(&s_trabSalir, 0);
 }
 
 /* ===========================================================================

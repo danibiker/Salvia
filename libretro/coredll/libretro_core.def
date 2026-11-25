@@ -1,0 +1,34 @@
+; Exportaciones de un core de Salvia compilado como DLL.
+;
+; En la 360 una DLL solo exporta por ORDINAL (ejemplo DynamicLinkLibrary del
+; SDK: "Only ordinals are supported now"), asi que estos numeros son el
+; contrato con el frontend: tienen que coincidir con src/libretro/coredll_abi.h,
+; no se pueden cambiar y lo nuevo va siempre al final.  Las 25 retro_* son
+; obligatorias en la API de libretro, y las tienen todos los cores.
+EXPORTS
+	retro_set_environment              @1
+	retro_set_video_refresh            @2
+	retro_set_audio_sample             @3
+	retro_set_audio_sample_batch       @4
+	retro_set_input_poll               @5
+	retro_set_input_state              @6
+	retro_init                         @7
+	retro_deinit                       @8
+	retro_api_version                  @9
+	retro_get_system_info              @10
+	retro_get_system_av_info           @11
+	retro_set_controller_port_device   @12
+	retro_reset                        @13
+	retro_run                          @14
+	retro_serialize_size               @15
+	retro_serialize                    @16
+	retro_unserialize                  @17
+	retro_cheat_reset                  @18
+	retro_cheat_set                    @19
+	retro_load_game                    @20
+	retro_load_game_special            @21
+	retro_unload_game                  @22
+	retro_get_region                   @23
+	retro_get_memory_data              @24
+	retro_get_memory_size              @25
+	salvia_core_abi                    @100

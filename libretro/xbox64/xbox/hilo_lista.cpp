@@ -1290,16 +1290,26 @@ mal:
 
 void hilo_lista_destruir(void)
 {
-    if (!s_hilo)
-        return;
-    s_activo = 0;
-    s_salir = 1;
-    __lwsync();
-    SetEvent(s_evTrabajo);
-    WaitForSingleObject(s_hilo, 2000);
-    CloseHandle(s_hilo);      s_hilo = NULL;  s_hiloId = 0;
-    CloseHandle(s_evTrabajo); s_evTrabajo = NULL;
-    CloseHandle(s_evHecho);   s_evHecho   = NULL;
+    if (s_hilo)
+    {
+        s_activo = 0;
+        s_salir = 1;
+        __lwsync();
+        SetEvent(s_evTrabajo);
+        WaitForSingleObject(s_hilo, 2000);
+        CloseHandle(s_hilo);      s_hilo = NULL;  s_hiloId = 0;
+        CloseHandle(s_evTrabajo); s_evTrabajo = NULL;
+        CloseHandle(s_evHecho);   s_evHecho   = NULL;
+    }
+    /* [Salvia, core en DLL] La foto de la RDRAM tambien es "para siempre":
+     * con el core en una DLL que se descarga, cada carga la reservaria de
+     * nuevo (8 MB). */
+    if (s_foto)
+    {
+        VirtualFree(s_foto, 0, MEM_RELEASE);
+        s_foto = NULL;
+    }
+    s_fotoR = 0;
 }
 
 /* Entre partidas: el hilo esta ocioso (el emulador se paro y vacio).

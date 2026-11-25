@@ -1,0 +1,13 @@
+# Funciones de d3dx9.lib y xgraphics.lib que usan los cores con Direct3D y que
+# la DLL toma de Salvia por el proxy (ver d3d9proxy.txt).  Una por linea; las
+# inline de las cabeceras no hacen falta.  Si al enlazar una DLL falta alguna
+# D3DX* o XG*, se anade aqui y se regenera con gend3d9proxy.pl.
+D3DXCompileShader
+D3DXLoadSurfaceFromSurface
+D3DXMatrixMultiply
+XGEndianSwapMemory
+XGGetTextureDesc
+XGOffsetResourceAddress
+XGSetTextureHeader
+XGUntileSurface
+XGUntileTextureLevel

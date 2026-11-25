@@ -3182,6 +3182,14 @@ bool retro_load_game(const struct retro_game_info *game) {
     return true;
 }
 
+/* [Salvia, core en DLL] Obligatoria en la API de libretro aunque no se use: la
+ * DLL exporta las 25 retro_* por ordinal (libretro\coredll\libretro_core.def de
+ * Salvia), y sin ella no enlaza.  Sin contenidos especiales: siempre false. */
+bool retro_load_game_special(unsigned game_type, const struct retro_game_info *info, size_t num_info) {
+    (void)game_type; (void)info; (void)num_info;
+    return false;
+}
+
 void retro_unload_game(void) {
     if (!emu_running)
         return;

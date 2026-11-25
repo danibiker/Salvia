@@ -61,14 +61,23 @@ std::string limpiarRutaWindows(std::string ruta) {
 //definimos pares de valores con el caracter que hay que reemplazar y la palabra con la que lo reemplazamos
 const char *FORBIDDEN_REPLACE[1][2] = {{"+", "plus"}};
 
+/* Texto que activa el reemplazo, en minusculas: el path_replace del emulador del
+ * juego en marcha (ConfigEmu::path_replace, blueMSX: "msx2+"). Era la opcion de
+ * compilacion PATH_REPLACE de cada core; lo fija launchGame con setVfsPathReplace. */
+static std::string g_vfsPathReplace;
+
+static void setVfsPathReplace(const std::string& value) {
+	g_vfsPathReplace = value;
+	std::transform(g_vfsPathReplace.begin(), g_vfsPathReplace.end(), g_vfsPathReplace.begin(), ::tolower);
+}
+
 //Esta funcion reemplaza caracteres por otras palabras definidas
 std::string replaceForbiddenChars(std::string cleanPath) {
-//PATH_REPLACE es una opcion de PREPROCESADOR para no depender de codigo estatico
-#ifdef PATH_REPLACE
+	if (!g_vfsPathReplace.empty()) {
 	std::string lowPath = cleanPath;
     std::transform(lowPath.begin(), lowPath.end(), lowPath.begin(), ::tolower);
 	
-    if (lowPath.find(PATH_REPLACE) != std::string::npos) {
+    if (lowPath.find(g_vfsPathReplace) != std::string::npos) {
         size_t targetLen = std::strlen(FORBIDDEN_REPLACE[0][0]);      // Longitud de "+"
         size_t replaceLen = std::strlen(FORBIDDEN_REPLACE[0][1]);     // Longitud de "plus"
 
@@ -81,7 +90,7 @@ std::string replaceForbiddenChars(std::string cleanPath) {
             pos = cleanPath.find(FORBIDDEN_REPLACE[0][0], pos + replaceLen);
         }
     }
-#endif
+	}
     return cleanPath;
 }
 
@@ -203,7 +212,10 @@ int64_t vfs_seek_impl(struct retro_vfs_file_handle* stream, int64_t offset, int 
         if (target < (int64_t)f->buf_base ||
             target >= (int64_t)(f->buf_base + f->buf_len))
             f->buf_len = 0;
-        return target;
+        /* 0 si va bien, como el camino sin ventana (_fseeki64) y el VFS de
+           RetroArch: libchdr y el CD de FBNeo comprueban fseek(...) != 0, y
+           devolver la posicion nueva hacia fallar todo seek que no fuera a 0. */
+        return 0;
     }
 
     // IMPORTANTE: En MSVC usa _fseeki64 para manejar el offset de 64 bits correctamente

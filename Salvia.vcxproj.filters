@@ -257,6 +257,9 @@
     <ClCompile Include="src\libretro\libretro_stub.c">
       <Filter>Source Files\so</Filter>
     </ClCompile>
+    <ClCompile Include="src\libretro\libretro_dynamic.cpp">
+      <Filter>Source Files\so</Filter>
+    </ClCompile>
     <ClCompile Include="src\salvia.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -413,6 +416,15 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="src\libretro\libretro.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="src\libretro\libretro_dynamic.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="src\libretro\coredll_abi.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="src\libretro\d3d9proxy_list.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="src\http\achievements.h">

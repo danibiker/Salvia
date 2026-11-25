@@ -1,0 +1,48 @@
+# Cores de Release_dynamic: los genera gendll.pl (perl gendll.pl cores.txt).
+# nombre|guid|lib Xbox|dir lib Xbox|lib Win32|dir lib Win32|CRT Win32|libs extra Xbox|libs extra Win32|marcas
+# nombre: el del ejecutable en los .cfg de config (asi lo busca Salvia en cores\)
+# dirs: relativos a la raiz de Salvia, los de la configuracion de ese core en Salvia.vcxproj
+# CRT Win32: el RuntimeLibrary con el que se compila la lib del core (MultiThreaded o
+#   MultiThreadedDLL; sin RuntimeLibrary en su vcxproj, Release es MultiThreadedDLL). Con
+#   MultiThreadedDLL se ignoran LIBCMT.lib y LIBCPMT.lib, como en Salvia.vcxproj.
+# libs extra: las que el core usa de fuera (separadas por ";"). zlib.lib y minizip.lib de
+#   libs\ van siempre detras: solo se usan si falta algo.
+# marcas: d3d = en la 360 usa el proxy de Direct3D (d3d9proxy\d3d9proxy.txt); shutdown = tiene
+#   salvia_core_shutdown. Ver gendll.pl.
+# Sin core: xenon64 (no esta en el repositorio)
+tyrquake|483B01DC-FF0A-4858-975D-749B693DC066|tyrquake.lib|libretro\tyrquake\tyrquake\Release\Xbox 360|tyrquake.lib|libretro\tyrquake\tyrquake\Release\Win32|MultiThreaded|xnet.lib|ws2_32.lib
+dosbox-pure|0B591BEF-1364-4B6C-AC89-9D8674D3888B|dosbox-pure.lib|libretro\dosbox-pure\vs2010\Release\Xbox 360|dosbox-pure.lib|libretro\dosbox-pure\vs2010\Release\Win32|MultiThreaded
+beetle-psx|A3ED1126-975B-4846-A70F-03F9B9F85018|||beetle-psx-libretro.lib|libretro\beetle-psx-libretro\Release\Win32|MultiThreadedDLL
+Snes9x2010|D6A45A1D-BABD-4B7A-AE16-0DA152B58AB3|snes9x2010.lib|libretro\snes9x2010\Release\Xbox 360|snes9x2010.lib|libretro\snes9x2010\Release\Win32|MultiThreaded
+Snes9x|9570B83C-A85B-4705-8556-B773F618CD73|snes9x.lib|libretro\snes9x\Release\Xbox 360|snes9x.lib|libretro\snes9x\Release\Win32|MultiThreaded
+Genesis-Plus-GX|8864F985-5DBF-4DE8-A818-38F6A011B8E4|Genesis-Plus-GX.lib|libretro\genesis-plus-gx\Release\Xbox 360|Genesis-Plus-GX.lib|libretro\genesis-plus-gx\Release\Win32|MultiThreaded
+scummvm|D85120B0-1E94-493B-80BB-335C9BE51C6A|scummvm.lib|libretro\scummvm\backends\platform\xbox360\scummvm\Release\Xbox 360|scummvm.lib|libretro\scummvm\backends\platform\xbox360\scummvm\Release\Win32|MultiThreaded
+mgba|2AA5E81C-988C-4458-9E38-7ED968176C3F|mgba.lib|libretro\mgba\src\platform\xbox360\mgba\Release\Xbox 360|mgba.lib|libretro\mgba\src\platform\xbox360\mgba\Release\Win32|MultiThreadedDLL||d3d9.lib;d3dx9.lib|d3d
+stella2014|D6A19F88-C9C5-4421-ABA3-1E5856918099|stella2014.lib|libretro\stella2014\stella2014\Release\Xbox 360|stella2014.lib|libretro\stella2014\stella2014\Release\Win32|MultiThreaded
+blueMSX|CABD3D6E-DCEF-4470-8918-7C377DC1BCF3|blueMSX.lib|libretro\blueMSX\vs2010\Release\Xbox 360|blueMSX.lib|libretro\blueMSX\vs2010\Release\Win32|MultiThreaded
+puae|C1C1D18F-2AB6-4EED-9AA1-6644059D291B|libretro-uae.lib|libretro\uae\Release\Xbox 360|libretro-uae.lib|libretro\uae\Release\Win32|MultiThreaded
+puae2021|BDF7B96C-401D-4958-A69D-0DDF2C30F8EA|libretro-uae.lib|libretro\uae2021\Release\Xbox 360|libretro-uae.lib|libretro\uae2021\Release\Win32|MultiThreaded
+cannonball|11E6F166-4712-4BAE-A242-F8944AB79544|cannonball.lib|libretro\cannonball\Release\Xbox 360|cannonball.lib|libretro\cannonball\Release\Win32|MultiThreaded
+px68k|70E247BA-F04F-4C37-9EF5-571929BCEB90|px68k.lib|libretro\px68k\Release_runtime_cpu\Xbox 360|px68k.lib|libretro\px68k\Release_runtime_cpu\Win32|MultiThreaded
+frodo-c64|207F86B5-4BD2-41FD-9E34-5810DAD5068D|frodo-libretro.lib|libretro\frodo-libretro\Release\Xbox 360|frodo-libretro.lib|libretro\frodo-libretro\Release\Win32|MultiThreaded
+frodo-c64_sc|ADBCB70A-35BD-4663-8779-4F270E0749EF|frodo-libretro.lib|libretro\frodo-libretro\ReleaseSC\Xbox 360|frodo-libretro.lib|libretro\frodo-libretro\Release\Win32|MultiThreaded
+atari-800|9098E73E-1751-4827-A2AF-FC24E0712753|libretro-atari800.lib|libretro\libretro-atari800\Release\Xbox 360|libretro-atari800.lib|libretro\libretro-atari800\Release\Win32|MultiThreaded
+beetle-ngp|840CCAE2-3A6E-4990-ABA8-1BD091FF0C2C|beetle-ngp-libretro.lib|libretro\beetle-ngp-libretro\Release\Xbox 360|beetle-ngp-libretro.lib|libretro\beetle-ngp-libretro\Release\Win32|MultiThreaded
+beetle-lynx|984AABE7-1CD6-4F20-8F5F-4909D7FA5315|beetle-lynx-libretro.lib|libretro\beetle-lynx-libretro\Release\Xbox 360|beetle-lynx-libretro.lib|libretro\beetle-lynx-libretro\Release\Win32|MultiThreaded
+beetle-vb|ED32140F-51DB-47E1-A622-B6D356E36BFD|vb.lib|libretro\beetle-vb-libretro\vb\Release\Xbox 360|vb.lib|libretro\beetle-vb-libretro\vb\Release\Win32|MultiThreaded
+beetle-wswan|DB48DEAE-61D5-4113-A69F-5D3D0B9139F9|wswan.lib|libretro\beetle-wswan-libretro\wswan\Release\Xbox 360|wswan.lib|libretro\beetle-wswan-libretro\wswan\Release\Win32|MultiThreaded
+opera-3do|8BCF1769-2A67-4DC5-810E-599E76C88C48|||opera.lib|libretro\opera-libretro\opera\Release|MultiThreaded
+3dox|96A5E7AD-E9A0-45F6-A1A0-490A61F52CDC|3dox_libretro.lib|libretro\3dox\Release|||
+prboom|D1CD3977-EC68-4F30-ABE1-A8769CCC3537|prboom_libretro_xdk360.lib|libretro\prboom\msvc2010\bin\Xbox360\Release|prboom_libretro.lib|libretro\prboom\msvc2010\bin\Win32\Release|MultiThreaded
+mame-2003-plus|06CEB16F-9074-4A47-BEA3-B2428B0DB615|mame2003_plus_libretro_xdk360.lib|libretro\mame-2003-plus\build\Xbox 360\Release|mame2003_plus_libretro.lib|libretro\mame-2003-plus\build\Win32\Release|MultiThreaded
+fbneo|F16703CA-9910-4DF4-888C-01E267D026D6|libretro.lib|libretro\FBNeo\projectfiles\visualstudio-2010-libretro-360\Release\Xbox 360|fba_vs2010_libretro_360.lib|libretro\FBNeo\projectfiles\visualstudio-2010-libretro-360\Release\Win32|MultiThreaded|||d3d
+fbanext|940A6671-76F1-4F51-A7D6-FE4A8992C7CE|fb_alpha_libretro_xdk360.lib|libretro\fbanext\projectfiles\visualstudio-2010-libretro-360\Release|||
+picodrive|AD3BDE24-F4A7-47B5-9375-2E4BCF783066|picodrive.lib|libretro\picodrive\Release\Xbox 360|picodrive.lib|libretro\picodrive\Release\Win32|MultiThreadedDLL
+vba-next|BCD34ED4-CB34-4CD7-9749-6013A0023FDF|vba-next.lib|libretro\vba-next\Release\Xbox 360|vba-next.lib|libretro\vba-next\Release\Win32|MultiThreadedDLL
+beetle-pce-fast|144AE47C-8077-47EF-80F8-C91E24F10811|beetle-pce-fast-libretro.lib|libretro\beetle-pce-fast\Release\Xbox 360|beetle-pce-fast-libretro.lib|libretro\beetle-pce-fast\Release\Win32|MultiThreadedDLL
+beetle-pce|7FCA25A6-E210-4171-9BDE-CCC01833C617|beetle-pce-libretro.lib|libretro\beetle-pce\Release\Xbox 360|beetle-pce-libretro.lib|libretro\beetle-pce\Release\Win32|MultiThreadedDLL
+beetle-pce-fx|1E7F014D-2F21-446B-8A9D-EEC73A6C4DEC|mednafen_supergrafx_libretro_xbox360.lib|libretro\beetle-supergrafx\msvc\build\Xbox 360\Release|mednafen_supergrafx_libretro.lib|libretro\beetle-supergrafx\msvc\build\Win32\Release|MultiThreadedDLL
+Gambatte|B583751B-0650-40F7-9105-B7A77D8EB5EA|gambatte-libretro.lib|libretro\gambatte\Release\Xbox 360|gambatte-libretro.lib|libretro\gambatte\Release\Win32|MultiThreadedDLL
+Nestopia|AA085781-F39A-4ADC-8032-6CCD2D8D637F|nestopia.lib|libretro\nestopia\Release\Xbox 360|nestopia.lib|libretro\nestopia\Release\Win32|MultiThreadedDLL
+xbox64|62EEF834-35CA-4645-AEC5-F7D821DEE5A7|xbox64.lib|libretro\xbox64\360\Xdk\xbox64\Release|xbox64.lib|libretro\xbox64\360\Xdk\xbox64\Release\Win32|MultiThreaded||d3d9.lib;d3dx9.lib|d3d shutdown
+pcsxr-360|D3BE4563-26D0-48CB-95C1-C2508855970C|pcsxr.lib|libretro\pcsxr-360\360\Xdk\pcsxr\Release|pcsxr.lib|libretro\pcsxr-360\360\Xdk\pcsxr\Release\Win32|MultiThreaded|xnet.lib|d3d9.lib;d3dx9.lib;ws2_32.lib|d3d

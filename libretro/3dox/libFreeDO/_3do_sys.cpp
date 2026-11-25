@@ -64,6 +64,8 @@ __inline uint32 _bswap(uint32 x)
 #if defined (THREADING)
 HANDLE dsploopHandle;
 HANDLE dspThreadHandle;
+/* 1 = el hilo del DSP tiene que terminar (ver _dsp_StopThread) */
+static volatile LONG g_dsp_quit = 0;
 /* Samples the ARM has requested (QueueDSP ticks) but the DSP thread has not
    produced yet. Incremented on the emulation thread, decremented on the DSP
    thread — always via Interlocked* so the count is exact. This is the fix for
@@ -98,9 +100,10 @@ unsigned int __stdcall dsp_thread_func(LPVOID eventHandle)
 	LARGE_INTEGER _dspFreq, _dspT0, _dspT1;
 	QueryPerformanceFrequency(&_dspFreq);
 
-	while(1)
+	while(!g_dsp_quit)
 	{
 		WaitForSingleObject(evHandle,INFINITE);
+		if (g_dsp_quit) break;
 
 		{	/* backlog al despertar: si crece, el DSP no da abasto */
 			LONG _pend = g_dsp_pending;
@@ -123,11 +126,36 @@ unsigned int __stdcall dsp_thread_func(LPVOID eventHandle)
 		QueryPerformanceCounter(&_dspT1);
 		InterlockedExchangeAdd(&g_dsp_us, (LONG)(((_dspT1.QuadPart - _dspT0.QuadPart) * 1000000) / _dspFreq.QuadPart));
 	}
-
+	return 0;
 }
 
 
 #endif
+
+/* Para el hilo del DSP y suelta su evento. Lo llama retro_deinit: con el core
+   en una DLL (Release_dynamic de Salvia) el proceso sigue vivo al cambiar de
+   core, y un hilo que siguiera esperando en su evento se despertaria dentro
+   de una DLL ya descargada. Despues, el proximo _3do_Init lo vuelve a crear. */
+extern "C" void _dsp_StopThread(void)
+{
+#if defined (THREADING)
+	if (dspThreadHandle)
+	{
+		InterlockedExchange(&g_dsp_quit, 1);
+		SetEvent(dsploopHandle);
+		WaitForSingleObject(dspThreadHandle, INFINITE);
+		CloseHandle(dspThreadHandle);
+		dspThreadHandle = NULL;
+		InterlockedExchange(&g_dsp_quit, 0);
+	}
+	if (dsploopHandle)
+	{
+		CloseHandle(dsploopHandle);
+		dsploopHandle = NULL;
+	}
+	InterlockedExchange(&g_dsp_pending, 0);
+#endif
+}
 
 extern void* _xbplug_MainDevice(int proc, void* data);
 int _3do_Init()
@@ -205,7 +233,8 @@ FF	TEST END (halt)
 	     game change / reset, and the DSP thread's while(1) cannot be stopped, so
 	     re-creating it would leak duplicate threads all fighting over the audio.
 	     The thread survives reloads harmlessly — it is event-driven and stays
-	     blocked while no frame runs. */
+	     blocked while no frame runs. retro_deinit stops it
+	     (_dsp_StopThread), so the next _3do_Init after that creates it again. */
 	  if (!dspThreadHandle)
 	  {
 	    dsploopHandle = CreateEvent(NULL,0,0,NULL);   /* auto-reset wake; g_dsp_pending carries the count */

@@ -15,6 +15,13 @@
 void clearBadgeCache();
 static const std::string SALVIA_USER_AGENT = "Salvia/1.0";
 
+/* Ver Achievements::setChdEnabled */
+static bool s_chdEnabled = false;
+
+void Achievements::setChdEnabled(bool enabled) {
+	s_chdEnabled = enabled;
+}
+
 /* ======================================================================
  * AchievementsWorker — implementacion
  * ====================================================================== */
@@ -602,7 +609,7 @@ void Achievements::load_game(const uint8_t* rom, std::size_t rom_size, std::stri
 	std::string lowPath = path;
 	Constant::lowerCase(&lowPath);
 
-	if (lowPath.find(".chd") != std::string::npos) {
+	if (s_chdEnabled && lowPath.find(".chd") != std::string::npos) {
 		CHDHashed chdhashed;
 		hashStr = chdhashed.GetHash(path, console_id);
 

@@ -469,6 +469,11 @@ void retro_init(void)
    init_disk_control();
 }
 
+#if !defined(NO_LIBCO) && defined(_XBOX)
+/* Src/libretro-common/libco/fiber.c: en la 360 libco usa fibras */
+extern "C" void co_fiber_release_main(void);
+#endif
+
 void retro_deinit(void)
 {	 
    Emu_uninit(); 
@@ -483,6 +488,12 @@ void retro_deinit(void)
       dropped) so Emu_init's re-init guard passes on the next load. Without
       this, emuThread stays NULL on the 2nd load -> "libco init failed". */
    mainThread = 0;
+#ifdef _XBOX
+   /* Y devolver el hilo del frontend a hilo normal: con el core en una DLL
+      que se descarga (Release_dynamic de Salvia), su fibra no puede
+      sobrevivir a la DLL. El siguiente co_active() lo vuelve a convertir. */
+   co_fiber_release_main();
+#endif
 
    /* Free the emulator objects that pre_main/skel_main allocated. On reload
       the emu thread is parked inside TheC64->Run(), so co_delete() abandons it

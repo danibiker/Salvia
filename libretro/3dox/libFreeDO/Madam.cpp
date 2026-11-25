@@ -393,6 +393,9 @@ unsigned int MAPPING;
 //void RenderPoly();
  
 HANDLE madamCELHandle;
+/* Hilo del CEL y su orden de terminar (ver _madam_StopThread) */
+static HANDLE madamCELThread = NULL;
+static volatile LONG g_cel_quit = 0;
 int _madam_HandleCEL_Internal();
 extern int running;
 
@@ -1008,20 +1011,44 @@ unsigned int __stdcall madam_thread_func(LPVOID eventHandle)
 	LARGE_INTEGER _celFreq, _celT0, _celT1;
 	QueryPerformanceFrequency(&_celFreq);
 
-	while(1)
-
+	while(!g_cel_quit)
 	{
 		WaitForSingleObject(evHandle,INFINITE);
+		if (g_cel_quit) break;
 		QueryPerformanceCounter(&_celT0);
 		_madam_HandleCEL_Internal();
 		QueryPerformanceCounter(&_celT1);
 		InterlockedExchangeAdd(&g_cel_us, (LONG)(((_celT1.QuadPart - _celT0.QuadPart) * 1000000) / _celFreq.QuadPart));
 		InterlockedIncrement(&g_cel_renders);
 	}
-
-} 
+	return 0;
+}
 
 #endif
+
+/* Para el hilo del CEL y suelta su evento. Lo llama retro_deinit: con el core
+   en una DLL (Release_dynamic de Salvia) el proceso sigue vivo al cambiar de
+   core, y un hilo que siguiera esperando en su evento se despertaria dentro
+   de una DLL ya descargada. Despues, el proximo _madam_Init lo vuelve a crear. */
+extern "C" void _madam_StopThread(void)
+{
+#if defined (THREADING)
+	if (madamCELThread)
+	{
+		InterlockedExchange(&g_cel_quit, 1);
+		SetEvent(madamCELHandle);
+		WaitForSingleObject(madamCELThread, INFINITE);
+		CloseHandle(madamCELThread);
+		madamCELThread = NULL;
+		InterlockedExchange(&g_cel_quit, 0);
+	}
+	if (madamCELHandle)
+	{
+		CloseHandle(madamCELHandle);
+		madamCELHandle = NULL;
+	}
+#endif
+}
 
 void HandleDMA8()
 {
@@ -1142,11 +1169,13 @@ void _madam_Init(unsigned char *memory)
 	/* Create the CEL worker thread ONCE. _madam_Init runs again on every game
 	   change / reset (via _3do_Init), and this thread's while(1) cannot be
 	   stopped, so re-creating it would leak duplicate CEL workers. It is
-	   event-driven and stays idle between games, so it survives reloads. */
+	   event-driven and stays idle between games, so it survives reloads.
+	   retro_deinit stops it (_madam_StopThread), so the next _madam_Init
+	   after that creates it again. */
 	if (!madamCELHandle)
 	{
 		madamCELHandle = CreateEvent(NULL,0,0,NULL);
-		_beginthreadex(NULL,0,&madam_thread_func,(void *)madamCELHandle,0,NULL);
+		madamCELThread = (HANDLE)_beginthreadex(NULL,0,&madam_thread_func,(void *)madamCELHandle,0,NULL);
 	}
 #endif
 

@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!--
+    libchdr para el frontend en la configuracion Release_dynamic de Salvia.
+
+    En las configuraciones de un solo core, las funciones de libchdr (chd_open...)
+    que usan los logros con imagenes .chd (CHDHashed, HashCHD) salen de la
+    biblioteca del core. Con los cores en dll (Release_dynamic) el ejecutable no
+    enlaza ninguno, asi que las trae esta biblioteca: la copia de libchdr de
+    src\libretro\libchdr (la de las cabeceras que incluye Salvia) con lzma y zstd
+    de libretro\genesis-plus-gx\libretro\deps. zlib es la de libs\zlib.
+    Salida: libs\libchdr\Release\<plataforma>\libchdr.lib
+  -->
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|Win32">
+      <Configuration>Release</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|Xbox 360">
+      <Configuration>Release</Configuration>
+      <Platform>Xbox 360</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{774E67C6-D7B8-49E7-87E3-0336A3B746A8}</ProjectGuid>
+    <Keyword>Win32Proj</Keyword>
+    <RootNamespace>libchdr</RootNamespace>
+  </PropertyGroup>
+  <PropertyGroup Label="UserMacros">
+    <SALVIA_DIR>$(MSBuildProjectDirectory)\..\..\</SALVIA_DIR>
+    <CHDR_DEPS>$(SALVIA_DIR)libretro\genesis-plus-gx\libretro\deps\</CHDR_DEPS>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <WholeProgramOptimization>false</WholeProgramOptimization>
+    <CharacterSet>MultiByte</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Xbox 360'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <WholeProgramOptimization>false</WholeProgramOptimization>
+    <CharacterSet>MultiByte</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Condition="'$(Configuration)|$(Platform)'=='Release|Xbox 360'" Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup>
+    <_ProjectFileVersion>10.0.30319.1</_ProjectFileVersion>
+    <OutDir>$(ProjectDir)$(Configuration)\$(Platform)\</OutDir>
+    <IntDir>$(Configuration)\$(Platform)\obj\</IntDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Xbox 360'">
+    <OutputFile>$(OutDir)$(TargetName)$(TargetExt)</OutputFile>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <PrecompiledHeader>
+      </PrecompiledHeader>
+      <Optimization>Full</Optimization>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <FavorSizeOrSpeed>Speed</FavorSizeOrSpeed>
+      <StringPooling>true</StringPooling>
+      <ExceptionHandling>false</ExceptionHandling>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <BufferSecurityCheck>false</BufferSecurityCheck>
+      <CompileAs>CompileAsC</CompileAs>
+      <AdditionalIncludeDirectories>$(SALVIA_DIR)src\libretro\libchdr\include;$(SALVIA_DIR)libs\libretro-common\include;$(SALVIA_DIR)libs\zlib;$(CHDR_DEPS)lzma-19.00\include;$(CHDR_DEPS)zstd\lib;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <ClCompile>
+      <PreprocessorDefinitions>WIN32;NDEBUG;_LIB;_7ZIP_ST;ZSTD_DISABLE_ASM;inline=_inline;__inline__=__inline;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Xbox 360'">
+    <ClCompile>
+      <PreprocessorDefinitions>NDEBUG;_XBOX;_LIB;_7ZIP_ST;ZSTD_DISABLE_ASM;inline=_inline;__inline__=__inline;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="..\..\src\libretro\libchdr\src\libchdr_bitstream.c" />
+    <ClCompile Include="..\..\src\libretro\libchdr\src\libchdr_cdrom.c" />
+    <ClCompile Include="..\..\src\libretro\libchdr\src\libchdr_chd.c" />
+    <ClCompile Include="..\..\src\libretro\libchdr\src\libchdr_flac.c" />
+    <ClCompile Include="..\..\src\libretro\libchdr\src\libchdr_huffman.c" />
+    <ClCompile Include="..\..\libretro\genesis-plus-gx\libretro\deps\lzma-19.00\src\Alloc.c" />
+    <ClCompile Include="..\..\libretro\genesis-plus-gx\libretro\deps\lzma-19.00\src\Bra86.c" />
+    <ClCompile Include="..\..\libretro\genesis-plus-gx\libretro\deps\lzma-19.00\src\BraIA64.c" />
+    <ClCompile Include="..\..\libretro\genesis-plus-gx\libretro\deps\lzma-19.00\src\CpuArch.c" />
+    <ClCompile Include="..\..\libretro\genesis-plus-gx\libretro\deps\lzma-19.00\src\Delta.c" />
+    <ClCompile Include="..\..\libretro\genesis-plus-gx\libretro\deps\lzma-19.00\src\LzFind.c" />
+    <ClCompile Include="..\..\libretro\genesis-plus-gx\libretro\deps\lzma-19.00\src\Lzma86Dec.c" />
+    <ClCompile Include="..\..\libretro\genesis-plus-gx\libretro\deps\lzma-19.00\src\LzmaDec.c" />
+    <ClCompile Include="..\..\libretro\genesis-plus-gx\libretro\deps\lzma-19.00\src\LzmaEnc.c" />
+    <ClCompile Include="..\..\libretro\genesis-plus-gx\libretro\deps\lzma-19.00\src\Sort.c" />
+    <ClCompile Include="..\..\libretro\genesis-plus-gx\libretro\deps\zstd\lib\common\entropy_common.c" />
+    <ClCompile Include="..\..\libretro\genesis-plus-gx\libretro\deps\zstd\lib\common\error_private.c" />
+    <ClCompile Include="..\..\libretro\genesis-plus-gx\libretro\deps\zstd\lib\common\fse_decompress.c" />
+    <ClCompile Include="..\..\libretro\genesis-plus-gx\libretro\deps\zstd\lib\common\xxhash.c" />
+    <ClCompile Include="..\..\libretro\genesis-plus-gx\libretro\deps\zstd\lib\common\zstd_common.c" />
+    <ClCompile Include="..\..\libretro\genesis-plus-gx\libretro\deps\zstd\lib\decompress\huf_decompress.c" />
+    <ClCompile Include="..\..\libretro\genesis-plus-gx\libretro\deps\zstd\lib\decompress\zstd_ddict.c" />
+    <ClCompile Include="..\..\libretro\genesis-plus-gx\libretro\deps\zstd\lib\decompress\zstd_decompress.c" />
+    <ClCompile Include="..\..\libretro\genesis-plus-gx\libretro\deps\zstd\lib\decompress\zstd_decompress_block.c" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+  </ImportGroup>
+</Project>

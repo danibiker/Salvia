@@ -20,6 +20,9 @@ extern "C" {
 #endif
 
 static thread_local cothread_t co_active_ = 0;
+/* Salvia: 1 si fue co_active/co_create quien convirtio el hilo en fibra (ver
+ * co_fiber_release_main) */
+static int co_converted_ = 0;
 
 static void __stdcall co_thunk(void *coentry)
 {
@@ -33,7 +36,8 @@ cothread_t co_active(void)
 #if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_APP)
       ConvertThreadToFiberEx(0, FIBER_FLAG_FLOAT_SWITCH);
 #else
-      ConvertThreadToFiber(0);
+      if (ConvertThreadToFiber(0))
+         co_converted_ = 1;
 #endif
       co_active_ = GetCurrentFiber();
    }
@@ -47,7 +51,8 @@ cothread_t co_create(unsigned int heapsize, void (*coentry)(void))
 #if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_APP)
       ConvertThreadToFiberEx(0, FIBER_FLAG_FLOAT_SWITCH);
 #else
-      ConvertThreadToFiber(0);
+      if (ConvertThreadToFiber(0))
+         co_converted_ = 1;
 #endif
       co_active_ = GetCurrentFiber();
    }
@@ -68,6 +73,22 @@ void co_switch(cothread_t cothread)
 {
    co_active_ = cothread;
    SwitchToFiber(cothread);
+}
+
+/* Salvia: deshace el ConvertThreadToFiber del hilo del frontend. Hay que
+ * llamarla desde ese hilo, ya en su fibra (despues de co_delete de las demas).
+ * Con el core en una DLL que se descarga (Release_dynamic de Salvia), la fibra
+ * del hilo seguiria apuntando a datos de la DLL anterior: al recargarla,
+ * co_active_ vuelve a 0, la conversion se repite sobre un hilo que ya es
+ * fibra y el primer SwitchToFiber guardaba el contexto en memoria liberada. */
+void co_fiber_release_main(void)
+{
+   if (co_converted_)
+   {
+      ConvertFiberToThread();
+      co_converted_ = 0;
+   }
+   co_active_ = 0;
 }
 
 #ifdef __cplusplus

@@ -1133,6 +1133,7 @@ class ConfigEmu{
 		execIdx = 0;
 		syncMode = 0;
 		music_file_index = 0;
+		chd = false;
     }
     ~ConfigEmu(){
     }
@@ -1216,6 +1217,22 @@ class ConfigEmu{
 	int scaleIntMode;
 	//Override the main synchronization mode
 	int syncMode;
+
+	/* Antes eran opciones de compilacion de cada core (HAVE_CHD, NO_SRAM,
+	 * SYSTEM_OPT, PATH_REPLACE).  Con todos los cores en un mismo ejecutable
+	 * (Release_dynamic) tienen que decidirse al cargar el juego, y van con el
+	 * emulador en su .cfg de config\. */
+	//Se pueden cargar imagenes CHD: con ellas se calcula el hash de RetroAchievements
+	bool chd;
+	//El core gestiona sus propias partidas: Salvia no guarda la SRAM. "yes", "no" o
+	//los cores a los que se aplica separados por ";" (psx: "pcsxr-360")
+	std::string no_sram;
+	//Los sistemas del mismo core con fichero de opciones propio (core_<sistema>.opt)
+	//se reconocen porque el ultimo trozo de 'system' contiene este texto (PUAE: "Amiga")
+	std::string system_opt;
+	//Las rutas que el core abre y contienen este texto cambian el '+' por "plus"
+	//(blueMSX: "msx2+")
+	std::string path_replace;
 };
 
 struct t_rom_paths{

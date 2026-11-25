@@ -88,6 +88,8 @@ public:
 	ConfigEmu *getCfgEmu();
 	ConfigEmu *findCfgEmu(std::string execName);
 	std::string getCoreCfgPath(bool save=false);
+	//system_opt del core en marcha (ver ConfigEmu::system_opt), o vacio
+	std::string coreSystemOpt();
 	int recoverGameMenuPos(struct ListStatus &);
 
 	std::map<std::string, std::unique_ptr<cfg::t_emu_props> >& getLibretroParams();

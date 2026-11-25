@@ -42,6 +42,11 @@ int retro_get_scummvm_res() {
 
 #include <libco.h>
 
+#ifdef _MSC_VER
+/* deps/libretro-common/libco/fiber.c (libco con fibras en MSVC y Xbox 360) */
+extern "C" void co_fiber_release_main(void);
+#endif
+
 #ifndef EMU_THREAD_STACK_SIZE
 #define EMU_THREAD_STACK_SIZE (1024 * 1024)
 #endif
@@ -166,6 +171,11 @@ bool retro_init_emu_thread(void) {
 void retro_deinit_emu_thread(void) {
 	if (retro_emu_thread_initialized())
 		retro_free_emu_thread();
+#ifdef _MSC_VER
+	/* Devuelve el hilo del frontend a hilo normal: si el core esta en una DLL
+	 * que se descarga, su fibra no puede sobrevivir a la DLL. */
+	co_fiber_release_main();
+#endif
 }
 
 #else /* !USE_LIBCO */

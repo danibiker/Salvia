@@ -30,6 +30,7 @@
 #include <io/inputscore.h>
 #include <io/dischelper.h>
 #include <io/refresco50.h>
+#include <libretro/libretro_dynamic.h>
 #include <so/launcher.h>
 #include <so/soutils.h>
 #include <video/shaderpreset.h>
@@ -140,6 +141,10 @@ t_rom_paths romPaths;
 // Current ROM path (needed to persist last disc index on closeGame) and to add information
 // to the exception
 static std::string g_currentRompath;
+/* no_sram del emulador del juego en marcha (ConfigEmu::no_sram): el core guarda
+ * la SRAM por su cuenta y Salvia no la vuelca. Era la opcion de compilacion
+ * NO_SRAM; lo fija applyEmuRuntimeFlags al lanzar el juego. */
+static bool g_noSram = false;
 
 //Indica si el core puede arrancar sin disco introducido
 bool g_currentCoreSupportsNoGame;
@@ -2543,11 +2548,9 @@ void closeGame(){
 		 * musica de menu). */
 		gameMenu->g_midi.panic();
 		g_midiFastForwardCut = false;
-#ifndef NO_SRAM
 		//Save the sram if needed
-		if (gameMenu->statesSram.saveSram(romPaths.sram.c_str(), false))
+		if (!g_noSram && gameMenu->statesSram.saveSram(romPaths.sram.c_str(), false))
 			gameMenu->statesSram.saveSramImmediatly();
-#endif
 
 		// Multi-disc: persistir indice del disco actual para la proxima carga
 		if (!g_currentRompath.empty() && disk_control.get_num_images &&
@@ -2594,11 +2597,54 @@ void closeGame(){
 	}
 }
 
+/* El emulador (.cfg de config) del juego que se va a lanzar: el seleccionado en
+ * el menu si su executable incluye este core, y si no (lanzado por parametro)
+ * el primero que lo declare. */
+static ConfigEmu* emuForRunningCore(){
+	CfgLoader* loader = gameMenu->getCfgLoader();
+	const std::string exe = Constant::getAppExecutable();
+	ConfigEmu* emu = loader->getCfgEmu();
+	if (emu != NULL && emu->executable.find(exe) != std::string::npos)
+		return emu;
+	ConfigEmu* found = loader->findCfgEmu(exe);
+	return found != NULL ? found : emu;
+}
+
+/* Opciones por emulador que antes eran de compilacion por core (NO_SRAM,
+ * PATH_REPLACE, HAVE_CHD): con los cores en dll el ejecutable es uno solo,
+ * asi que salen del .cfg del sistema. Sin emulador, lo de antes por defecto. */
+/* no_sram: "yes", "no" o la lista de cores (sin extension, separados por ";")
+ * a los que se aplica, para los emuladores con varios cores donde solo alguno
+ * guarda por su cuenta (psx: pcsxr-360 si, beetle-psx no). */
+static bool emuNoSram(const ConfigEmu* emu){
+	if (emu == NULL) return false;
+	std::string value = Constant::Trim(emu->no_sram);
+	Constant::lowerCase(&value);
+	if (value.empty() || value == "no") return false;
+	if (value == "yes") return true;
+	std::string exe = dirutil::getFileNameNoExt(Constant::getAppExecutable());
+	Constant::lowerCase(&exe);
+	std::vector<std::string> cores = Constant::splitChar(value, ';');
+	for (std::size_t i = 0; i < cores.size(); i++){
+		std::string core = dirutil::getFileNameNoExt(Constant::Trim(cores[i]));
+		if (core == exe) return true;
+	}
+	return false;
+}
+
+static void applyEmuRuntimeFlags(){
+	ConfigEmu* emu = emuForRunningCore();
+	g_noSram = emuNoSram(emu);
+	setVfsPathReplace(emu != NULL ? emu->path_replace : std::string());
+	Achievements::setChdEnabled(emu == NULL || emu->chd);
+}
+
 /**
 *
 */
 int launchGame(std::string rompath, bool tmpDelete){
 	dirutil dir;
+	applyEmuRuntimeFlags();
 	// Reset de la rotacion antes de arrancar el core: si el nuevo core no llama
 	// a RETRO_ENVIRONMENT_SET_ROTATION, asumimos orientacion estandar (0 grados).
 	g_screen_rotation = 0;
@@ -2729,12 +2775,16 @@ bool loadGameAtStart(int argc, char *argv[]){
 			BYTE* pLaunchData = new BYTE [ dwLaunchDataSize ];
 			dwStatus = XGetLaunchData( pLaunchData, dwLaunchDataSize );
 			romToLaunch = (char*)pLaunchData;
+			#ifdef LIBRETRO_DYNAMIC
+			/* Fuera el "--core=<Core>|": el core ya lo cargo loadDynamicCoreAtStart */
+			CoreDll::takeLaunchParam(romToLaunch);
+			#endif
 			LOG_DEBUG("Parametros recibidos: %s\n", romToLaunch.c_str());
 			//If we come from an exception, don't launch anything
 			if (START_FROM_EXCEPTION.compare(romToLaunch) == 0){
 				LOG_DEBUG("Starting emulator from a previous exception");
 				g_start_from_exception = true;
-			} else {
+			} else if (!romToLaunch.empty()) {
 				ret = launchGame(romToLaunch) == 1;	
 			}
 		} else if (dwStatus == ERROR_NOT_FOUND) {
@@ -2744,12 +2794,15 @@ bool loadGameAtStart(int argc, char *argv[]){
 	#else 
 		if (argc > 1){
 			romToLaunch = argv[1];
+			#ifdef LIBRETRO_DYNAMIC
+			CoreDll::takeLaunchParam(romToLaunch);   /* ver la rama de la 360 */
+			#endif
 			LOG_DEBUG("argv[1]: %s\n", argv[1]);
 			if (START_FROM_EXCEPTION.compare(romToLaunch) == 0){
 				LOG_DEBUG("Starting emulator from a previous exception");
 				g_start_from_exception = true;
-			} else {
-				ret = launchGame(argv[1]) == 1;
+			} else if (!romToLaunch.empty()) {
+				ret = launchGame(romToLaunch) == 1;
 			}
 		}
 	#endif	
@@ -2766,14 +2819,14 @@ bool loadGameAtStart(int argc, char *argv[]){
 
 
 inline void updateGame() {
-    #ifndef NO_SRAM
+    if (!g_noSram) {
 	const Uint32 currentTime = SDL_GetTicks();
     // Verificamos si ha pasado el intervalo desde el ultimo guardado
 	if (currentTime - gameMenu->statesSram.saveContext.lastSramSaved >= INTERVAL_SRAM_SAVE) {
         gameMenu->statesSram.saveSram(romPaths.sram.c_str());
         gameMenu->statesSram.saveContext.lastSramSaved = currentTime;
     }
-	#endif
+	}
 	// retro_run hace todo: 
 	// 1. Llama a input_poll() -> update_input()
 	// 2. Calcula la logica del juego
@@ -2871,6 +2924,11 @@ void processFrontendEvents(){
 void closeResources() {
 	closeGame();
 	refresco50AlSalir();
+	#ifdef LIBRETRO_DYNAMIC
+	/* Despues de closeGame, que ya ha hecho retro_deinit, y antes de borrar el
+	 * logger, que unload usa */
+	CoreDll::unload();
+	#endif
 
 	/* Musica: parar el dispositivo ANTES de destruir el reproductor, o el
 	 * callback podria entrar a leer un anillo que ya no existe.  El destructor
@@ -2996,7 +3054,15 @@ static void __declspec(noinline) printAndDelay(){
 	if (!g_start_from_exception){
 		Launcher launch;
 		std::string pams = START_FROM_EXCEPTION;
+		#ifdef LIBRETRO_DYNAMIC
+		/* El ejecutable de verdad (getAppExecutable es el nombre del core), con
+		 * el mismo core */
+		if (CoreDll::isLoaded())
+			pams = CoreDll::buildLaunchParam(CoreDll::name(), pams);
+		launch.launchXboxWin(Constant::getAppDir() + Constant::getFileSep() + CoreDll::selfExecutable(), pams);
+		#else
 		launch.launchXboxWin(Constant::getAppDir() + Constant::getFileSep() + Constant::getAppExecutable(), pams);
+		#endif
 	}
 }
 
@@ -3184,10 +3250,146 @@ void initObjects(int argc, char *argv[]){
 	gameMenu->applyMenuBackground();
 }
 
+#ifdef LIBRETRO_DYNAMIC
+/* A partir de cargar un core, este ejecutable "es" el suyo: GameMenu::
+ * emuCanLaunchGame compara con esto el ejecutable configurado para el sistema
+ * ("Gambatte.xex"), y es lo que sale en el log de excepciones. */
+static void setDynamicCoreIdentity(const std::string& core){
+	#ifdef _XBOX
+		Constant::setAppExecutable(core + ".xex");
+	#else
+		Constant::setAppExecutable(core + ".exe");
+	#endif
+	g_excp_emulator_path = Constant::getAppExecutable();
+	LOG_INFO("CoreDll: este ejecutable hace de %s", Constant::getAppExecutable().c_str());
+}
+
+/**
+* Configuracion Release_dynamic (ver libretro/libretro_dynamic.h): carga la DLL
+* del core que diga el parametro de lanzamiento, "--core=<Core>|<rom>". Es el
+* camino al relanzarse tras una excepcion; elegir un juego en el menu cambia de
+* core sin relanzar (switchDynamicCore).
+*
+* Tiene que ir antes de initObjects: CfgLoader le pregunta al core su nombre y
+* sus extensiones al crearse, y todo lo que Salvia prepara por core sale de ahi.
+* La rom del parametro la sigue leyendo loadGameAtStart, que quita el prefijo.
+*/
+static void loadDynamicCoreAtStart(int argc, char *argv[]){
+	CoreDll::setSelfExecutable(Constant::getAppExecutable());
+
+	std::string param;
+	#ifdef _XBOX
+		DWORD size = 0;
+		if (XGetLaunchDataSize(&size) == ERROR_SUCCESS && size > 0){
+			std::vector<char> data(size + 1, 0);
+			if (XGetLaunchData(&data[0], size) == ERROR_SUCCESS)
+				param = &data[0];
+		}
+	#else
+		if (argc > 1) param = argv[1];
+	#endif
+
+	const std::string core = CoreDll::takeLaunchParam(param);
+	if (core.empty()){
+		LOG_INFO("CoreDll: sin core en el lanzamiento, frontend sin core hasta elegir un juego");
+		return;
+	}
+	if (CoreDll::load(core))
+		setDynamicCoreIdentity(core);
+}
+
+/**
+* Cambia al core 'core' sin relanzar. Lo llama GameMenu::launchProgram en cada
+* juego cuyo core tiene DLL, aunque sea el que ya esta cargado (se recarga);
+* despues se carga el juego en este mismo proceso.
+*
+* Con un core enlazado esto no pasaba nunca: cada core era un proceso y todo lo
+* que registraba vivia lo mismo que el. Aqui hay que deshacer a mano lo que el
+* core anterior dejo en Salvia y volver a hacer lo que se hace al arrancar
+* (CfgLoader, opciones, mandos, menus).
+*/
+bool switchDynamicCore(const std::string& core){
+	/* Sin atajo si ya es el core cargado: se recarga igual (ver
+	 * GameMenu::launchProgram). Para reutilizar la DLL entre juegos del mismo
+	 * core, volver a poner aqui:
+	 *     if (CoreDll::isLoaded() && CoreDll::name() == core) return true;
+	 * y revertir tambien lo que se indica en launchProgram. */
+	if (!CoreDll::exists(core)) return false;
+
+	/* 1. El juego del core anterior: retro_unload_game y retro_deinit, y lo que
+	 *    Salvia suelta con el juego (cheats, MIDI, mapas de memoria, el
+	 *    callback de estado de audio...). */
+	closeGame();
+
+	/* 2. Lo que el core anterior registro para toda la sesion. Son punteros a
+	 *    codigo y datos de su DLL, que se va a descargar. */
+	core_key_callback = nullptr;
+	memset(&disk_control, 0, sizeof(disk_control));
+	memset(&disk_control_ext, 0, sizeof(disk_control_ext));
+	g_hasDiskControl = false;
+	gameMenu->sync->setAudioStatusCallback(NULL);
+	g_currentCoreSupportsNoGame = false;
+	fmt = RETRO_PIXEL_FORMAT_RGB565;
+	g_screen_rotation = 0;
+	for (int p = 0; p < MAX_PLAYERS; p++){
+		gameMenu->joystick->g_ports[p].available_types.clear();
+	}
+	#if defined(SALVIA_GPU_VIDEO) && (defined(_XBOX) || defined(WIN))
+	/* La textura de un core que dibuja con Direct3D (environment 30003) es
+	 * suya: la retira el mismo en retro_unload_game, pero si no lo hizo, el
+	 * frontend no puede seguir muestreandola cuando su DLL ya no esta. */
+	SDL_XBOX_SetExternalGameTexture(NULL, 0, 0);
+	#endif
+
+	/* 3. Sus opciones: las del nuevo las declara el al cargar */
+	CfgLoader *loader = gameMenu->getCfgLoader();
+	loader->startupLibretroParams.clear();
+	loader->gameSpecificLibretroParams.clear();
+	loader->libretroCategories.clear();
+
+	/* 4. Cargar. CoreDll::load descarga el anterior y le pasa al nuevo los
+	 *    callbacks de Salvia: con retro_set_environment declara sus opciones
+	 *    y sus tipos de mando, y los menus se rellenan solos. */
+	if (!CoreDll::load(core)){
+		LOG_ERROR("CoreDll: no se ha podido cambiar a %s", core.c_str());
+		Constant::setAppExecutable(CoreDll::selfExecutable());   //sin core
+		gameMenu->configMenus->poblarCoreOptions(loader);
+		gameMenu->configMenus->poblarJoystickTypes(gameMenu->joystick);
+		return false;
+	}
+	/* Identidad antes de loadCoreParams: CfgLoader::coreSystemOpt busca el
+	 * system_opt del emulador por este ejecutable (puae.xex -> Amiga). */
+	setDynamicCoreIdentity(core);
+
+	/* 5. Lo que CfgLoader saca del core al crearse (initMainConfig y
+	 *    loadCoreParams): nombre, version, extensiones y su fichero de opciones,
+	 *    que va por el nombre del core. */
+	{
+		struct retro_system_info info;
+		memset(&info, 0, sizeof(info));
+		retro_get_system_info(&info);
+		CfgLoader::configMain[cfg::libretro_core].setPropValue(std::string(info.library_name ? info.library_name : ""));
+		CfgLoader::configMain[cfg::libretro_core_version].setPropValue(std::string(info.library_version ? info.library_version : ""));
+		CfgLoader::configMain[cfg::libretro_core_extensions].setPropValue(std::string(info.valid_extensions ? info.valid_extensions : ""));
+	}
+	loader->loadCoreParams();
+
+	/* 6. Menus que dependen del core */
+	gameMenu->configMenus->poblarCoreOptions(loader);
+	gameMenu->configMenus->resetIndexPos();
+	gameMenu->configMenus->poblarJoystickTypes(gameMenu->joystick);
+	gameMenu->configMenus->poblarMenuDiscos(g_currentCoreSupportsNoGame ? BOOT_NO_DISK : BOOT_WITH_DISK);
+	return true;
+}
+#endif
+
 // 1. Creamos una funcion intermedia que ejecute toda la logica de inicializacion de variables.
 // Esta funcion SI puede manejar objetos de C++, std::string, news, etc.
 void initFrontend(int argc, char *argv[]) {
 	initPathAndLog(argv);
+	#ifdef LIBRETRO_DYNAMIC
+	loadDynamicCoreAtStart(argc, argv);
+	#endif
 	initObjects(argc, argv);
 }
 

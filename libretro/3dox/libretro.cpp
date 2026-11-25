@@ -267,6 +267,29 @@ static void cd_async_start(void)   /* crea locks/evento/hilo UNA vez */
    g_cd_ready  = true;
 }
 
+/* Lo contrario de cd_async_start: termina el hilo y suelta locks y evento. Lo
+   llama retro_deinit: con el core en una DLL (Release_dynamic de Salvia) el
+   proceso sigue vivo al cambiar de core, y este hilo, que se despierta cada
+   15 ms, ejecutaria codigo de una DLL ya descargada. El proximo
+   retro_load_game lo vuelve a crear. */
+static void cd_async_stop(void)
+{
+   if (!g_cd_ready) return;
+   InterlockedExchange(&g_cd_run, 0);   /* g_cd_async se queda como lo dejo la opcion */
+   SetEvent(g_cd_ev);
+   if (g_cd_thread)
+   {
+      WaitForSingleObject(g_cd_thread, INFINITE);
+      CloseHandle(g_cd_thread);
+      g_cd_thread = NULL;
+   }
+   CloseHandle(g_cd_ev);
+   g_cd_ev = NULL;
+   DeleteCriticalSection(&g_cd_ring_cs);
+   DeleteCriticalSection(&g_cd_io_cs);
+   g_cd_ready = false;
+}
+
 /* NVRAM lives inside the core; we expose the pointer as SRAM */
 static void         *g_nvram_ptr    = NULL;
 static bool          g_nvram_checked = false;  /* format-if-blank done for this load? */
@@ -276,6 +299,8 @@ static bool          g_nvram_checked = false;  /* format-if-blank done for this 
    the CPU (ARM) has headroom and how slow the CEL really is. */
 extern "C" void      _madam_GetCelStats(long *us, long *renders, long *triggers);
 extern "C" void      _dsp_GetStats(long *us, long *samples, long *peak);
+extern "C" void      _dsp_StopThread(void);     /* _3do_sys.cpp */
+extern "C" void      _madam_StopThread(void);   /* Madam.cpp */
 static double        g_arm_us_accum = 0.0;
 static int           g_arm_frames   = 0;
 static double        g_cd_us_accum  = 0.0;   /* tiempo en lecturas de sector (hilo ARM) */
@@ -973,6 +998,12 @@ void retro_init(void)
 
 void retro_deinit(void)
 {
+   /* Los hilos del core (lectura del CD, DSP y CEL) se paran aqui y no al
+      salir del proceso: en una DLL que se descarga no puede quedar ninguno. */
+   cd_async_stop();
+   _dsp_StopThread();
+   _madam_StopThread();
+
    free(g_frame); g_frame = NULL;
    free(g_bios);  g_bios  = NULL;
    free(g_video); g_video = NULL;
@@ -1042,7 +1073,7 @@ bool retro_load_game(const struct retro_game_info *game)
       return false;
 
    open_disc(game ? game->path : NULL);
-   cd_async_start();   /* crea el hilo prefetcher del CD (una sola vez) */
+   cd_async_start();   /* crea el hilo prefetcher del CD (si no existe; lo para retro_deinit) */
 
    /* FDP_INIT runs _3do_Init(): it calls EXT_READ_ROMS and (with THREADING)
       spawns the DSP thread, so audio + bios must be ready before this. */

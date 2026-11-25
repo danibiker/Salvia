@@ -1,0 +1,38 @@
+PROXY DE DIRECT3D PARA LOS CORES EN DLL DE LA 360
+=================================================
+
+En la 360 Direct3D es una biblioteca estatica (d3d9.lib) y solo puede haber un
+device por proceso: el de Salvia.  Los cores que dibujan con D3D (xbox64,
+pcsxr-360, mgba, fbneo) piden ese device con el environment 30002 y, en las
+configuraciones de un solo core, llaman a las D3DDevice_* del mismo d3d9.lib
+que Salvia.  Una DLL que enlazase su propio d3d9.lib tendria una segunda copia
+de la biblioteca, con su propio estado interno, trabajando sobre el device de la
+otra.
+
+Asi que las DLL de esos cores no enlazan d3d9.lib sino coredll_d3d9.lib: una
+funcion con el mismo nombre y los mismos parametros por cada funcion de d3d9.h,
+que salta a la de Salvia por una tabla.  Al cargar la DLL, Salvia
+(src/libretro/libretro_dynamic.cpp) le pasa la tabla con las direcciones de sus
+funciones por el ordinal 101 (salvia_set_d3d9_table).  d3dx9.lib y
+xgraphics.lib tampoco se enlazan en la DLL: por dentro usan funciones internas
+de d3d9.lib (el ensamblador de microcodigo, D3D::SetTextureHeader...) que estan
+en los mismos objetos que las del device.  Las suyas que usan los cores
+(d3d9proxy_extra.txt) pasan tambien por la tabla.
+
+Ficheros:
+  gend3d9proxy.pl          genera los dos siguientes desde el XDK
+  d3d9proxy_extra.txt      las funciones de d3dx9 y xgraphics que entran en la tabla
+  d3d9proxy_thunks.cpp     las funciones de la DLL (GENERADO)
+  src/libretro/d3d9proxy_list.h   la lista y el orden de la tabla (GENERADO),
+                           compartida por Salvia y la DLL; D3DPX_HASH comprueba
+                           al cargar que los dos son de la misma lista
+  coredll_d3d9.vcxproj     la biblioteca, solo Xbox 360
+
+Regenerar (si cambia el XDK), desde la raiz de Salvia:
+  perl libretro\coredll\d3d9proxy\gend3d9proxy.pl "%XEDK%\include\xbox" "%XEDK%\lib\xbox" .
+y recompilar Salvia (Release_dynamic) y las DLL de los cores con D3D.
+
+En cores.txt, la marca "d3d" de un core hace que gendll.pl enlace su DLL de la
+360 con coredll_d3d9.lib, exporte el ordinal 101 e ignore los d3d9, d3dx9 y
+xgraphics que pidan los objetos del core: lo que falte en la tabla da error al
+enlazar (se anade a d3d9proxy_extra.txt o, si es de d3d9.h, ya deberia estar).

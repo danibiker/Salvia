@@ -2327,6 +2327,23 @@ void retro_init(void)
     s_lista_ok = 1;
 }
 
+/* [Salvia, core en DLL] Ordinal 102 (CORE_ORD_SALVIA_CORE_SHUTDOWN, en
+ * src/libretro/coredll_abi.h de Salvia): la llama Salvia despues de
+ * `retro_deinit` y antes de descargar la DLL.  `retro_deinit` APARCA los hilos
+ * del emulador y de la lista para reutilizarlos en el siguiente juego del
+ * ejecutable de un solo core (ver su nota), y el de compilar shaders vive lo
+ * que el proceso; con la DLL no hay siguiente juego sobre este codigo, y un
+ * hilo aparcado se despertaria dentro de una DLL ya descargada.  En el
+ * ejecutable de un solo core nadie la llama. */
+extern "C" void gxd3d_tev_async_fin(void);   /* xenon/gx_d3d9_tev.cpp */
+
+extern "C" void salvia_core_shutdown(void)
+{
+    hilo_emu_destruir();
+    hilo_lista_destruir();
+    gxd3d_tev_async_fin();
+}
+
 void retro_deinit(void)
 {
     /* Primero el hilo: puede estar emulando todavia si el frontend no llamo

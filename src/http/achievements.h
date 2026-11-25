@@ -835,6 +835,9 @@ public:
 	static int countUserUnlocked(rc_client_t* client);
 	static void updateAchievements(rc_client_t* client);
 	static void send_message_game_loaded();	
+	/* chd del emulador del juego (ConfigEmu::chd): hash de .chd para los logros.
+	 * Era la opcion de compilacion HAVE_CHD; lo fija launchGame. */
+	static void setChdEnabled(bool enabled);
 
 	void doUnload(){
 		rc_client_unload_game(g_client);

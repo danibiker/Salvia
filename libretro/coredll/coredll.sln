@@ -1,0 +1,342 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 11.00
+# Visual Studio 2010
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "coredll_compat", "compat\coredll_compat.vcxproj", "{D2A422EE-58FF-447B-AEED-00926E620485}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "coredll_d3d9", "d3d9proxy\coredll_d3d9.vcxproj", "{4F61DCC6-7875-4F75-9FB6-78464318F61F}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "tyrquake_dll", "tyrquake_dll.vcxproj", "{483B01DC-FF0A-4858-975D-749B693DC066}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "dosbox-pure_dll", "dosbox-pure_dll.vcxproj", "{0B591BEF-1364-4B6C-AC89-9D8674D3888B}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "beetle-psx_dll", "beetle-psx_dll.vcxproj", "{A3ED1126-975B-4846-A70F-03F9B9F85018}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "snes9x2010_dll", "snes9x2010_dll.vcxproj", "{D6A45A1D-BABD-4B7A-AE16-0DA152B58AB3}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "snes9x_dll", "snes9x_dll.vcxproj", "{9570B83C-A85B-4705-8556-B773F618CD73}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "genesis-plus-gx_dll", "genesis-plus-gx_dll.vcxproj", "{8864F985-5DBF-4DE8-A818-38F6A011B8E4}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "scummvm_dll", "scummvm_dll.vcxproj", "{D85120B0-1E94-493B-80BB-335C9BE51C6A}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "mgba_dll", "mgba_dll.vcxproj", "{2AA5E81C-988C-4458-9E38-7ED968176C3F}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+		{4F61DCC6-7875-4F75-9FB6-78464318F61F} = {4F61DCC6-7875-4F75-9FB6-78464318F61F}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "stella2014_dll", "stella2014_dll.vcxproj", "{D6A19F88-C9C5-4421-ABA3-1E5856918099}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "bluemsx_dll", "bluemsx_dll.vcxproj", "{CABD3D6E-DCEF-4470-8918-7C377DC1BCF3}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "puae_dll", "puae_dll.vcxproj", "{C1C1D18F-2AB6-4EED-9AA1-6644059D291B}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "puae2021_dll", "puae2021_dll.vcxproj", "{BDF7B96C-401D-4958-A69D-0DDF2C30F8EA}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "cannonball_dll", "cannonball_dll.vcxproj", "{11E6F166-4712-4BAE-A242-F8944AB79544}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "px68k_dll", "px68k_dll.vcxproj", "{70E247BA-F04F-4C37-9EF5-571929BCEB90}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "frodo-c64_dll", "frodo-c64_dll.vcxproj", "{207F86B5-4BD2-41FD-9E34-5810DAD5068D}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "frodo-c64_sc_dll", "frodo-c64_sc_dll.vcxproj", "{ADBCB70A-35BD-4663-8779-4F270E0749EF}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "atari-800_dll", "atari-800_dll.vcxproj", "{9098E73E-1751-4827-A2AF-FC24E0712753}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "beetle-ngp_dll", "beetle-ngp_dll.vcxproj", "{840CCAE2-3A6E-4990-ABA8-1BD091FF0C2C}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "beetle-lynx_dll", "beetle-lynx_dll.vcxproj", "{984AABE7-1CD6-4F20-8F5F-4909D7FA5315}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "beetle-vb_dll", "beetle-vb_dll.vcxproj", "{ED32140F-51DB-47E1-A622-B6D356E36BFD}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "beetle-wswan_dll", "beetle-wswan_dll.vcxproj", "{DB48DEAE-61D5-4113-A69F-5D3D0B9139F9}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "opera-3do_dll", "opera-3do_dll.vcxproj", "{8BCF1769-2A67-4DC5-810E-599E76C88C48}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "3dox_dll", "3dox_dll.vcxproj", "{96A5E7AD-E9A0-45F6-A1A0-490A61F52CDC}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "prboom_dll", "prboom_dll.vcxproj", "{D1CD3977-EC68-4F30-ABE1-A8769CCC3537}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "mame-2003-plus_dll", "mame-2003-plus_dll.vcxproj", "{06CEB16F-9074-4A47-BEA3-B2428B0DB615}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "fbneo_dll", "fbneo_dll.vcxproj", "{F16703CA-9910-4DF4-888C-01E267D026D6}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+		{4F61DCC6-7875-4F75-9FB6-78464318F61F} = {4F61DCC6-7875-4F75-9FB6-78464318F61F}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "fbanext_dll", "fbanext_dll.vcxproj", "{940A6671-76F1-4F51-A7D6-FE4A8992C7CE}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "picodrive_dll", "picodrive_dll.vcxproj", "{AD3BDE24-F4A7-47B5-9375-2E4BCF783066}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "vba-next_dll", "vba-next_dll.vcxproj", "{BCD34ED4-CB34-4CD7-9749-6013A0023FDF}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "beetle-pce-fast_dll", "beetle-pce-fast_dll.vcxproj", "{144AE47C-8077-47EF-80F8-C91E24F10811}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "beetle-pce_dll", "beetle-pce_dll.vcxproj", "{7FCA25A6-E210-4171-9BDE-CCC01833C617}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "beetle-pce-fx_dll", "beetle-pce-fx_dll.vcxproj", "{1E7F014D-2F21-446B-8A9D-EEC73A6C4DEC}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "gambatte_dll", "gambatte_dll.vcxproj", "{B583751B-0650-40F7-9105-B7A77D8EB5EA}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "nestopia_dll", "nestopia_dll.vcxproj", "{AA085781-F39A-4ADC-8032-6CCD2D8D637F}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "xbox64_dll", "xbox64_dll.vcxproj", "{62EEF834-35CA-4645-AEC5-F7D821DEE5A7}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+		{4F61DCC6-7875-4F75-9FB6-78464318F61F} = {4F61DCC6-7875-4F75-9FB6-78464318F61F}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "pcsxr-360_dll", "pcsxr-360_dll.vcxproj", "{D3BE4563-26D0-48CB-95C1-C2508855970C}"
+	ProjectSection(ProjectDependencies) = postProject
+		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
+		{4F61DCC6-7875-4F75-9FB6-78464318F61F} = {4F61DCC6-7875-4F75-9FB6-78464318F61F}
+	EndProjectSection
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Release|Win32 = Release|Win32
+		Release|Xbox 360 = Release|Xbox 360
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{D2A422EE-58FF-447B-AEED-00926E620485}.Release|Win32.ActiveCfg = Release|Win32
+		{D2A422EE-58FF-447B-AEED-00926E620485}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{D2A422EE-58FF-447B-AEED-00926E620485}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{4F61DCC6-7875-4F75-9FB6-78464318F61F}.Release|Win32.ActiveCfg = Release|Win32
+		{4F61DCC6-7875-4F75-9FB6-78464318F61F}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{4F61DCC6-7875-4F75-9FB6-78464318F61F}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{483B01DC-FF0A-4858-975D-749B693DC066}.Release|Win32.ActiveCfg = Release|Win32
+		{483B01DC-FF0A-4858-975D-749B693DC066}.Release|Win32.Build.0 = Release|Win32
+		{483B01DC-FF0A-4858-975D-749B693DC066}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{483B01DC-FF0A-4858-975D-749B693DC066}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{0B591BEF-1364-4B6C-AC89-9D8674D3888B}.Release|Win32.ActiveCfg = Release|Win32
+		{0B591BEF-1364-4B6C-AC89-9D8674D3888B}.Release|Win32.Build.0 = Release|Win32
+		{0B591BEF-1364-4B6C-AC89-9D8674D3888B}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{0B591BEF-1364-4B6C-AC89-9D8674D3888B}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{A3ED1126-975B-4846-A70F-03F9B9F85018}.Release|Win32.ActiveCfg = Release|Win32
+		{A3ED1126-975B-4846-A70F-03F9B9F85018}.Release|Win32.Build.0 = Release|Win32
+		{A3ED1126-975B-4846-A70F-03F9B9F85018}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{D6A45A1D-BABD-4B7A-AE16-0DA152B58AB3}.Release|Win32.ActiveCfg = Release|Win32
+		{D6A45A1D-BABD-4B7A-AE16-0DA152B58AB3}.Release|Win32.Build.0 = Release|Win32
+		{D6A45A1D-BABD-4B7A-AE16-0DA152B58AB3}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{D6A45A1D-BABD-4B7A-AE16-0DA152B58AB3}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{9570B83C-A85B-4705-8556-B773F618CD73}.Release|Win32.ActiveCfg = Release|Win32
+		{9570B83C-A85B-4705-8556-B773F618CD73}.Release|Win32.Build.0 = Release|Win32
+		{9570B83C-A85B-4705-8556-B773F618CD73}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{9570B83C-A85B-4705-8556-B773F618CD73}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{8864F985-5DBF-4DE8-A818-38F6A011B8E4}.Release|Win32.ActiveCfg = Release|Win32
+		{8864F985-5DBF-4DE8-A818-38F6A011B8E4}.Release|Win32.Build.0 = Release|Win32
+		{8864F985-5DBF-4DE8-A818-38F6A011B8E4}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{8864F985-5DBF-4DE8-A818-38F6A011B8E4}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{D85120B0-1E94-493B-80BB-335C9BE51C6A}.Release|Win32.ActiveCfg = Release|Win32
+		{D85120B0-1E94-493B-80BB-335C9BE51C6A}.Release|Win32.Build.0 = Release|Win32
+		{D85120B0-1E94-493B-80BB-335C9BE51C6A}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{D85120B0-1E94-493B-80BB-335C9BE51C6A}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{2AA5E81C-988C-4458-9E38-7ED968176C3F}.Release|Win32.ActiveCfg = Release|Win32
+		{2AA5E81C-988C-4458-9E38-7ED968176C3F}.Release|Win32.Build.0 = Release|Win32
+		{2AA5E81C-988C-4458-9E38-7ED968176C3F}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{2AA5E81C-988C-4458-9E38-7ED968176C3F}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{D6A19F88-C9C5-4421-ABA3-1E5856918099}.Release|Win32.ActiveCfg = Release|Win32
+		{D6A19F88-C9C5-4421-ABA3-1E5856918099}.Release|Win32.Build.0 = Release|Win32
+		{D6A19F88-C9C5-4421-ABA3-1E5856918099}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{D6A19F88-C9C5-4421-ABA3-1E5856918099}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{CABD3D6E-DCEF-4470-8918-7C377DC1BCF3}.Release|Win32.ActiveCfg = Release|Win32
+		{CABD3D6E-DCEF-4470-8918-7C377DC1BCF3}.Release|Win32.Build.0 = Release|Win32
+		{CABD3D6E-DCEF-4470-8918-7C377DC1BCF3}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{CABD3D6E-DCEF-4470-8918-7C377DC1BCF3}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{C1C1D18F-2AB6-4EED-9AA1-6644059D291B}.Release|Win32.ActiveCfg = Release|Win32
+		{C1C1D18F-2AB6-4EED-9AA1-6644059D291B}.Release|Win32.Build.0 = Release|Win32
+		{C1C1D18F-2AB6-4EED-9AA1-6644059D291B}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{C1C1D18F-2AB6-4EED-9AA1-6644059D291B}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{BDF7B96C-401D-4958-A69D-0DDF2C30F8EA}.Release|Win32.ActiveCfg = Release|Win32
+		{BDF7B96C-401D-4958-A69D-0DDF2C30F8EA}.Release|Win32.Build.0 = Release|Win32
+		{BDF7B96C-401D-4958-A69D-0DDF2C30F8EA}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{BDF7B96C-401D-4958-A69D-0DDF2C30F8EA}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{11E6F166-4712-4BAE-A242-F8944AB79544}.Release|Win32.ActiveCfg = Release|Win32
+		{11E6F166-4712-4BAE-A242-F8944AB79544}.Release|Win32.Build.0 = Release|Win32
+		{11E6F166-4712-4BAE-A242-F8944AB79544}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{11E6F166-4712-4BAE-A242-F8944AB79544}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{70E247BA-F04F-4C37-9EF5-571929BCEB90}.Release|Win32.ActiveCfg = Release|Win32
+		{70E247BA-F04F-4C37-9EF5-571929BCEB90}.Release|Win32.Build.0 = Release|Win32
+		{70E247BA-F04F-4C37-9EF5-571929BCEB90}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{70E247BA-F04F-4C37-9EF5-571929BCEB90}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{207F86B5-4BD2-41FD-9E34-5810DAD5068D}.Release|Win32.ActiveCfg = Release|Win32
+		{207F86B5-4BD2-41FD-9E34-5810DAD5068D}.Release|Win32.Build.0 = Release|Win32
+		{207F86B5-4BD2-41FD-9E34-5810DAD5068D}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{207F86B5-4BD2-41FD-9E34-5810DAD5068D}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{ADBCB70A-35BD-4663-8779-4F270E0749EF}.Release|Win32.ActiveCfg = Release|Win32
+		{ADBCB70A-35BD-4663-8779-4F270E0749EF}.Release|Win32.Build.0 = Release|Win32
+		{ADBCB70A-35BD-4663-8779-4F270E0749EF}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{ADBCB70A-35BD-4663-8779-4F270E0749EF}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{9098E73E-1751-4827-A2AF-FC24E0712753}.Release|Win32.ActiveCfg = Release|Win32
+		{9098E73E-1751-4827-A2AF-FC24E0712753}.Release|Win32.Build.0 = Release|Win32
+		{9098E73E-1751-4827-A2AF-FC24E0712753}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{9098E73E-1751-4827-A2AF-FC24E0712753}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{840CCAE2-3A6E-4990-ABA8-1BD091FF0C2C}.Release|Win32.ActiveCfg = Release|Win32
+		{840CCAE2-3A6E-4990-ABA8-1BD091FF0C2C}.Release|Win32.Build.0 = Release|Win32
+		{840CCAE2-3A6E-4990-ABA8-1BD091FF0C2C}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{840CCAE2-3A6E-4990-ABA8-1BD091FF0C2C}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{984AABE7-1CD6-4F20-8F5F-4909D7FA5315}.Release|Win32.ActiveCfg = Release|Win32
+		{984AABE7-1CD6-4F20-8F5F-4909D7FA5315}.Release|Win32.Build.0 = Release|Win32
+		{984AABE7-1CD6-4F20-8F5F-4909D7FA5315}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{984AABE7-1CD6-4F20-8F5F-4909D7FA5315}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{ED32140F-51DB-47E1-A622-B6D356E36BFD}.Release|Win32.ActiveCfg = Release|Win32
+		{ED32140F-51DB-47E1-A622-B6D356E36BFD}.Release|Win32.Build.0 = Release|Win32
+		{ED32140F-51DB-47E1-A622-B6D356E36BFD}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{ED32140F-51DB-47E1-A622-B6D356E36BFD}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{DB48DEAE-61D5-4113-A69F-5D3D0B9139F9}.Release|Win32.ActiveCfg = Release|Win32
+		{DB48DEAE-61D5-4113-A69F-5D3D0B9139F9}.Release|Win32.Build.0 = Release|Win32
+		{DB48DEAE-61D5-4113-A69F-5D3D0B9139F9}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{DB48DEAE-61D5-4113-A69F-5D3D0B9139F9}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{8BCF1769-2A67-4DC5-810E-599E76C88C48}.Release|Win32.ActiveCfg = Release|Win32
+		{8BCF1769-2A67-4DC5-810E-599E76C88C48}.Release|Win32.Build.0 = Release|Win32
+		{8BCF1769-2A67-4DC5-810E-599E76C88C48}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{96A5E7AD-E9A0-45F6-A1A0-490A61F52CDC}.Release|Win32.ActiveCfg = Release|Win32
+		{96A5E7AD-E9A0-45F6-A1A0-490A61F52CDC}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{96A5E7AD-E9A0-45F6-A1A0-490A61F52CDC}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{D1CD3977-EC68-4F30-ABE1-A8769CCC3537}.Release|Win32.ActiveCfg = Release|Win32
+		{D1CD3977-EC68-4F30-ABE1-A8769CCC3537}.Release|Win32.Build.0 = Release|Win32
+		{D1CD3977-EC68-4F30-ABE1-A8769CCC3537}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{D1CD3977-EC68-4F30-ABE1-A8769CCC3537}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{06CEB16F-9074-4A47-BEA3-B2428B0DB615}.Release|Win32.ActiveCfg = Release|Win32
+		{06CEB16F-9074-4A47-BEA3-B2428B0DB615}.Release|Win32.Build.0 = Release|Win32
+		{06CEB16F-9074-4A47-BEA3-B2428B0DB615}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{06CEB16F-9074-4A47-BEA3-B2428B0DB615}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{F16703CA-9910-4DF4-888C-01E267D026D6}.Release|Win32.ActiveCfg = Release|Win32
+		{F16703CA-9910-4DF4-888C-01E267D026D6}.Release|Win32.Build.0 = Release|Win32
+		{F16703CA-9910-4DF4-888C-01E267D026D6}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{F16703CA-9910-4DF4-888C-01E267D026D6}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{940A6671-76F1-4F51-A7D6-FE4A8992C7CE}.Release|Win32.ActiveCfg = Release|Win32
+		{940A6671-76F1-4F51-A7D6-FE4A8992C7CE}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{940A6671-76F1-4F51-A7D6-FE4A8992C7CE}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{AD3BDE24-F4A7-47B5-9375-2E4BCF783066}.Release|Win32.ActiveCfg = Release|Win32
+		{AD3BDE24-F4A7-47B5-9375-2E4BCF783066}.Release|Win32.Build.0 = Release|Win32
+		{AD3BDE24-F4A7-47B5-9375-2E4BCF783066}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{AD3BDE24-F4A7-47B5-9375-2E4BCF783066}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{BCD34ED4-CB34-4CD7-9749-6013A0023FDF}.Release|Win32.ActiveCfg = Release|Win32
+		{BCD34ED4-CB34-4CD7-9749-6013A0023FDF}.Release|Win32.Build.0 = Release|Win32
+		{BCD34ED4-CB34-4CD7-9749-6013A0023FDF}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{BCD34ED4-CB34-4CD7-9749-6013A0023FDF}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{144AE47C-8077-47EF-80F8-C91E24F10811}.Release|Win32.ActiveCfg = Release|Win32
+		{144AE47C-8077-47EF-80F8-C91E24F10811}.Release|Win32.Build.0 = Release|Win32
+		{144AE47C-8077-47EF-80F8-C91E24F10811}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{144AE47C-8077-47EF-80F8-C91E24F10811}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{7FCA25A6-E210-4171-9BDE-CCC01833C617}.Release|Win32.ActiveCfg = Release|Win32
+		{7FCA25A6-E210-4171-9BDE-CCC01833C617}.Release|Win32.Build.0 = Release|Win32
+		{7FCA25A6-E210-4171-9BDE-CCC01833C617}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{7FCA25A6-E210-4171-9BDE-CCC01833C617}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{1E7F014D-2F21-446B-8A9D-EEC73A6C4DEC}.Release|Win32.ActiveCfg = Release|Win32
+		{1E7F014D-2F21-446B-8A9D-EEC73A6C4DEC}.Release|Win32.Build.0 = Release|Win32
+		{1E7F014D-2F21-446B-8A9D-EEC73A6C4DEC}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{1E7F014D-2F21-446B-8A9D-EEC73A6C4DEC}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{B583751B-0650-40F7-9105-B7A77D8EB5EA}.Release|Win32.ActiveCfg = Release|Win32
+		{B583751B-0650-40F7-9105-B7A77D8EB5EA}.Release|Win32.Build.0 = Release|Win32
+		{B583751B-0650-40F7-9105-B7A77D8EB5EA}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{B583751B-0650-40F7-9105-B7A77D8EB5EA}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{AA085781-F39A-4ADC-8032-6CCD2D8D637F}.Release|Win32.ActiveCfg = Release|Win32
+		{AA085781-F39A-4ADC-8032-6CCD2D8D637F}.Release|Win32.Build.0 = Release|Win32
+		{AA085781-F39A-4ADC-8032-6CCD2D8D637F}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{AA085781-F39A-4ADC-8032-6CCD2D8D637F}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{62EEF834-35CA-4645-AEC5-F7D821DEE5A7}.Release|Win32.ActiveCfg = Release|Win32
+		{62EEF834-35CA-4645-AEC5-F7D821DEE5A7}.Release|Win32.Build.0 = Release|Win32
+		{62EEF834-35CA-4645-AEC5-F7D821DEE5A7}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{62EEF834-35CA-4645-AEC5-F7D821DEE5A7}.Release|Xbox 360.Build.0 = Release|Xbox 360
+		{D3BE4563-26D0-48CB-95C1-C2508855970C}.Release|Win32.ActiveCfg = Release|Win32
+		{D3BE4563-26D0-48CB-95C1-C2508855970C}.Release|Win32.Build.0 = Release|Win32
+		{D3BE4563-26D0-48CB-95C1-C2508855970C}.Release|Xbox 360.ActiveCfg = Release|Xbox 360
+		{D3BE4563-26D0-48CB-95C1-C2508855970C}.Release|Xbox 360.Build.0 = Release|Xbox 360
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+EndGlobal

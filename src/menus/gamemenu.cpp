@@ -8,6 +8,7 @@
 #include <beans/structures.h>
 #include <so/launcher.h>
 #include <libretro/libretro.h>
+#include <libretro/libretro_dynamic.h>
 #include <utils/langmanager.h>
 #include <menus/mameparser.h>
 #include <io/keyboard.h>
@@ -1244,6 +1245,40 @@ vector<string> GameMenu::launchProgram(const std::string& fullPathRom){
 		commands.emplace_back(fullPathRom);
 	#else
 		commands.emplace_back(encloseWithCharIfSpaces(fullPathRom, "\"")); 
+	#endif
+
+	#ifdef LIBRETRO_DYNAMIC
+	/* Si el core tiene DLL (cores\<Core>.dll) se carga aqui mismo, sin
+	 * relanzar, y el juego lo carga quien nos llama, como cualquier juego del
+	 * core actual (ver switchDynamicCore en salvia.cpp). La DLL se recarga en
+	 * CADA juego, tambien si es la del core que ya esta cargado: el core empieza
+	 * siempre como recien arrancado (variables globales y estaticas a su valor
+	 * inicial), como cuando cada core era un ejecutable y RELOAD_CORE lo
+	 * relanzaba. Sin DLL, su ejecutable de siempre (abajo): asi conviven cores
+	 * en DLL y cores que todavia no lo estan (los de Direct3D, de momento).
+	 *
+	 * PARA REVERTIRLO (recargar solo al cambiar de core y reutilizar la DLL
+	 * entre juegos del mismo core):
+	 *  1. Aqui, quitar este bloque y llamar a switchDynamicCore solo dentro del
+	 *     if de abajo, antes del LOG_DEBUG:
+	 *         if (!emuCanLaunchGame()){
+	 *             #ifdef LIBRETRO_DYNAMIC
+	 *             if (switchDynamicCore(dirutil::getFileNameNoExt(emu->executable))){
+	 *                 return commands;
+	 *             }
+	 *             #endif
+	 *             LOG_DEBUG(...); this->running = !launcher.launch(commands);
+	 *         }
+	 *  2. En switchDynamicCore (salvia.cpp), volver a poner al principio:
+	 *         if (CoreDll::isLoaded() && CoreDll::name() == core) return true;
+	 *  3. En CoreDll::load (libretro_dynamic.cpp), volver a poner antes del
+	 *     unload():
+	 *         if (coreName == g_coreName) return true;
+	 * Con eso, cannonball y prboom (los de RELOAD_CORE) volverian a arrancar
+	 * su segundo juego sobre el estado que dejo el primero. */
+	if (switchDynamicCore(dirutil::getFileNameNoExt(emu->executable))){
+		return commands;
+	}
 	#endif
 
 	//Comprobamos si hay que lanzar el emulador correspondiente

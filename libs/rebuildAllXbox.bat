@@ -18,6 +18,7 @@ wolfssl\IDE\XBOX360\wolfssl.vcxproj ^
 curl\projects\Windows\VC10\lib\libcurl.vcxproj ^
 minizip\minizip.vcxproj ^
 zlib\zlib.vcxproj ^
+libchdr\libchdr.vcxproj ^
 rcheevos\rcheevos.vcxproj
 
 echo =======================================================

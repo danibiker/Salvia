@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!--
+    Core Genesis-Plus-GX como DLL para la configuracion Release_dynamic de Salvia.
+    Generado con gendll.pl desde cores.txt: cambiar alli y regenerar.
+
+    Enlaza la biblioteca de siempre del core (la misma que la configuracion
+    de Salvia de ese core; compilarla antes) con libretro_core.def, que
+    exporta las retro_* por ordinal. La salida se llama como el ejecutable
+    del core en los .cfg de config (Genesis-Plus-GX), que es como la busca Salvia en
+    cores\:
+      - Xbox 360: build\coredll\Release\Xbox 360\Genesis-Plus-GX.dll -> copiar a cores\ en la consola (imagen XEX)
+      - Win32:    se copia sola a DistroWin\cores\Genesis-Plus-GX.dll
+
+    zlib.lib y minizip.lib (libs\), y en la 360 coredll_compat.lib (compat\:
+    getenv, gethostbyname...), van detras por si el core los usaba de Salvia:
+    el enlazador solo los mira si queda algo sin resolver.
+    Win32 se enlaza con el CRT de la biblioteca del core (CORE_CRT); con el de
+    DLL se ignoran LIBCMT y LIBCPMT, como en Salvia.vcxproj.
+  -->
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|Win32">
+      <Configuration>Release</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|Xbox 360">
+      <Configuration>Release</Configuration>
+      <Platform>Xbox 360</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectName>genesis-plus-gx_dll</ProjectName>
+    <ProjectGuid>{8864F985-5DBF-4DE8-A818-38F6A011B8E4}</ProjectGuid>
+    <RootNamespace>genesis-plus-gx_dll</RootNamespace>
+    <Keyword>Win32Proj</Keyword>
+  </PropertyGroup>
+  <PropertyGroup Label="UserMacros">
+    <CORE_NAME>Genesis-Plus-GX</CORE_NAME>
+    <SALVIA_DIR>$(MSBuildProjectDirectory)\..\..\</SALVIA_DIR>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Platform)'=='Xbox 360'">
+    <CORE_LIB>Genesis-Plus-GX.lib</CORE_LIB>
+    <CORE_LIB_DIR>$(SALVIA_DIR)libretro\genesis-plus-gx\Release\Xbox 360\</CORE_LIB_DIR>
+    <CORE_LIBS_EXTRA></CORE_LIBS_EXTRA>
+    <CORE_LINK_OPTIONS></CORE_LINK_OPTIONS>
+    <CORE_LTCG>true</CORE_LTCG>
+    <!-- El PE y su .lib se quedan en obj; a CORE_OUT_DIR solo va la imagen XEX -->
+    <CORE_OUT_DIR>$(SALVIA_DIR)build\coredll\$(Configuration)\$(Platform)\</CORE_OUT_DIR>
+    <OutDir>$(SALVIA_DIR)build\coredll\obj\$(CORE_NAME)\$(Configuration)\$(Platform)\</OutDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Platform)'=='Win32'">
+    <CORE_LIB>Genesis-Plus-GX.lib</CORE_LIB>
+    <CORE_LIB_DIR>$(SALVIA_DIR)libretro\genesis-plus-gx\Release\Win32\</CORE_LIB_DIR>
+    <CORE_CRT>MultiThreaded</CORE_CRT>
+    <CORE_LIBS_EXTRA></CORE_LIBS_EXTRA>
+    <CORE_LINK_OPTIONS></CORE_LINK_OPTIONS>
+    <CORE_LTCG>true</CORE_LTCG>
+    <CORE_IGNORE_LIBS></CORE_IGNORE_LIBS>
+    <CORE_OUT_DIR>$(SALVIA_DIR)build\coredll\$(Configuration)\$(Platform)\</CORE_OUT_DIR>
+    <OutDir>$(CORE_OUT_DIR)</OutDir>
+  </PropertyGroup>
+  <!-- Antes de Microsoft.Cpp.props: el toolset de la 360 calcula ahi TargetPath
+       y la salida del enlazador con OutDir y TargetName. -->
+  <PropertyGroup>
+    <IntDir>$(SALVIA_DIR)build\coredll\obj\$(CORE_NAME)\$(Configuration)\$(Platform)\</IntDir>
+    <TargetName>$(CORE_NAME)</TargetName>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <CharacterSet>MultiByte</CharacterSet>
+    <WholeProgramOptimization>false</WholeProgramOptimization>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Xbox 360'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <CharacterSet>MultiByte</CharacterSet>
+    <UseOfAtl>false</UseOfAtl>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings" />
+  <ImportGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Condition="'$(Configuration)|$(Platform)'=='Release|Xbox 360'" Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup>
+    <_ProjectFileVersion>10.0.30319.1</_ProjectFileVersion>
+    <LinkIncremental>false</LinkIncremental>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Xbox 360'">
+    <ImageXexOutput>$(CORE_OUT_DIR)$(TargetName).dll</ImageXexOutput>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <Optimization>MaxSpeed</Optimization>
+      <RuntimeLibrary>$(CORE_CRT)</RuntimeLibrary>
+      <PreprocessorDefinitions>WIN32;NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(SALVIA_DIR)src\libretro;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <BufferSecurityCheck>false</BufferSecurityCheck>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <OptimizeReferences>true</OptimizeReferences>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <!-- CORE_LTCG: si la biblioteca del core tiene objetos /GL (ver gendll.pl) -->
+      <LinkTimeCodeGeneration Condition="'$(CORE_LTCG)'=='true'">UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>
+      <ModuleDefinitionFile>libretro_core.def</ModuleDefinitionFile>
+      <AdditionalLibraryDirectories>$(CORE_LIB_DIR);$(SALVIA_DIR)libs\zlib\Release\Win32;$(SALVIA_DIR)libs\minizip\Release\Win32;$(DXSDK_DIR)Lib\x86;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>$(CORE_LIB);$(CORE_LIBS_EXTRA)zlib.lib;minizip.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <IgnoreSpecificDefaultLibraries>$(CORE_IGNORE_LIBS);%(IgnoreSpecificDefaultLibraries)</IgnoreSpecificDefaultLibraries>
+      <AdditionalOptions>$(CORE_LINK_OPTIONS)%(AdditionalOptions)</AdditionalOptions>
+    </Link>
+    <PostBuildEvent>
+      <Command>if not exist "$(SALVIA_DIR)DistroWin\cores" mkdir "$(SALVIA_DIR)DistroWin\cores"
+copy /Y "$(OutDir)$(TargetName)$(TargetExt)" "$(SALVIA_DIR)DistroWin\cores\"</Command>
+    </PostBuildEvent>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Xbox 360'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <Optimization>Full</Optimization>
+      <FavorSizeOrSpeed>Speed</FavorSizeOrSpeed>
+      <StringPooling>true</StringPooling>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <PreprocessorDefinitions>NDEBUG;_XBOX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(SALVIA_DIR)src\libretro;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <BufferSecurityCheck>false</BufferSecurityCheck>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+    </ClCompile>
+    <Link>
+      <!-- Como el ejemplo DynamicLinkLibrary del SDK: punto de entrada de la
+           biblioteca C para DLL, y la marca del kernel con el que se compila. -->
+      <AdditionalOptions>/ignore:4089 /dll /entry:"_DllMainCRTStartup" /include:"XboxKrnlBuildNumber" $(CORE_LINK_OPTIONS)%(AdditionalOptions)</AdditionalOptions>
+      <AdditionalLibraryDirectories>$(CORE_LIB_DIR);$(SALVIA_DIR)libs\zlib\Release\Xbox 360;$(SALVIA_DIR)libs\minizip\Release\Xbox 360;$(CORE_OUT_DIR);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>$(CORE_LIB);$(CORE_LIBS_EXTRA)zlib.lib;minizip.lib;coredll_compat.lib;libcmt.lib;xapilib.lib;xboxkrnl.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <OptimizeReferences>true</OptimizeReferences>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <!-- CORE_LTCG: si la biblioteca del core tiene objetos /GL (ver gendll.pl) -->
+      <LinkTimeCodeGeneration Condition="'$(CORE_LTCG)'=='true'">UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>
+      <!-- Las imagenes de la 360 no se reubican al cargar: cada DLL va en su
+           direccion base, y la imagen entera tiene que acabar antes de
+           0x8C000000. La del enlazador (0x88000000) solo deja 64 MB y puae
+           (76 MB) y puae2021 (65 MB) fallaban con el error 487. Salvia acaba
+           en ~0x82920000, asi que desde 0x84000000 hay 128 MB para el core. -->
+      <BaseAddress>0x84000000</BaseAddress>
+      <SetChecksum>true</SetChecksum>
+      <ModuleDefinitionFile>libretro_core.def</ModuleDefinitionFile>
+    </Link>
+    <ImageXex>
+      <ConfigurationFile>
+      </ConfigurationFile>
+      <AdditionalSections>
+      </AdditionalSections>
+    </ImageXex>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="coredll.c" />
+    <None Include="libretro_core.def" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets" />
+</Project>
