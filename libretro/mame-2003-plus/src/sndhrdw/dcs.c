@@ -11,6 +11,9 @@
 
 #include <math.h>
 
+/* logs of every latch access and DAC update (hundreds a second): off */
+#define DCS_VERBOSE_LOG	0
+
 #define LOG_DCS_TRANSFERS			(0)
 #define LOG_DCS_IO					(0)
 #define LOG_BUFFER_FILLING			(0)
@@ -868,7 +871,7 @@ void dcs_data_w(int data)
 		}
 #endif
 
-	log_cb(RETRO_LOG_DEBUG, LOGPRE "%08X:dcs_data_w(%04X)\n", activecpu_get_pc(), data);
+	{ if (DCS_VERBOSE_LOG) log_cb(RETRO_LOG_DEBUG, LOGPRE "%08X:dcs_data_w(%04X)\n", activecpu_get_pc(), data); }
 
 	cpu_boost_interleave(TIME_IN_USEC(0.5), TIME_IN_USEC(5));
 	cpu_set_irq_line(dcs_cpunum, ADSP2105_IRQ2, ASSERT_LINE);
@@ -893,7 +896,7 @@ static READ16_HANDLER( input_latch_r )
 {
 	if (dcs.auto_ack)
 		input_latch_ack_w(0,0,0);
-  log_cb(RETRO_LOG_DEBUG, LOGPRE "%08X:input_latch_r(%04X)\n", activecpu_get_pc(), dcs.input_data);
+  { if (DCS_VERBOSE_LOG) log_cb(RETRO_LOG_DEBUG, LOGPRE "%08X:input_latch_r(%04X)\n", activecpu_get_pc(), dcs.input_data); }
 	return dcs.input_data;
 }
 
@@ -914,7 +917,7 @@ static void latch_delayed_w(int data)
 
 static WRITE16_HANDLER( output_latch_w )
 {
-	log_cb(RETRO_LOG_DEBUG, LOGPRE "%08X:output_latch_w(%04X) (empty=%d)\n", activecpu_get_pc(), data, IS_OUTPUT_EMPTY());
+	{ if (DCS_VERBOSE_LOG) log_cb(RETRO_LOG_DEBUG, LOGPRE "%08X:output_latch_w(%04X) (empty=%d)\n", activecpu_get_pc(), data, IS_OUTPUT_EMPTY()); }
 	timer_set(TIME_NOW, data, latch_delayed_w);
 }
 
@@ -939,7 +942,7 @@ int dcs_data_r(void)
 	if (dcs.auto_ack)
 		delayed_ack_w(0);
 
-	log_cb(RETRO_LOG_DEBUG, LOGPRE "%08X:dcs_data_r(%04X)\n", activecpu_get_pc(), dcs.output_data);
+	{ if (DCS_VERBOSE_LOG) log_cb(RETRO_LOG_DEBUG, LOGPRE "%08X:dcs_data_r(%04X)\n", activecpu_get_pc(), dcs.output_data); }
 	return dcs.output_data;
 }
 
@@ -959,7 +962,7 @@ static void output_control_delayed_w(int data)
 
 static WRITE16_HANDLER( output_control_w )
 {
-	log_cb(RETRO_LOG_DEBUG, LOGPRE "%04X:output_control = %04X\n", activecpu_get_pc(), data);
+	{ if (DCS_VERBOSE_LOG) log_cb(RETRO_LOG_DEBUG, LOGPRE "%04X:output_control = %04X\n", activecpu_get_pc(), data); }
 	timer_set(TIME_NOW, data, output_control_delayed_w);
 }
 
@@ -1006,7 +1009,7 @@ static void dcs_dac_update(int num, INT16 *buffer, int length)
 		}
 
 		if (i < length)
-			log_cb(RETRO_LOG_DEBUG, LOGPRE "DCS ran out of input data\n");
+			{ if (DCS_VERBOSE_LOG) log_cb(RETRO_LOG_DEBUG, LOGPRE "DCS ran out of input data\n"); }
 
 		/* fill the rest with the last sample */
 		for ( ; i < length; i++)
@@ -1019,7 +1022,7 @@ static void dcs_dac_update(int num, INT16 *buffer, int length)
 			dcs.buffer_in -= DCS_BUFFER_SIZE;
 		}
 
-    log_cb(RETRO_LOG_DEBUG, LOGPRE "DCS dac update: bytes in buffer = %d\n", dcs.buffer_in - (current >> 16));
+    { if (DCS_VERBOSE_LOG) log_cb(RETRO_LOG_DEBUG, LOGPRE "DCS dac update: bytes in buffer = %d\n", dcs.buffer_in - (current >> 16)); }
 
 		/* update the final values */
 		dcs.sample_position = current;
@@ -1056,7 +1059,7 @@ static void dcs2_dac_update(int num, INT16 **buffer, int length)
 		}
 
 		if (i < length)
-			log_cb(RETRO_LOG_DEBUG, LOGPRE "DCS ran out of input data\n");
+			{ if (DCS_VERBOSE_LOG) log_cb(RETRO_LOG_DEBUG, LOGPRE "DCS ran out of input data\n"); }
 
 		/* fill the rest with the last sample */
 		for ( ; i < length; i++)
@@ -1072,7 +1075,7 @@ static void dcs2_dac_update(int num, INT16 **buffer, int length)
 			dcs.buffer_in -= DCS_BUFFER_SIZE;
 		}
 
-    log_cb(RETRO_LOG_DEBUG, LOGPRE "DCS dac update: bytes in buffer = %d\n", dcs.buffer_in - (current >> 16));
+    { if (DCS_VERBOSE_LOG) log_cb(RETRO_LOG_DEBUG, LOGPRE "DCS dac update: bytes in buffer = %d\n", dcs.buffer_in - (current >> 16)); }
 
 		/* update the final values */
 		dcs.sample_position = current;

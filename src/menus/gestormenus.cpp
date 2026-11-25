@@ -47,13 +47,6 @@ extern std::string downloadCheatWithProgress();
 extern std::string lastCheatSourceName();
 
 const char *scrapOrigins[] = {"SCREENSCRAPER", "THEGAMESDB", "EMPTY"};
-static const std::string TXT_BIOSFOUND = "menu.updater.bios.found";
-static const std::string TXT_BIOSNOTFOUND = "menu.updater.bios.error.notfound";
-static const std::string TXT_BIOSDOWNLOADED = "menu.updater.bios.downloaded";
-static const std::string TXT_BIOSERRORCRC = "menu.updater.bios.error.crc";
-static const std::string TXT_BIOSERRORDOWNLOAD = "menu.updater.bios.error.download";
-static const std::string TXT_BIOSDOWNLOADING = "menu.updater.bios.downloading";
-static const std::string TXT_BIOSCHECKINGCRC = "menu.updater.bios.checkingcrc";
 static const std::string EXT_7ZIP = ".7z";
 
 GestorMenus::GestorMenus(int screenw, int screenh){
@@ -536,25 +529,25 @@ bool GestorMenus::checkBiosCRC(CrcCache &crcCache, t_bios *bios){
 
 	if (dirutil::fileExists(bios->filepath.c_str())){
 		uint32_t crc = 0;
-		bios->textFound = LanguageManager::instance()->get(TXT_BIOSCHECKINGCRC);
+		bios->textFound = LanguageManager::instance()->get("menu.updater.bios.checkingcrc");
 
 		crcCache.getCrc(bios->filepath, crc);   // solo lee el fichero si cambio tamano o fecha
 		char buf[11] = {0}; // Zero-initialize for automatic null termination
 		_snprintf_s(buf, sizeof(buf), _TRUNCATE, "%I32u", crc); 
 		
 		if (!bios->crc.empty() && bios->crc.compare(buf) != 0){
-			bios->textFound = LanguageManager::instance()->get(TXT_BIOSERRORCRC);
+			bios->textFound = LanguageManager::instance()->get("menu.updater.bios.error.crc");
 			bios->status = BS_ERRORCRC;
 			bios->color = clRed;
 			found = false;
 			LOG_DEBUG("Error CRC: %s=%s", bios->filepath.c_str(), buf);
 		} else {
-			bios->textFound = LanguageManager::instance()->get(TXT_BIOSFOUND);
+			bios->textFound = LanguageManager::instance()->get("menu.updater.bios.found");
 			bios->status = BS_FOUND;
 			bios->color = clHighligtOption;
 		}
 	} else {
-		bios->textFound = LanguageManager::instance()->get(TXT_BIOSNOTFOUND);
+		bios->textFound = LanguageManager::instance()->get("menu.updater.bios.error.notfound");
 		bios->status = BS_NOTFOUND;
 		bios->color = clRed;
 		found = false;
@@ -638,7 +631,7 @@ DWORD WINAPI GestorMenus::biosDownThread(LPVOID lpParam) {
 					dir.createDirRecursive(dirBios.c_str());
 
 				biosForSystem->list[i]->color = clWhite;
-				biosForSystem->list[i]->textFound = LanguageManager::instance()->get(TXT_BIOSDOWNLOADING);
+				biosForSystem->list[i]->textFound = LanguageManager::instance()->get("menu.updater.bios.downloading");
 
 				biosOk = downloader.fetchFile(biosForSystem->url + biosForSystem->list[i]->urlpath, 
 					biosForSystem->list[i]->filepath, &(biosForSystem->list[i]->progress), &(biosForSystem->list[i]->kbReceived));
@@ -646,12 +639,12 @@ DWORD WINAPI GestorMenus::biosDownThread(LPVOID lpParam) {
 				biosForSystem->list[i]->kbReceived = 0.0f;   // fin de la descarga: el menu vuelve al texto
 
 				if (!biosOk){
-					biosForSystem->list[i]->textFound = LanguageManager::instance()->get(TXT_BIOSERRORDOWNLOAD);
+					biosForSystem->list[i]->textFound = LanguageManager::instance()->get("menu.updater.bios.error.download");
 					biosForSystem->list[i]->status = BS_ERRORDOWNLOAD;
 					biosForSystem->list[i]->color = clRed;
 					SDL_Delay(1000);
 				} else if (checkBiosCRC(crcCache, biosForSystem->list[i])){
-					biosForSystem->list[i]->textFound = LanguageManager::instance()->get(TXT_BIOSDOWNLOADED);
+					biosForSystem->list[i]->textFound = LanguageManager::instance()->get("menu.updater.bios.downloaded");
 					biosForSystem->list[i]->status = BS_DOWNLOADED;
 
 					if (biosForSystem->decompress && biosForSystem->list[i]->filepath.find(EXT_7ZIP) != std::string::npos){

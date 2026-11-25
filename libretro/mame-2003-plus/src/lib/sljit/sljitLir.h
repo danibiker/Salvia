@@ -2747,8 +2747,14 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_u8 *SLJIT_FUNC sljit_stack_resize(struct sljit_st
 #if !(defined SLJIT_INDIRECT_CALL && SLJIT_INDIRECT_CALL)
 
 /* Get the entry address of a given function (signed, unsigned result). */
+#if (defined SLJIT_PPC_64_ILP32 && SLJIT_PPC_64_ILP32)
+/* zero extended: the 32-bit code addresses are above 0x80000000 */
+#define SLJIT_FUNC_ADDR(func_name)	((sljit_sw)(sljit_uw)(sljit_u32)(size_t)func_name)
+#define SLJIT_FUNC_UADDR(func_name)	((sljit_uw)(sljit_u32)(size_t)func_name)
+#else
 #define SLJIT_FUNC_ADDR(func_name)	((sljit_sw)func_name)
 #define SLJIT_FUNC_UADDR(func_name)	((sljit_uw)func_name)
+#endif
 
 #else /* !(defined SLJIT_INDIRECT_CALL && SLJIT_INDIRECT_CALL) */
 

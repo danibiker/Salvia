@@ -7,6 +7,9 @@
 #include "idectrl.h"
 #include "state.h"
 
+/* logs of every interrupt and register access (thousands a second in Killer Instinct): off */
+#define IDE_VERBOSE_LOG	0
+
 
 /*************************************
  *
@@ -208,7 +211,7 @@ static void ide_controller_write(struct ide_state *ide, offs_t offset, int size,
 
 static INLINE void signal_interrupt(struct ide_state *ide)
 {
-	log_cb(RETRO_LOG_DEBUG, LOGPRE "IDE interrupt assert\n");
+	{ if (IDE_VERBOSE_LOG) log_cb(RETRO_LOG_DEBUG, LOGPRE "IDE interrupt assert\n"); }
 
 	/* signal an interrupt */
 	if (ide->intf->interrupt)
@@ -220,7 +223,7 @@ static INLINE void signal_interrupt(struct ide_state *ide)
 
 static INLINE void clear_interrupt(struct ide_state *ide)
 {
-	log_cb(RETRO_LOG_DEBUG, LOGPRE "IDE interrupt clear\n");
+	{ if (IDE_VERBOSE_LOG) log_cb(RETRO_LOG_DEBUG, LOGPRE "IDE interrupt clear\n"); }
 
 	/* clear an interrupt */
 	if (ide->intf->interrupt)
@@ -1297,7 +1300,7 @@ static UINT32 ide_controller_read(struct ide_state *ide, offs_t offset, int size
 
 	/* logit */
 	if (offset != IDE_ADDR_DATA && offset != IDE_ADDR_STATUS_COMMAND && offset != IDE_ADDR_STATUS_CONTROL)
-		log_cb(RETRO_LOG_DEBUG, LOGPRE "%08X:IDE read at %03X, size=%d\n", activecpu_get_previouspc(), offset, size);
+		{ if (IDE_VERBOSE_LOG) log_cb(RETRO_LOG_DEBUG, LOGPRE "%08X:IDE read at %03X, size=%d\n", activecpu_get_previouspc(), offset, size); }
 
 	switch (offset)
 	{
@@ -1403,7 +1406,7 @@ static void ide_controller_write(struct ide_state *ide, offs_t offset, int size,
 {
 	/* logit */
 	if (offset != IDE_ADDR_DATA)
-		log_cb(RETRO_LOG_DEBUG, LOGPRE "%08X:IDE write to %03X = %08X, size=%d\n", activecpu_get_previouspc(), offset, data, size);
+		{ if (IDE_VERBOSE_LOG) log_cb(RETRO_LOG_DEBUG, LOGPRE "%08X:IDE write to %03X = %08X, size=%d\n", activecpu_get_previouspc(), offset, data, size); }
 
 	switch (offset)
 	{
@@ -1548,7 +1551,7 @@ static void ide_controller_write(struct ide_state *ide, offs_t offset, int size,
 
 static UINT32 ide_bus_master_read(struct ide_state *ide, offs_t offset, int size)
 {
-	log_cb(RETRO_LOG_DEBUG, LOGPRE "%08X:ide_bus_master_read(%d, %d)\n", activecpu_get_previouspc(), offset, size);
+	{ if (IDE_VERBOSE_LOG) log_cb(RETRO_LOG_DEBUG, LOGPRE "%08X:ide_bus_master_read(%d, %d)\n", activecpu_get_previouspc(), offset, size); }
 
 	/* command register */
 	if (offset == 0)
@@ -1575,7 +1578,7 @@ static UINT32 ide_bus_master_read(struct ide_state *ide, offs_t offset, int size
 
 static void ide_bus_master_write(struct ide_state *ide, offs_t offset, int size, UINT32 data)
 {
-	log_cb(RETRO_LOG_DEBUG, LOGPRE "%08X:ide_bus_master_write(%d, %d, %08X)\n", activecpu_get_previouspc(), offset, size, data);
+	{ if (IDE_VERBOSE_LOG) log_cb(RETRO_LOG_DEBUG, LOGPRE "%08X:ide_bus_master_write(%d, %d, %08X)\n", activecpu_get_previouspc(), offset, size, data); }
 
 	/* command register */
 	if (offset == 0)

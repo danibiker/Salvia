@@ -26,7 +26,31 @@
 
 /* ppc 64-bit arch dependent functions. */
 
-#if defined(__GNUC__) || (defined(__IBM_GCC_ASM) && __IBM_GCC_ASM)
+/* the CPU runs in its 32-bit mode (see SLJIT_PPC_64_32BIT_MODE) */
+#if (defined SLJIT_PPC_64_32BIT_MODE && SLJIT_PPC_64_32BIT_MODE)
+#define PPC_32BIT_MODE 1
+#else
+#define PPC_32BIT_MODE 0
+#endif
+
+#if defined(_XBOX) || defined(SLJIT_PPC_C_CLZ)
+/* the XDK compiler has no GCC inline assembly: count in C (only used to
+   pick the instructions that load a constant) */
+static SLJIT_INLINE sljit_uw sljit_ppc_clz64(sljit_uw value)
+{
+	sljit_uw count = 0;
+
+	if (value == 0)
+		return 64;
+	while (!(value & ((sljit_uw)1 << 63))) {
+		value <<= 1;
+		count++;
+	}
+	return count;
+}
+#define ASM_SLJIT_CLZ(src, dst) \
+	((dst) = sljit_ppc_clz64(src))
+#elif defined(__GNUC__) || (defined(__IBM_GCC_ASM) && __IBM_GCC_ASM)
 #define ASM_SLJIT_CLZ(src, dst) \
 	__asm__ volatile ( "cntlzd %0, %1" : "=r"(dst) : "r"(src) )
 #elif defined(__xlc__)
@@ -52,7 +76,7 @@ static sljit_s32 load_immediate(struct sljit_compiler *compiler, sljit_s32 reg, 
 	if (((sljit_uw)imm >> 16) == 0)
 		return push_inst(compiler, ORI | S(TMP_ZERO) | A(reg) | IMM(imm));
 
-	if (imm <= 0x7fffffffl && imm >= -0x80000000l) {
+	if (imm <= SLJIT_W(0x7fffffff) && imm >= -SLJIT_W(0x80000000)) {
 		FAIL_IF(push_inst(compiler, ADDIS | D(reg) | A(0) | IMM(imm >> 16)));
 		return (imm & 0xffff) ? push_inst(compiler, ORI | S(reg) | A(reg) | IMM(imm)) : SLJIT_SUCCESS;
 	}
@@ -69,13 +93,13 @@ static sljit_s32 load_immediate(struct sljit_compiler *compiler, sljit_s32 reg, 
 	shift--;
 	tmp = ((sljit_uw)imm << shift);
 
-	if ((tmp & ~0xffff000000000000ul) == 0) {
+	if ((tmp & ~(sljit_uw)SLJIT_W(0xffff000000000000)) == 0) {
 		FAIL_IF(push_inst(compiler, ADDI | D(reg) | A(0) | (sljit_ins)(tmp >> 48)));
 		shift += 15;
 		return PUSH_SLDI_NEG(reg, shift);
 	}
 
-	if ((tmp & ~0xffffffff00000000ul) == 0) {
+	if ((tmp & ~(sljit_uw)SLJIT_W(0xffffffff00000000)) == 0) {
 		FAIL_IF(push_inst(compiler, ADDIS | D(reg) | A(0) | (sljit_ins)(tmp >> 48)));
 		FAIL_IF(push_inst(compiler, ORI | S(reg) | A(reg) | IMM(tmp >> 32)));
 		shift += 31;
@@ -102,7 +126,7 @@ static sljit_s32 load_immediate(struct sljit_compiler *compiler, sljit_s32 reg, 
 	ASM_SLJIT_CLZ(tmp2, shift2);
 	tmp2 <<= shift2;
 
-	if ((tmp2 & ~0xffff000000000000ul) == 0) {
+	if ((tmp2 & ~(sljit_uw)SLJIT_W(0xffff000000000000)) == 0) {
 		FAIL_IF(push_inst(compiler, ADDI | D(reg) | A(0) | (sljit_ins)(tmp >> 48)));
 		shift2 += 15;
 		shift += (63 - shift2);
@@ -219,7 +243,8 @@ static SLJIT_INLINE sljit_s32 emit_single_op(struct sljit_compiler *compiler, sl
 
 	case SLJIT_ADD:
 		if (flags & ALT_FORM1) {
-			if (flags & ALT_SIGN_EXT) {
+			/* 32-bit mode: OV and CR0 come from the low 32 bits already */
+			if ((flags & ALT_SIGN_EXT) && !PPC_32BIT_MODE) {
 				FAIL_IF(push_inst(compiler, SLDI(32) | S(src1) | A(TMP_REG1)));
 				src1 = TMP_REG1;
 				FAIL_IF(push_inst(compiler, SLDI(32) | S(src2) | A(TMP_REG2)));
@@ -227,7 +252,7 @@ static SLJIT_INLINE sljit_s32 emit_single_op(struct sljit_compiler *compiler, sl
 			}
 			/* Setting XER SO is not enough, CR SO is also needed. */
 			FAIL_IF(push_inst(compiler, ADD | OE(ALT_SET_FLAGS) | RC(ALT_SET_FLAGS) | D(dst) | A(src1) | B(src2)));
-			if (flags & ALT_SIGN_EXT)
+			if ((flags & ALT_SIGN_EXT) && !PPC_32BIT_MODE)
 				return push_inst(compiler, SRDI(32) | S(dst) | A(dst));
 			return SLJIT_SUCCESS;
 		}
@@ -299,7 +324,7 @@ static SLJIT_INLINE sljit_s32 emit_single_op(struct sljit_compiler *compiler, sl
 		}
 
 		if (flags & ALT_FORM3) {
-			if (flags & ALT_SIGN_EXT) {
+			if ((flags & ALT_SIGN_EXT) && !PPC_32BIT_MODE) {
 				if (src1 != TMP_ZERO) {
 					FAIL_IF(push_inst(compiler, SLDI(32) | S(src1) | A(TMP_REG1)));
 					src1 = TMP_REG1;
@@ -316,7 +341,7 @@ static SLJIT_INLINE sljit_s32 emit_single_op(struct sljit_compiler *compiler, sl
 			else
 				FAIL_IF(push_inst(compiler, NEG | OE(ALT_SET_FLAGS) | RC(ALT_SET_FLAGS) | D(dst) | A(src2)));
 
-			if (flags & ALT_SIGN_EXT)
+			if ((flags & ALT_SIGN_EXT) && !PPC_32BIT_MODE)
 				return push_inst(compiler, SRDI(32) | S(dst) | A(dst));
 			return SLJIT_SUCCESS;
 		}

@@ -191,10 +191,10 @@ void mips3_add_fastram_wait(offs_t start, offs_t end, int readonly, void *base, 
 void mips3_set_cause_poll_skip(int enable);
 /* loads from this range, into $zero, have no side effects (they may sit in such a loop) */
 void mips3_add_poll_read(offs_t start, offs_t end);
-/* recompile integer code in fast RAM with sljit, where supported (x86 and ARM, 32 and 64-bit) */
+/* recompile integer code in fast RAM with sljit, where supported (x86 and ARM, 32 and 64-bit; Xbox 360) */
 void mips3_set_jit(int enable);
 void mips3_ram_written(offs_t address, UINT32 bytes);
-/* nonzero when this build has the recompiler (x86/ARM hosts that allow run-time code) */
+/* nonzero when this build has the recompiler (x86/ARM hosts that allow run-time code, Xbox 360 with SLJIT_MAME_XBOX_JIT) */
 int mips3_jit_available(void);
 
 

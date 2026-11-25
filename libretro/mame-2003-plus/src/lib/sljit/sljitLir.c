@@ -26,7 +26,11 @@
 
 #include "sljitLir.h"
 
-#ifdef _WIN32
+#if defined(_XBOX)
+
+#include <xtl.h>
+
+#elif defined(_WIN32)
 
 #include <windows.h>
 
@@ -338,9 +342,19 @@ struct sljit_extended_label {
 	(((fscratches < SLJIT_NUMBER_OF_SCRATCH_FLOAT_REGISTERS ? 0 : (fscratches - SLJIT_NUMBER_OF_SCRATCH_FLOAT_REGISTERS)) + \
 		(fsaveds)) * SSIZE_OF(type))
 
+#if (defined SLJIT_PPC_64_ILP32 && SLJIT_PPC_64_ILP32)
+/* An absolute address is a 32-bit C pointer: zero extended (sljit_sw casts
+   of pointers are sign extended by MSVC) */
+#define ADJUST_LOCAL_OFFSET(p, i) \
+	if ((p) == (SLJIT_MEM1(SLJIT_SP))) \
+		(i) += SLJIT_LOCALS_OFFSET; \
+	else if ((p) == SLJIT_MEM0()) \
+		(i) = (sljit_sw)(sljit_uw)(sljit_u32)(i);
+#else
 #define ADJUST_LOCAL_OFFSET(p, i) \
 	if ((p) == (SLJIT_MEM1(SLJIT_SP))) \
 		(i) += SLJIT_LOCALS_OFFSET;
+#endif
 
 #endif /* !(defined SLJIT_CONFIG_UNSUPPORTED && SLJIT_CONFIG_UNSUPPORTED) */
 
@@ -377,7 +391,9 @@ struct sljit_extended_label {
 
 #else /* !SLJIT_PROT_EXECUTABLAE_ALLOCATOR && !SLJIT_WX_EXECUTABLE_ALLOCATOR */
 
-#if defined(_WIN32)
+#if defined(_XBOX) || defined(SLJIT_XBOX_EXEC_ALLOC_HOOK)
+#include "allocator_src/sljitExecAllocatorXbox360.c"
+#elif defined(_WIN32)
 #include "allocator_src/sljitExecAllocatorWindows.c"
 #elif defined(__APPLE__)
 #include "allocator_src/sljitExecAllocatorApple.c"

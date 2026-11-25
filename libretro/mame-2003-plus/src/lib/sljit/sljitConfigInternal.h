@@ -358,6 +358,30 @@ typedef signed short int sljit_s16;
 typedef unsigned int sljit_u32;
 typedef signed int sljit_s32;
 
+/* PowerPC 64 with 32-bit pointers (Xbox 360): the code generator emits
+   64-bit code, the machine word is 64 bits, but the pointers of the C code
+   are 32 bits. SLJIT_MOV_P moves 32 bits (zero extended), the pointers
+   loaded from memory by the jumps and calls are 32 bits, and the addresses
+   that sljit computes from C pointers are zero extended. */
+#if (defined SLJIT_CONFIG_PPC_64 && SLJIT_CONFIG_PPC_64) && defined(_XBOX) && !defined(SLJIT_PPC_64_ILP32)
+#define SLJIT_PPC_64_ILP32 1
+#endif
+
+#if (defined SLJIT_PPC_64_ILP32 && SLJIT_PPC_64_ILP32)
+#include <stddef.h>	/* size_t, for SLJIT_PTR_UW */
+#endif
+
+/* The Xbox 360 runs its programs in the 32-bit mode of the CPU (MSR[SF]=0):
+   the 64-bit instructions work on the whole registers, but the condition
+   register of the record forms (Rc=1), XER[CA] and XER[OV] reflect the low
+   32 bits of the result, and the effective addresses are 32 bits. The code
+   generator then sets the flags of the 64-bit operations with a 64-bit
+   compare, the 32-bit operations take their flags from the CPU directly,
+   and 64-bit carry and overflow are not supported. */
+#if (defined SLJIT_PPC_64_ILP32 && SLJIT_PPC_64_ILP32) && defined(_XBOX) && !defined(SLJIT_PPC_64_32BIT_MODE)
+#define SLJIT_PPC_64_32BIT_MODE 1
+#endif
+
 /* Machine word type. Enough for storing a pointer.
      32 bit for 32 bit machines.
      64 bit for 64 bit machines. */
@@ -381,7 +405,7 @@ typedef int sljit_sw;
 #else
 #define SLJIT_64BIT_ARCHITECTURE 1
 #define SLJIT_WORD_SHIFT 3
-#ifdef _WIN32
+#if defined(_WIN32) || defined(_XBOX)
 #ifdef __GNUC__
 /* These types do not require windows.h */
 typedef unsigned long long sljit_uw;
@@ -404,7 +428,21 @@ typedef float sljit_f32;
 typedef double sljit_f64;
 
 /* Shift for pointer sized data. */
+#if (defined SLJIT_PPC_64_ILP32 && SLJIT_PPC_64_ILP32)
+#define SLJIT_POINTER_SHIFT 2
+#else
 #define SLJIT_POINTER_SHIFT SLJIT_WORD_SHIFT
+#endif
+
+/* A C pointer as a machine word: zero extended where the pointers are
+   narrower than the word (a cast from a 32-bit pointer to a 64-bit integer
+   is sign extended by MSVC). */
+#if (defined SLJIT_PPC_64_ILP32 && SLJIT_PPC_64_ILP32)
+#define SLJIT_PTR_UW(ptr) ((sljit_uw)(sljit_u32)(size_t)(ptr))
+#else
+#define SLJIT_PTR_UW(ptr) ((sljit_uw)(ptr))
+#endif
+#define SLJIT_PTR_SW(ptr) ((sljit_sw)SLJIT_PTR_UW(ptr))
 
 /* Shift for double precision sized data. */
 #define SLJIT_F32_SHIFT 2
@@ -462,7 +500,7 @@ typedef double sljit_f64;
 
 /* Defining long constants. */
 #if (defined SLJIT_64BIT_ARCHITECTURE && SLJIT_64BIT_ARCHITECTURE)
-#ifdef _WIN64
+#if defined(_WIN64) || (defined SLJIT_PPC_64_ILP32 && SLJIT_PPC_64_ILP32)
 #define SLJIT_W(w)	(w##ll)
 #else /* !windows */
 #define SLJIT_W(w)	(w##l)
@@ -529,7 +567,7 @@ typedef double sljit_f64;
 #endif /* !SLJIT_FUNC */
 
 #ifndef SLJIT_INDIRECT_CALL
-#if ((defined SLJIT_CONFIG_PPC_64 && SLJIT_CONFIG_PPC_64) && (!defined _CALL_ELF || _CALL_ELF == 1)) \
+#if ((defined SLJIT_CONFIG_PPC_64 && SLJIT_CONFIG_PPC_64) && (!defined _CALL_ELF || _CALL_ELF == 1) && !(defined SLJIT_PPC_64_ILP32 && SLJIT_PPC_64_ILP32)) \
 	|| ((defined SLJIT_CONFIG_PPC_32 && SLJIT_CONFIG_PPC_32) && defined _AIX)
 /* It seems certain ppc compilers use an indirect addressing for functions
    which makes things complicated. */

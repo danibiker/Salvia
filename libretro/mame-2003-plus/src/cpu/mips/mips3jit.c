@@ -29,9 +29,16 @@
     fast RAM that touch translated code flush the translation cache.
 
     On 32-bit hosts each 64-bit MIPS register is handled as two 32-bit
-    halves (low word first, as the little-endian host stores it); the few
-    64-bit instructions without a simple pair translation (variable
-    doubleword shifts) are left to the interpreter.
+    halves; the few 64-bit instructions without a simple pair translation
+    (variable doubleword shifts) are left to the interpreter.
+
+    Big-endian hosts (the Xbox 360: PowerPC 64 code, 32-bit pointers,
+    the CPU in its 32-bit mode) run little-endian MIPS CPUs too. Fast RAM
+    keeps 32-bit words in host order there (fastram_byte_xor and
+    fastram_word_xor in mips3.c), so a byte is at its address ^ 3, a
+    halfword at its address ^ 2, and a doubleword is its two words with
+    the halves swapped; the low word of a 64-bit field of mips3_regs is
+    the second one (JLOW).
 
     Off unless a driver enables it with mips3_set_jit().
 
@@ -41,6 +48,11 @@
 
 #define JIT_TABLE_BITS		18
 #define JIT_TABLE_SIZE		(1 << JIT_TABLE_BITS)
+/* the entry of a MIPS address: its word in 1 MB, with the megabyte folded */
+/* in, so that code at the same offset of different regions or segments */
+/* (KSEG0/KSEG1 mirrors, the boot ROM, the RAM banks) has different entries */
+/* instead of replacing each other's translation at every call */
+#define JIT_TABLE_INDEX(pc)	((((pc) >> 2) ^ ((pc) >> 20)) & (JIT_TABLE_SIZE - 1))
 #define JIT_MAX_BLOCK		64				/* instructions */
 #define JIT_CODEMAP_BITS	22				/* host address words, one byte each (data words next to
 											   code, like KI's text buffers, must not flush the code) */
@@ -63,6 +75,8 @@ typedef sljit_u32 (SLJIT_FUNC *jit_func)(void);
 static void jit_cop1_helper(UINT32 op);
 
 static int jit_enabled;
+static int jit_nomem;			/* the last compile found no executable memory */
+static UINT32 jit_stat_blocks, jit_stat_insns, jit_stat_bytes;	/* translated since the last flush */
 static struct jit_block *jit_table;
 static UINT8 *jit_codemap;
 static int jit_code_present;
@@ -83,7 +97,18 @@ static UINT32 jit_flushes;
 #define JIT_PAGE_BITS		12
 #define JIT_PAGE_SIZE		(1 << JIT_PAGE_BITS)
 #define JIT_PAGES			(1 << (32 - JIT_PAGE_BITS))
-static sljit_sw *jit_rtable, *jit_wtable;
+#if (defined SLJIT_PPC_64_32BIT_MODE && SLJIT_PPC_64_32BIT_MODE)
+/* the CPU in its 32-bit mode (Xbox 360) only uses the low 32 bits of an */
+/* address: the tables keep 32 bits of the difference (4 MB each, not 8) */
+typedef INT32 jit_page_t;
+#define JIT_PAGE_LOAD		SLJIT_MOV_S32
+#define JIT_PAGE_SHIFT		2
+#else
+typedef sljit_sw jit_page_t;
+#define JIT_PAGE_LOAD		SLJIT_MOV
+#define JIT_PAGE_SHIFT		SLJIT_WORD_SHIFT
+#endif
+static jit_page_t *jit_rtable, *jit_wtable;
 static int jit_tables_for = -1;			/* fast RAM region count the tables were built for */
 static UINT32 jit_tpage0[MIPS3_MAX_FASTRAM], jit_tpage1[MIPS3_MAX_FASTRAM];	/* pages set, per region */
 static int jit_tregions;
@@ -111,6 +136,7 @@ static void jit_flush(void)
 	}
 	memset(jit_codemap, 0, JIT_CODEMAP_SIZE);
 	jit_code_present = 0;
+	jit_stat_blocks = jit_stat_insns = jit_stat_bytes = 0;
 	jit_flushes++;
 	jit_tables_for = -1;		/* no translated code now: rebuilt by the next compile */
 }
@@ -128,7 +154,7 @@ static void jit_build_tables(void)
 
 	for (i = 0; i < fastram_count; i++)
 	{
-		sljit_sw diff = (sljit_sw)fastram[i].base - (sljit_sw)fastram[i].start;
+		jit_page_t diff = (jit_page_t)(SLJIT_PTR_SW(fastram[i].base) - (sljit_sw)fastram[i].start);
 		UINT32 p0 = (fastram[i].start + JIT_PAGE_SIZE - 1) >> JIT_PAGE_BITS;
 		UINT32 p1 = p0;
 		if (fastram[i].start > 0xffffffff - (JIT_PAGE_SIZE - 1))
@@ -176,7 +202,13 @@ static INLINE void jit_check_write(const void *host)
 	if (jit_code_present)
 	{
 		if (jit_codemap[jit_codemap_index(host)])
+		{
+			PERF_DECL(perf_t0)
+			PERF_START(perf_t0);
 			jit_flush();
+			PERF_STOP(PERF_MIPS_COMPILE, perf_t0);
+			PERF_COUNT(PERF_N_MIPS_FLUSH, 1);
+		}
 	}
 }
 
@@ -228,8 +260,20 @@ static void jit_init(void)
 #define JIT_HOST64		0
 #endif
 
-/* register, HI and LO in mips3_regs (on 32-bit hosts: their low word; */
-/* the high word is at +4, as the host is little-endian) */
+/* the host's byte order: the halves of the 64-bit fields of mips3_regs, */
+/* and where the bytes and halfwords of a fast RAM word are */
+#if (defined SLJIT_BIG_ENDIAN && SLJIT_BIG_ENDIAN)
+#define JIT_HOST_BE		1
+#else
+#define JIT_HOST_BE		0
+#endif
+#define JLOW			(JIT_HOST_BE ? 4 : 0)	/* the low word of a 64-bit field */
+#define JHIGH			(JIT_HOST_BE ? 0 : 4)	/* its high word */
+#define JIT_BYTE_XOR	(JIT_HOST_BE ? 3 : 0)	/* a byte in a fast RAM word (fastram_byte_xor) */
+#define JIT_HALF_XOR	(JIT_HOST_BE ? 2 : 0)	/* a halfword (fastram_word_xor) */
+
+/* register, HI and LO in mips3_regs (on 32-bit hosts: their low word at */
+/* + JLOW, the high word at + JHIGH) */
 #define JOFF_R(n)		((sljit_sw)(offsetof(mips3_regs, r) + (n) * sizeof(UINT64)))
 #define JOFF_HI			((sljit_sw)offsetof(mips3_regs, hi))
 #define JOFF_LO			((sljit_sw)offsetof(mips3_regs, lo))
@@ -242,14 +286,35 @@ static void jit_init(void)
 	sljit register holding MIPS register n, or 0 (then it is in memory).
 */
 static sljit_s32 jit_cache[32];
+/*
+	JREG: a MIPS register as a word operand (all of it on 64-bit hosts,
+	its low word on 32-bit hosts); JREG32 for the 32-bit operations (its
+	low word; the same as JREG on 32-bit hosts); JREG8 and JREG16 for the
+	byte and halfword stores; JREGH: the high word, 32-bit hosts.
+*/
+#if JIT_HOST64
 #define JREG(n)			(jit_cache[n] ? jit_cache[n] : SLJIT_MEM1(SLJIT_S0)), (jit_cache[n] ? 0 : JOFF_R(n))
-#define JREGH(n)		JMEM(JOFF_R(n) + 4)
+#define JREG32(n)		(jit_cache[n] ? jit_cache[n] : SLJIT_MEM1(SLJIT_S0)), (jit_cache[n] ? 0 : JOFF_R(n) + JLOW)
+#else
+#define JREG(n)			JMEM(JOFF_R(n) + JLOW)
+#define JREG32(n)		JREG(n)
+#endif
+#define JREG8(n)		(jit_cache[n] ? jit_cache[n] : SLJIT_MEM1(SLJIT_S0)), (jit_cache[n] ? 0 : JOFF_R(n) + (JIT_HOST_BE ? 7 : 0))
+#define JREG16(n)		(jit_cache[n] ? jit_cache[n] : SLJIT_MEM1(SLJIT_S0)), (jit_cache[n] ? 0 : JOFF_R(n) + (JIT_HOST_BE ? 6 : 0))
+#define JREGH(n)		JMEM(JOFF_R(n) + JHIGH)
 #define JOFF_FPR(n)		((sljit_sw)(offsetof(mips3_regs, cpr) + (32 + (n)) * sizeof(UINT64)))	/* cpr[1][n] */
-#define JOFF_FCSR		((sljit_sw)(offsetof(mips3_regs, ccr) + (32 + 31) * sizeof(UINT64)))	/* ccr[1][31] */
+#define JOFF_FPR32(n)	(JOFF_FPR(n) + JLOW)		/* its low word (the single precision value) */
+#define JOFF_FPRH(n)	(JOFF_FPR(n) + JHIGH)		/* its high word */
+#define JOFF_FCSR		((sljit_sw)(offsetof(mips3_regs, ccr) + (32 + 31) * sizeof(UINT64) + JLOW))	/* ccr[1][31], low word */
 /* mips3_icount, kept in S5 while a block runs (stored back when it leaves) */
 #define JICOUNT			SLJIT_S5, 0
+#if JIT_HOST64
 #define JHI				JMEM(JOFF_HI)
 #define JLO				JMEM(JOFF_LO)
+#else
+#define JHI				JMEM(JOFF_HI + JLOW)
+#define JLO				JMEM(JOFF_LO + JLOW)
+#endif
 
 #define OPC_RS(o)		(((o) >> 21) & 31)
 #define OPC_RT(o)		(((o) >> 16) & 31)
@@ -337,10 +402,26 @@ static void jit_shift64(struct sljit_compiler *C, sljit_s32 op, int rd, int rt, 
 	sljit_emit_op1(C, SLJIT_MOV, JREG(rd), SLJIT_R0, 0);
 }
 
+/* the doubleword of a little-endian MIPS CPU at 'host' (low word first, */
+/* each word in host order) into R0, and R0 to it */
+static void jit_host_load64(struct sljit_compiler *C, sljit_s32 host)
+{
+	sljit_emit_op1(C, SLJIT_MOV, SLJIT_R0, 0, SLJIT_MEM1(host), 0);
+	if (JIT_HOST_BE)
+		sljit_emit_op2(C, SLJIT_ROTL, SLJIT_R0, 0, SLJIT_R0, 0, SLJIT_IMM, 32);
+}
+
+static void jit_host_store64(struct sljit_compiler *C, sljit_s32 host)
+{
+	if (JIT_HOST_BE)
+		sljit_emit_op2(C, SLJIT_ROTL, SLJIT_R0, 0, SLJIT_R0, 0, SLJIT_IMM, 32);
+	sljit_emit_op1(C, SLJIT_MOV, SLJIT_MEM1(host), 0, SLJIT_R0, 0);
+}
+
 /* 64-bit value at 'host' into a register (LD) */
 static void jit_load64(struct sljit_compiler *C, int rt, sljit_s32 host)
 {
-	sljit_emit_op1(C, SLJIT_MOV, SLJIT_R0, 0, SLJIT_MEM1(host), 0);
+	jit_host_load64(C, host);
 	sljit_emit_op1(C, SLJIT_MOV, JREG(rt), SLJIT_R0, 0);
 }
 
@@ -348,7 +429,7 @@ static void jit_load64(struct sljit_compiler *C, int rt, sljit_s32 host)
 static void jit_store64(struct sljit_compiler *C, int rt, sljit_s32 host)
 {
 	sljit_emit_op1(C, SLJIT_MOV, SLJIT_R0, 0, JREG(rt));
-	sljit_emit_op1(C, SLJIT_MOV, SLJIT_MEM1(host), 0, SLJIT_R0, 0);
+	jit_host_store64(C, host);
 }
 
 #else	/* 32-bit host: low and high words */
@@ -531,8 +612,8 @@ static void jit_store_hilo(struct sljit_compiler *C)
 	sljit_emit_op1(C, SLJIT_MOV, JHI, SLJIT_R1, 0);
 	sljit_emit_op2(C, SLJIT_ASHR, SLJIT_R0, 0, SLJIT_R0, 0, SLJIT_IMM, 31);
 	sljit_emit_op2(C, SLJIT_ASHR, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_IMM, 31);
-	sljit_emit_op1(C, SLJIT_MOV, JMEM(JOFF_LO + 4), SLJIT_R0, 0);
-	sljit_emit_op1(C, SLJIT_MOV, JMEM(JOFF_HI + 4), SLJIT_R1, 0);
+	sljit_emit_op1(C, SLJIT_MOV, JMEM(JOFF_LO + JHIGH), SLJIT_R0, 0);
+	sljit_emit_op1(C, SLJIT_MOV, JMEM(JOFF_HI + JHIGH), SLJIT_R1, 0);
 }
 
 #endif	/* JIT_HOST64 */
@@ -582,6 +663,8 @@ struct jit_ctx
 		UINT32				index;			/* instruction to resume at */
 		UINT32				cycles;			/* cycles still to take */
 	} exits[JIT_MAX_EXITS];
+	int						nrets;
+	struct sljit_jump *		rets[JIT_MAX_BLOCK * 2];	/* to the shared return (pc in R0) */
 };
 
 static int jit_classify(UINT32 op)
@@ -650,6 +733,7 @@ static int jit_classify(UINT32 op)
 
 static void jit_cache_writeback(struct sljit_compiler *C);
 static void jit_cache_load(struct sljit_compiler *C);
+static void jit_cache_reload(struct sljit_compiler *C, int written);
 
 #if JIT_HOST64
 /*
@@ -669,9 +753,9 @@ static int jit_emit_cop1_native(struct sljit_compiler *C, UINT32 op)
 
 	if (rs == 0x04)		/* MTC1: the low word of rt, zero-extended */
 	{
-		sljit_emit_op1(C, SLJIT_MOV32, SLJIT_R0, 0, JREG(rt));
-		sljit_emit_op1(C, SLJIT_MOV32, JMEM(JOFF_FPR(fs)), SLJIT_R0, 0);
-		sljit_emit_op1(C, SLJIT_MOV32, JMEM(JOFF_FPR(fs) + 4), SLJIT_IMM, 0);
+		sljit_emit_op1(C, SLJIT_MOV32, SLJIT_R0, 0, JREG32(rt));
+		sljit_emit_op1(C, SLJIT_MOV32, JMEM(JOFF_FPR32(fs)), SLJIT_R0, 0);
+		sljit_emit_op1(C, SLJIT_MOV32, JMEM(JOFF_FPRH(fs)), SLJIT_IMM, 0);
 		return 1;
 	}
 	if (rs != 0x10)
@@ -683,19 +767,19 @@ static int jit_emit_cop1_native(struct sljit_compiler *C, UINT32 op)
 		case 0x02:	fop = SLJIT_MUL_F32;	break;
 		case 0x03:	fop = SLJIT_DIV_F32;	break;
 		case 0x07:	/* NEG.S */
-			sljit_emit_op2(C, SLJIT_XOR32, SLJIT_R0, 0, JMEM(JOFF_FPR(fs)), SLJIT_IMM, (sljit_sw)(sljit_s32)0x80000000);
-			sljit_emit_op1(C, SLJIT_MOV32, JMEM(JOFF_FPR(fd)), SLJIT_R0, 0);
+			sljit_emit_op2(C, SLJIT_XOR32, SLJIT_R0, 0, JMEM(JOFF_FPR32(fs)), SLJIT_IMM, (sljit_sw)(sljit_s32)0x80000000);
+			sljit_emit_op1(C, SLJIT_MOV32, JMEM(JOFF_FPR32(fd)), SLJIT_R0, 0);
 			return 1;
 		case 0x32: case 0x3a: case 0x33: case 0x3b:	set = SLJIT_SET_ORDERED_EQUAL;		flag = SLJIT_ORDERED_EQUAL;			break;
 		case 0x34: case 0x3c: case 0x35: case 0x3d:	set = SLJIT_SET_ORDERED_LESS;		flag = SLJIT_ORDERED_LESS;			break;
 		case 0x36: case 0x3e:						set = SLJIT_SET_ORDERED_LESS_EQUAL;	flag = SLJIT_ORDERED_LESS_EQUAL;	break;
 		default:	return 0;
 	}
-	sljit_emit_fop1(C, SLJIT_MOV_F32, SLJIT_FR0, 0, JMEM(JOFF_FPR(fs)));
+	sljit_emit_fop1(C, SLJIT_MOV_F32, SLJIT_FR0, 0, JMEM(JOFF_FPR32(fs)));
 	if (fop)
 	{
-		sljit_emit_fop2(C, fop, SLJIT_FR0, 0, SLJIT_FR0, 0, JMEM(JOFF_FPR(ft)));
-		sljit_emit_fop1(C, SLJIT_MOV_F32, JMEM(JOFF_FPR(fd)), SLJIT_FR0, 0);
+		sljit_emit_fop2(C, fop, SLJIT_FR0, 0, SLJIT_FR0, 0, JMEM(JOFF_FPR32(ft)));
+		sljit_emit_fop1(C, SLJIT_MOV_F32, JMEM(JOFF_FPR32(fd)), SLJIT_FR0, 0);
 		return 1;
 	}
 	{
@@ -704,7 +788,7 @@ static int jit_emit_cop1_native(struct sljit_compiler *C, UINT32 op)
 		int sh = fcc_shift[(op >> 8) & 7];
 		if (sh >= 31)
 			return 0;
-		sljit_emit_fop1(C, SLJIT_CMP_F32 | set, SLJIT_FR0, 0, JMEM(JOFF_FPR(ft)));
+		sljit_emit_fop1(C, SLJIT_CMP_F32 | set, SLJIT_FR0, 0, JMEM(JOFF_FPR32(ft)));
 		sljit_emit_op_flags(C, SLJIT_MOV32, SLJIT_R0, 0, flag);
 		sljit_emit_op2(C, SLJIT_SHL32, SLJIT_R0, 0, SLJIT_R0, 0, SLJIT_IMM, sh);
 		sljit_emit_op2(C, SLJIT_AND32, SLJIT_R1, 0, JMEM(JOFF_FCSR), SLJIT_IMM, (sljit_sw)(sljit_s32)~(1u << sh));
@@ -730,7 +814,7 @@ static void jit_emit_simple(struct sljit_compiler *C, UINT32 op)
 		jit_cache_writeback(C);
 		sljit_emit_op1(C, SLJIT_MOV32, SLJIT_R0, 0, SLJIT_IMM, (sljit_sw)op);
 		sljit_emit_icall(C, SLJIT_CALL, SLJIT_ARGS1V(32), SLJIT_IMM, SLJIT_FUNC_ADDR(jit_cop1_helper));
-		jit_cache_load(C);
+		jit_cache_reload(C, (OPC_RS(op) <= 0x03) ? OPC_RT(op) : 0);	/* MFC1 DMFC1 CFC1 (MFHC1) write rt */
 		return;
 	}
 
@@ -740,22 +824,22 @@ static void jit_emit_simple(struct sljit_compiler *C, UINT32 op)
 			switch (op & 63)
 			{
 				case 0x00:	/* SLL */
-					if (rd) { sljit_emit_op2(C, SLJIT_SHL32, SLJIT_R0, 0, JREG(rt), SLJIT_IMM, sa); jit_store32(C, rd); }
+					if (rd) { sljit_emit_op2(C, SLJIT_SHL32, SLJIT_R0, 0, JREG32(rt), SLJIT_IMM, sa); jit_store32(C, rd); }
 					break;
 				case 0x02:	/* SRL */
-					if (rd) { sljit_emit_op2(C, SLJIT_LSHR32, SLJIT_R0, 0, JREG(rt), SLJIT_IMM, sa); jit_store32(C, rd); }
+					if (rd) { sljit_emit_op2(C, SLJIT_LSHR32, SLJIT_R0, 0, JREG32(rt), SLJIT_IMM, sa); jit_store32(C, rd); }
 					break;
 				case 0x03:	/* SRA */
-					if (rd) { sljit_emit_op2(C, SLJIT_ASHR32, SLJIT_R0, 0, JREG(rt), SLJIT_IMM, sa); jit_store32(C, rd); }
+					if (rd) { sljit_emit_op2(C, SLJIT_ASHR32, SLJIT_R0, 0, JREG32(rt), SLJIT_IMM, sa); jit_store32(C, rd); }
 					break;
 				case 0x04:	/* SLLV */
-					if (rd) { sljit_emit_op2(C, SLJIT_MSHL32, SLJIT_R0, 0, JREG(rt), JREG(rs)); jit_store32(C, rd); }
+					if (rd) { sljit_emit_op2(C, SLJIT_MSHL32, SLJIT_R0, 0, JREG32(rt), JREG32(rs)); jit_store32(C, rd); }
 					break;
 				case 0x06:	/* SRLV */
-					if (rd) { sljit_emit_op2(C, SLJIT_MLSHR32, SLJIT_R0, 0, JREG(rt), JREG(rs)); jit_store32(C, rd); }
+					if (rd) { sljit_emit_op2(C, SLJIT_MLSHR32, SLJIT_R0, 0, JREG32(rt), JREG32(rs)); jit_store32(C, rd); }
 					break;
 				case 0x07:	/* SRAV */
-					if (rd) { sljit_emit_op2(C, SLJIT_MASHR32, SLJIT_R0, 0, JREG(rt), JREG(rs)); jit_store32(C, rd); }
+					if (rd) { sljit_emit_op2(C, SLJIT_MASHR32, SLJIT_R0, 0, JREG32(rt), JREG32(rs)); jit_store32(C, rd); }
 					break;
 				case 0x0f:	/* SYNC */
 					break;
@@ -801,8 +885,8 @@ static void jit_emit_simple(struct sljit_compiler *C, UINT32 op)
 				case 0x18:	/* MULT */
 				case 0x19:	/* MULTU */
 #if JIT_HOST64
-					sljit_emit_op1(C, ((op & 63) == 0x18) ? SLJIT_MOV_S32 : SLJIT_MOV_U32, SLJIT_R0, 0, JREG(rs));
-					sljit_emit_op1(C, ((op & 63) == 0x18) ? SLJIT_MOV_S32 : SLJIT_MOV_U32, SLJIT_R1, 0, JREG(rt));
+					sljit_emit_op1(C, ((op & 63) == 0x18) ? SLJIT_MOV_S32 : SLJIT_MOV_U32, SLJIT_R0, 0, JREG32(rs));
+					sljit_emit_op1(C, ((op & 63) == 0x18) ? SLJIT_MOV_S32 : SLJIT_MOV_U32, SLJIT_R1, 0, JREG32(rt));
 					sljit_emit_op2(C, SLJIT_MUL, SLJIT_R0, 0, SLJIT_R0, 0, SLJIT_R1, 0);
 					sljit_emit_op2(C, SLJIT_ASHR, SLJIT_R1, 0, SLJIT_R0, 0, SLJIT_IMM, 32);
 					sljit_emit_op1(C, SLJIT_MOV_S32, SLJIT_R0, 0, SLJIT_R0, 0);
@@ -821,9 +905,9 @@ static void jit_emit_simple(struct sljit_compiler *C, UINT32 op)
 				case 0x1b:	/* DIVU: nothing happens on a zero divisor */
 				{
 					struct sljit_jump *zero;
-					sljit_emit_op1(C, SLJIT_MOV32, SLJIT_R1, 0, JREG(rt));
+					sljit_emit_op1(C, SLJIT_MOV32, SLJIT_R1, 0, JREG32(rt));
 					zero = sljit_emit_cmp(C, SLJIT_EQUAL | SLJIT_32, SLJIT_R1, 0, SLJIT_IMM, 0);
-					sljit_emit_op1(C, SLJIT_MOV32, SLJIT_R0, 0, JREG(rs));
+					sljit_emit_op1(C, SLJIT_MOV32, SLJIT_R0, 0, JREG32(rs));
 					sljit_emit_op0(C, ((op & 63) == 0x1a) ? SLJIT_DIVMOD_S32 : SLJIT_DIVMOD_U32);
 #if JIT_HOST64
 					sljit_emit_op1(C, SLJIT_MOV_S32, SLJIT_R0, 0, SLJIT_R0, 0);
@@ -837,16 +921,16 @@ static void jit_emit_simple(struct sljit_compiler *C, UINT32 op)
 					break;
 				}
 				case 0x20:	/* ADD (no overflow trap; writes even r0, like the interpreter) */
-					sljit_emit_op2(C, SLJIT_ADD32, SLJIT_R0, 0, JREG(rs), JREG(rt)); jit_store32(C, rd);
+					sljit_emit_op2(C, SLJIT_ADD32, SLJIT_R0, 0, JREG32(rs), JREG32(rt)); jit_store32(C, rd);
 					break;
 				case 0x21:	/* ADDU */
-					if (rd) { sljit_emit_op2(C, SLJIT_ADD32, SLJIT_R0, 0, JREG(rs), JREG(rt)); jit_store32(C, rd); }
+					if (rd) { sljit_emit_op2(C, SLJIT_ADD32, SLJIT_R0, 0, JREG32(rs), JREG32(rt)); jit_store32(C, rd); }
 					break;
 				case 0x22:	/* SUB (as ADD) */
-					sljit_emit_op2(C, SLJIT_SUB32, SLJIT_R0, 0, JREG(rs), JREG(rt)); jit_store32(C, rd);
+					sljit_emit_op2(C, SLJIT_SUB32, SLJIT_R0, 0, JREG32(rs), JREG32(rt)); jit_store32(C, rd);
 					break;
 				case 0x23:	/* SUBU */
-					if (rd) { sljit_emit_op2(C, SLJIT_SUB32, SLJIT_R0, 0, JREG(rs), JREG(rt)); jit_store32(C, rd); }
+					if (rd) { sljit_emit_op2(C, SLJIT_SUB32, SLJIT_R0, 0, JREG32(rs), JREG32(rt)); jit_store32(C, rd); }
 					break;
 				case 0x24:	/* AND */
 					if (rd) jit_logic64(C, SLJIT_AND, rd, rs, rt, 0);
@@ -861,10 +945,10 @@ static void jit_emit_simple(struct sljit_compiler *C, UINT32 op)
 					if (rd) jit_logic64(C, SLJIT_OR, rd, rs, rt, 1);
 					break;
 				case 0x2a:	/* SLT */
-					if (rd) jit_setcc(C, rd, SLJIT_SIG_LESS, rs, JREG(rt), JOFF_R(rt) + 4);
+					if (rd) jit_setcc(C, rd, SLJIT_SIG_LESS, rs, JREG(rt), JOFF_R(rt) + JHIGH);
 					break;
 				case 0x2b:	/* SLTU */
-					if (rd) jit_setcc(C, rd, SLJIT_LESS, rs, JREG(rt), JOFF_R(rt) + 4);
+					if (rd) jit_setcc(C, rd, SLJIT_LESS, rs, JREG(rt), JOFF_R(rt) + JHIGH);
 					break;
 				case 0x2c:	/* DADD (as DADDU, but writes even r0) */
 					jit_add64(C, 0, rd, rs, rt);
@@ -895,7 +979,7 @@ static void jit_emit_simple(struct sljit_compiler *C, UINT32 op)
 
 		case 0x08:	/* ADDI (no overflow trap) */
 		case 0x09:	/* ADDIU */
-			if (rt) { sljit_emit_op2(C, SLJIT_ADD32, SLJIT_R0, 0, JREG(rs), SLJIT_IMM, OPC_SIMM(op)); jit_store32(C, rt); }
+			if (rt) { sljit_emit_op2(C, SLJIT_ADD32, SLJIT_R0, 0, JREG32(rs), SLJIT_IMM, OPC_SIMM(op)); jit_store32(C, rt); }
 			break;
 		case 0x0a:	/* SLTI */
 			if (rt) jit_setcc(C, rt, SLJIT_SIG_LESS, rs, SLJIT_IMM, OPC_SIMM(op), (OPC_SIMM(op) < 0) ? -1 : 0);
@@ -1129,6 +1213,26 @@ static void jit_cache_load(struct sljit_compiler *C)
 			sljit_emit_op1(C, SLJIT_MOV, jit_cache[n], 0, JMEM(JOFF_R(n)));
 }
 
+/*
+	After a helper call: the cached registers it may have changed, the
+	MIPS register 'written' (0: none) and those in caller-saved host
+	registers. On PowerPC the cache registers past the caller-saved ones
+	are callee-saved registers of the C ABI (r14 up), which keep their
+	values across the call; elsewhere all of them are loaded again.
+*/
+static void jit_cache_reload(struct sljit_compiler *C, int written)
+{
+#if JIT_HOST64 && JIT_HOST_BE
+	int n;
+	for (n = 1; n < 32; n++)
+		if (jit_cache[n] && (n == written || jit_cache[n] < SLJIT_R0 + SLJIT_NUMBER_OF_SCRATCH_REGISTERS))
+			sljit_emit_op1(C, SLJIT_MOV, jit_cache[n], 0, JMEM(JOFF_R(n)));
+#else
+	(void)written;
+	jit_cache_load(C);
+#endif
+}
+
 static void jit_add_exit(struct jit_ctx *ctx, struct sljit_jump *jump, UINT32 index)
 {
 	if (ctx->nexits < JIT_MAX_EXITS)
@@ -1159,7 +1263,7 @@ static int jit_emit_mem_address(struct jit_ctx *ctx, UINT32 op, UINT32 index, in
 	UINT32 guess;
 
 	/* R0 = (UINT32)(rs + simm), aligned for the unaligned access helpers */
-	sljit_emit_op2(C, SLJIT_ADD32, SLJIT_R0, 0, JREG(OPC_RS(op)), SLJIT_IMM, OPC_SIMM(op));
+	sljit_emit_op2(C, SLJIT_ADD32, SLJIT_R0, 0, JREG32(OPC_RS(op)), SLJIT_IMM, OPC_SIMM(op));
 #if !(defined SLJIT_UPPER_BITS_ZERO_EXTENDED && SLJIT_UPPER_BITS_ZERO_EXTENDED)
 	sljit_emit_op1(C, SLJIT_MOV_U32, SLJIT_R0, 0, SLJIT_R0, 0);
 #endif
@@ -1168,7 +1272,7 @@ static int jit_emit_mem_address(struct jit_ctx *ctx, UINT32 op, UINT32 index, in
 
 	/* the page tables (S3 loads, S4 stores): one lookup for most accesses */
 	sljit_emit_op2(C, SLJIT_LSHR, SLJIT_R1, 0, SLJIT_R0, 0, SLJIT_IMM, JIT_PAGE_BITS);
-	sljit_emit_op1(C, SLJIT_MOV, SLJIT_R1, 0, SLJIT_MEM2(jit_mem_is_store(op) ? SLJIT_S4 : SLJIT_S3, SLJIT_R1), SLJIT_WORD_SHIFT);
+	sljit_emit_op1(C, JIT_PAGE_LOAD, SLJIT_R1, 0, SLJIT_MEM2(jit_mem_is_store(op) ? SLJIT_S4 : SLJIT_S3, SLJIT_R1), JIT_PAGE_SHIFT);
 	general = sljit_emit_cmp(C, SLJIT_EQUAL, SLJIT_R1, 0, SLJIT_IMM, 0);
 	sljit_emit_op2(C, SLJIT_ADD, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_R0, 0);
 	fast = sljit_emit_jump(C, SLJIT_JUMP);
@@ -1191,6 +1295,12 @@ static int jit_emit_mem_address(struct jit_ctx *ctx, UINT32 op, UINT32 index, in
 		i = (k < 0) ? first : k;
 		if (k >= 0 && k == first)
 			continue;
+		/* big-endian hosts (PowerPC: fixed 4-byte instructions, the code */
+		/* is twice as large): only the region the address is in now; the */
+		/* page tables find the others, except in a page some region only */
+		/* covers in part */
+		if (JIT_HOST_BE && k >= 0)
+			break;
 		if (fastram[i].end - fastram[i].start + 1 < (UINT32)size)
 			continue;
 		if (fastram[i].readonly && jit_mem_is_store(op))
@@ -1200,7 +1310,7 @@ static int jit_emit_mem_address(struct jit_ctx *ctx, UINT32 op, UINT32 index, in
 			continue;
 		sljit_emit_op2(C, SLJIT_SUB, SLJIT_R1, 0, SLJIT_R0, 0, SLJIT_IMM, (sljit_sw)fastram[i].start);
 		miss = sljit_emit_cmp(C, SLJIT_GREATER, SLJIT_R1, 0, SLJIT_IMM, (sljit_sw)(fastram[i].end - fastram[i].start - (size - 1)));
-		sljit_emit_op2(C, SLJIT_ADD, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_IMM, (sljit_sw)fastram[i].base);
+		sljit_emit_op2(C, SLJIT_ADD, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_IMM, SLJIT_PTR_SW(fastram[i].base));
 		found[n++] = sljit_emit_jump(C, SLJIT_JUMP);
 		sljit_set_label(miss, sljit_emit_label(C));
 	}
@@ -1254,8 +1364,8 @@ static void jit_emit_mem_access(struct sljit_compiler *C, UINT32 op, sljit_s32 h
 	{
 		if (!rt)
 			return;
-		sljit_emit_op1(C, SLJIT_MOV, SLJIT_R0, 0, SLJIT_MEM1(host), 0);
-		sljit_emit_op2(C, SLJIT_ADD32, SLJIT_R2, 0, JREG(OPC_RS(op)), SLJIT_IMM, OPC_SIMM(op));
+		jit_host_load64(C, host);
+		sljit_emit_op2(C, SLJIT_ADD32, SLJIT_R2, 0, JREG32(OPC_RS(op)), SLJIT_IMM, OPC_SIMM(op));
 		sljit_emit_op2(C, SLJIT_AND, SLJIT_R2, 0, SLJIT_R2, 0, SLJIT_IMM, 7);
 		sljit_emit_op2(C, SLJIT_SHL, SLJIT_R2, 0, SLJIT_R2, 0, SLJIT_IMM, 3);
 		sljit_emit_op2(C, SLJIT_SUB, SLJIT_R3, 0, SLJIT_IMM, 56, SLJIT_R2, 0);
@@ -1285,7 +1395,7 @@ static void jit_emit_mem_access(struct sljit_compiler *C, UINT32 op, sljit_s32 h
 		jit_cache_writeback(C);
 		sljit_emit_op1(C, SLJIT_MOV32, SLJIT_R0, 0, SLJIT_IMM, (sljit_sw)op);
 		sljit_emit_icall(C, SLJIT_CALL, SLJIT_ARGS2V(32, P), SLJIT_IMM, SLJIT_FUNC_ADDR(helper));
-		jit_cache_load(C);		/* the helper may write rt, and the call clobbers scratch registers */
+		jit_cache_reload(C, rt);	/* the helper may write rt, and the call clobbers scratch registers */
 		return;
 	}
 
@@ -1303,24 +1413,34 @@ static void jit_emit_mem_access(struct sljit_compiler *C, UINT32 op, sljit_s32 h
 		case 0x27:	load = SLJIT_MOV_U32;	break;		/* LWU */
 
 		case 0x28:	/* SB */
-			sljit_emit_op1(C, SLJIT_MOV_U8, SLJIT_MEM1(host), 0, JREG(rt));
+			if (JIT_BYTE_XOR)
+			{
+				sljit_emit_op2(C, SLJIT_XOR, SLJIT_R2, 0, host, 0, SLJIT_IMM, JIT_BYTE_XOR);
+				host = SLJIT_R2;
+			}
+			sljit_emit_op1(C, SLJIT_MOV_U8, SLJIT_MEM1(host), 0, JREG8(rt));
 			return;
 		case 0x29:	/* SH */
-			sljit_emit_op1(C, SLJIT_MOV_U16, SLJIT_MEM1(host), 0, JREG(rt));
+			if (JIT_HALF_XOR)
+			{
+				sljit_emit_op2(C, SLJIT_XOR, SLJIT_R2, 0, host, 0, SLJIT_IMM, JIT_HALF_XOR);
+				host = SLJIT_R2;
+			}
+			sljit_emit_op1(C, SLJIT_MOV_U16, SLJIT_MEM1(host), 0, JREG16(rt));
 			return;
 		case 0x2b:	/* SW */
-			sljit_emit_op1(C, SLJIT_MOV32, SLJIT_MEM1(host), 0, JREG(rt));
+			sljit_emit_op1(C, SLJIT_MOV32, SLJIT_MEM1(host), 0, JREG32(rt));
 			return;
 		case 0x3f:	/* SD: low word first, as two little-endian words */
 			jit_store64(C, rt, host);
 			return;
 		case 0x31:	/* LWC1: the word, zero-extended into the FPU register */
 			sljit_emit_op1(C, SLJIT_MOV32, SLJIT_R0, 0, SLJIT_MEM1(host), 0);
-			sljit_emit_op1(C, SLJIT_MOV32, JMEM(JOFF_FPR(rt)), SLJIT_R0, 0);
-			sljit_emit_op1(C, SLJIT_MOV32, JMEM(JOFF_FPR(rt) + 4), SLJIT_IMM, 0);
+			sljit_emit_op1(C, SLJIT_MOV32, JMEM(JOFF_FPR32(rt)), SLJIT_R0, 0);
+			sljit_emit_op1(C, SLJIT_MOV32, JMEM(JOFF_FPRH(rt)), SLJIT_IMM, 0);
 			return;
 		case 0x39:	/* SWC1: the low word of the FPU register */
-			sljit_emit_op1(C, SLJIT_MOV32, SLJIT_R0, 0, JMEM(JOFF_FPR(rt)));
+			sljit_emit_op1(C, SLJIT_MOV32, SLJIT_R0, 0, JMEM(JOFF_FPR32(rt)));
 			sljit_emit_op1(C, SLJIT_MOV32, SLJIT_MEM1(host), 0, SLJIT_R0, 0);
 			return;
 	}
@@ -1328,6 +1448,16 @@ static void jit_emit_mem_access(struct sljit_compiler *C, UINT32 op, sljit_s32 h
 	/* loads into r0 are dropped, as in the interpreter */
 	if (rt)
 	{
+		if ((load == SLJIT_MOV_S8 || load == SLJIT_MOV_U8) && JIT_BYTE_XOR)
+		{
+			sljit_emit_op2(C, SLJIT_XOR, SLJIT_R0, 0, host, 0, SLJIT_IMM, JIT_BYTE_XOR);
+			host = SLJIT_R0;
+		}
+		else if ((load == SLJIT_MOV_S16 || load == SLJIT_MOV_U16) && JIT_HALF_XOR)
+		{
+			sljit_emit_op2(C, SLJIT_XOR, SLJIT_R0, 0, host, 0, SLJIT_IMM, JIT_HALF_XOR);
+			host = SLJIT_R0;
+		}
 		sljit_emit_op1(C, load, SLJIT_R0, 0, SLJIT_MEM1(host), 0);
 		if (load == SLJIT_MOV_U8 || load == SLJIT_MOV_U16 || load == SLJIT_MOV_U32)
 			jit_store_u32(C, rt, SLJIT_R0, 0);
@@ -1421,12 +1551,15 @@ static void jit_emit_chain(struct sljit_compiler *C, sljit_s32 src, sljit_sw src
 		UINT32 target = (UINT32)srcw;
 		if (target & 3)
 			return;
-		sljit_emit_op1(C, SLJIT_MOV_P, SLJIT_R1, 0, SLJIT_IMM, (sljit_sw)&jit_table[(target >> 2) & (JIT_TABLE_SIZE - 1)]);
+		sljit_emit_op1(C, SLJIT_MOV_P, SLJIT_R1, 0, SLJIT_IMM, (sljit_sw)&jit_table[JIT_TABLE_INDEX(target)]);
 		miss[0] = sljit_emit_cmp(C, SLJIT_NOT_EQUAL | SLJIT_32, SLJIT_MEM1(SLJIT_R1), offsetof(struct jit_block, pc), SLJIT_IMM, (sljit_sw)target);
 	}
 	else
 	{
+		/* JIT_TABLE_INDEX(src) */
 		sljit_emit_op2(C, SLJIT_LSHR32, SLJIT_R1, 0, src, srcw, SLJIT_IMM, 2);
+		sljit_emit_op2(C, SLJIT_LSHR32, SLJIT_R0, 0, src, srcw, SLJIT_IMM, 20);
+		sljit_emit_op2(C, SLJIT_XOR32, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_R0, 0);
 		sljit_emit_op2(C, SLJIT_AND, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_IMM, JIT_TABLE_SIZE - 1);
 		sljit_emit_op2(C, SLJIT_MUL, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_IMM, sizeof(struct jit_block));
 		sljit_emit_op2(C, SLJIT_ADD, SLJIT_R1, 0, SLJIT_R1, 0, SLJIT_IMM, (sljit_sw)jit_table);
@@ -1472,7 +1605,14 @@ static void jit_emit_leave(struct jit_ctx *ctx, UINT32 index, sljit_s32 src, slj
 	jit_cache_writeback(C);
 	sljit_emit_op1(C, SLJIT_MOV32, SLJIT_MEM0(), (sljit_sw)&mips3_icount, JICOUNT);
 	jit_emit_chain(C, src, srcw);
-	sljit_emit_return(C, SLJIT_MOV32, src, srcw);
+	/* the epilogue (all the saved registers) once per block: a jump to it */
+	if (ctx->nrets < JIT_MAX_BLOCK * 2)
+	{
+		sljit_emit_op1(C, SLJIT_MOV32, SLJIT_R0, 0, src, srcw);
+		ctx->rets[ctx->nrets++] = sljit_emit_jump(C, SLJIT_JUMP);
+	}
+	else
+		sljit_emit_return(C, SLJIT_MOV32, src, srcw);
 }
 
 /* condition of a conditional branch into 'dst' (0/1) */
@@ -1577,6 +1717,20 @@ static int jit_load_call_ok(UINT32 op)
 	return 0;
 }
 
+
+/* a call through a C function pointer in memory (a single argument in R0); */
+/* with function descriptors (PowerPC 64 ELFv1) the code address is in it */
+static void jit_icall_ptr(struct sljit_compiler *C, sljit_s32 arg_types, sljit_s32 src, sljit_sw srcw)
+{
+#if (defined SLJIT_INDIRECT_CALL && SLJIT_INDIRECT_CALL)
+	sljit_emit_op1(C, SLJIT_MOV_P, SLJIT_R1, 0, src, srcw);
+	sljit_emit_op1(C, SLJIT_MOV_P, SLJIT_R1, 0, SLJIT_MEM1(SLJIT_R1), 0);
+	sljit_emit_icall(C, SLJIT_CALL, arg_types, SLJIT_R1, 0);
+#else
+	sljit_emit_icall(C, SLJIT_CALL, arg_types, src, srcw);
+#endif
+}
+
 static void jit_emit_load_call(struct jit_ctx *ctx, UINT32 op, UINT32 index)
 {
 	struct sljit_compiler *C = ctx->C;
@@ -1607,10 +1761,10 @@ static void jit_emit_load_call(struct jit_ctx *ctx, UINT32 op, UINT32 index)
 	/* through the fast RAM handlers the address would only miss fast RAM again */
 	/* (unless it is in a region with wait states, which those handlers count) */
 	if (mips3.memory.readlong == fastram_readlong && !fastram_has_wait)
-		sljit_emit_icall(C, SLJIT_CALL, SLJIT_ARGS1(32, 32), SLJIT_MEM0(), (sljit_sw)&fastram_slow + fn - offsetof(mips3_regs, memory));
+		jit_icall_ptr(C, SLJIT_ARGS1(32, 32), SLJIT_MEM0(), (sljit_sw)&fastram_slow + fn - offsetof(mips3_regs, memory));
 	else
-		sljit_emit_icall(C, SLJIT_CALL, SLJIT_ARGS1(32, 32), SLJIT_MEM1(SLJIT_S0), fn);
-	jit_cache_load(C);
+		jit_icall_ptr(C, SLJIT_ARGS1(32, 32), SLJIT_MEM1(SLJIT_S0), fn);
+	jit_cache_reload(C, 0);		/* the handler writes no MIPS register (rt is set below) */
 
 	/* the value, as the interpreter casts it */
 	sljit_emit_op1(C, ext, SLJIT_R0, 0, SLJIT_R0, 0);
@@ -1676,7 +1830,7 @@ static void jit_emit_branch(struct jit_ctx *ctx, UINT32 op, UINT32 slot, UINT32 
 	switch (op >> 26)
 	{
 		case 0x00:	/* JR / JALR: target is the low 32 bits of rs */
-			sljit_emit_op1(C, SLJIT_MOV_U32, SLJIT_S1, 0, JREG(OPC_RS(op)));
+			sljit_emit_op1(C, SLJIT_MOV_U32, SLJIT_S1, 0, JREG32(OPC_RS(op)));
 			if ((op & 63) == 0x09)		/* JALR links into rd, even r0 */
 				jit_store_link(C, OPC_RD(op), next);
 			break;
@@ -1799,8 +1953,10 @@ static int jit_fuse_unaligned(struct jit_ctx *ctx, const UINT8 *kind, const UINT
 	UINT32 want, j;
 	int rt = OPC_RT(op), rs = OPC_RS(op);
 
-	/* 64-bit hosts only: the load is unaligned, which 32-bit ARM may not take */
-	if (!JIT_HOST64)
+	/* 64-bit hosts only: the load is unaligned, which 32-bit ARM may not take; */
+	/* little-endian ones only: on a big-endian host the bytes of an unaligned */
+	/* doubleword are not in one piece (each word is in host order) */
+	if (!JIT_HOST64 || JIT_HOST_BE)
 		return 0;
 	if ((op >> 26) != 0x1a && (op >> 26) != 0x1b)
 		return 0;
@@ -1829,7 +1985,17 @@ static int jit_fuse_unaligned(struct jit_ctx *ctx, const UINT8 *kind, const UINT
 }
 
 /* host scratch registers for the register cache (R4 up, caller-saved) */
-#if JIT_HOST64
+#if JIT_HOST64 && JIT_HOST_BE
+/* PowerPC (the Xbox 360): no memory operands, and on the Xenon a load */
+/* right after a store to the same place stalls for tens of cycles */
+/* (load-hit-store), so every MIPS register kept in memory costs a lot: */
+/* all the registers the block does not need otherwise (6 saved ones, */
+/* R0-R3) cache MIPS registers; past the caller-saved ones sljit takes */
+/* them from the saved registers, which the prologue saves (2 on the */
+/* other formula, 13 with this one) */
+#define JIT_CACHE_MAX_	(SLJIT_NUMBER_OF_REGISTERS - 6 - 4)
+#define JIT_CACHE_MAX	((JIT_CACHE_MAX_ > 16) ? 16 : JIT_CACHE_MAX_)
+#elif JIT_HOST64
 #define JIT_CACHE_MAX_	(SLJIT_NUMBER_OF_REGISTERS - SLJIT_NUMBER_OF_SAVED_REGISTERS - 4)
 #define JIT_CACHE_MAX	((JIT_CACHE_MAX_ > 10) ? 10 : JIT_CACHE_MAX_)
 #else
@@ -2013,6 +2179,7 @@ static void jit_compile(struct jit_block *block, UINT32 pc)
 	ctx.acct = 0;
 	ctx.nexits = 0;
 	ctx.npending = 0;
+	ctx.nrets = 0;
 #if JIT_HOST64
 	sljit_emit_enter(C, 0, SLJIT_ARGS0(32), (4 + JIT_CACHE_MAX) | SLJIT_ENTER_FLOAT(1), 6, 0);
 #else
@@ -2072,15 +2239,36 @@ static void jit_compile(struct jit_block *block, UINT32 pc)
 	for (i = 0; i < (UINT32)ctx.npending; i++)
 		sljit_set_label(ctx.pending[i].jump, ctx.label[ctx.pending[i].index]);
 
-	/* side exits: resume at that instruction with the interpreter */
-	for (i = 0; i < (UINT32)ctx.nexits; i++)
+	/* side exits: resume at that instruction with the interpreter; each */
+	/* sets its cycles and PC, then one tail writes the cached registers */
+	/* back and returns (the epilogue restores every saved register: on */
+	/* PowerPC that is 20 instructions, too many to repeat per exit) */
+	if (ctx.nexits)
 	{
-		sljit_set_label(ctx.exits[i].jump, sljit_emit_label(C));
+		struct sljit_jump *tails[JIT_MAX_EXITS];
+		for (i = 0; i < (UINT32)ctx.nexits; i++)
+		{
+			sljit_set_label(ctx.exits[i].jump, sljit_emit_label(C));
+			if (ctx.exits[i].cycles)
+				sljit_emit_op2(C, SLJIT_SUB32, JICOUNT, JICOUNT, SLJIT_IMM, ctx.exits[i].cycles);
+			sljit_emit_op1(C, SLJIT_MOV32, SLJIT_R0, 0, SLJIT_IMM, (sljit_sw)(pc + ctx.exits[i].index * 4));
+			tails[i] = (i + 1 < (UINT32)ctx.nexits) ? sljit_emit_jump(C, SLJIT_JUMP) : NULL;
+		}
+		{
+			struct sljit_label *tail = sljit_emit_label(C);
+			for (i = 0; i + 1 < (UINT32)ctx.nexits; i++)
+				sljit_set_label(tails[i], tail);
+		}
 		jit_cache_writeback(C);
-		if (ctx.exits[i].cycles)
-			sljit_emit_op2(C, SLJIT_SUB32, JICOUNT, JICOUNT, SLJIT_IMM, ctx.exits[i].cycles);
 		sljit_emit_op1(C, SLJIT_MOV32, SLJIT_MEM0(), (sljit_sw)&mips3_icount, JICOUNT);
-		sljit_emit_return(C, SLJIT_MOV32, SLJIT_IMM, (sljit_sw)(pc + ctx.exits[i].index * 4));
+	}
+	/* the return to the dispatcher, PC in R0 */
+	if (ctx.nexits || ctx.nrets)
+	{
+		struct sljit_label *ret = sljit_emit_label(C);
+		for (i = 0; i < (UINT32)ctx.nrets; i++)
+			sljit_set_label(ctx.rets[i], ret);
+		sljit_emit_return(C, SLJIT_MOV32, SLJIT_R0, 0);
 	}
 
 #undef JIT_OP
@@ -2093,11 +2281,16 @@ static void jit_compile(struct jit_block *block, UINT32 pc)
 	{
 		sljit_uw entry_addr = sljit_get_label_addr(entry);
 		block->entry = (void *)entry_addr;
+		jit_stat_blocks++;
+		PERF_COUNT(PERF_N_MIPS_BLOCKS, 1);
+		jit_stat_insns += count;
+		jit_stat_bytes += (UINT32)sljit_get_generated_code_size(C);
 	}
 	sljit_free_compiler(C);
 	if (!block->code)
 	{
 		block->len = 0;
+		jit_nomem = 1;
 		return;
 	}
 
@@ -2111,13 +2304,30 @@ static void jit_compile(struct jit_block *block, UINT32 pc)
 /* returns the block at pc, or NULL if it cannot be translated */
 static INLINE struct jit_block *jit_lookup(UINT32 pc)
 {
-	struct jit_block *block = &jit_table[(pc >> 2) & (JIT_TABLE_SIZE - 1)];
+	struct jit_block *block = &jit_table[JIT_TABLE_INDEX(pc)];
 
 	if (!block->valid || block->pc != pc)
 	{
+		PERF_DECL(perf_t0)
+		PERF_START(perf_t0);
+		if (block->valid)
+			PERF_COUNT(PERF_N_MIPS_EVICT, 1);	/* another address had the entry */
 		if (block->code)
 			sljit_free_code(block->code, NULL);
+		jit_nomem = 0;
 		jit_compile(block, pc);
+		/* the executable memory is full (a fixed arena on the Xbox 360): */
+		/* drop every translation and start again */
+		if (!block->len && jit_nomem)
+		{
+			jit_nomem = 0;
+			log_cb(RETRO_LOG_INFO, LOGPRE "MIPS III recompiler: executable memory full (%u blocks, %u instructions, %u KB), translations dropped\n",
+				jit_stat_blocks, jit_stat_insns, jit_stat_bytes >> 10);
+			jit_flush();
+			PERF_COUNT(PERF_N_MIPS_FULL, 1);
+			jit_compile(block, pc);
+		}
+		PERF_STOP(PERF_MIPS_COMPILE, perf_t0);
 	}
 	return block->len ? block : NULL;
 }
@@ -2149,6 +2359,7 @@ void mips3_set_jit(int enable)
 		/* a loaded state rewrites RAM behind our back */
 		if (jit_enabled)
 			state_save_register_func_postload(jit_flush);
+		log_cb(RETRO_LOG_INFO, LOGPRE "MIPS III recompiler %s\n", jit_enabled ? "on" : "off (no memory)");
 	}
 	else if (!enable && jit_table)
 		jit_exit();

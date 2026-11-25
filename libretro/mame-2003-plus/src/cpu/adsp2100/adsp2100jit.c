@@ -612,7 +612,7 @@ static int adsp_jit_emit_dmcheck_p(struct sljit_compiler *C, UINT32 op, struct s
 	if (dag == 1)
 		adsp_jit_emit_reverse(C);
 	slow[n++] = sljit_emit_cmp(C, SLJIT_GREATER, SLJIT_R0, 0, SLJIT_IMM, 0x3fff);
-	sljit_emit_op1(C, SLJIT_MOV_P, SLJIT_R1, 0, SLJIT_MEM2(write ? SLJIT_S4 : SLJIT_S3, SLJIT_R0), SLJIT_WORD_SHIFT);
+	sljit_emit_op1(C, SLJIT_MOV_P, SLJIT_R1, 0, SLJIT_MEM2(write ? SLJIT_S4 : SLJIT_S3, SLJIT_R0), SLJIT_POINTER_SHIFT);
 	if (purecall && !write)
 	{
 		struct sljit_jump *ram = sljit_emit_cmp(C, SLJIT_NOT_EQUAL, SLJIT_R1, 0, SLJIT_IMM, 0);
@@ -813,7 +813,7 @@ static void adsp_jit_emit_dmptr(struct sljit_compiler *C, UINT32 op)
 	sljit_emit_op1(C, SLJIT_MOV_U32, SLJIT_R0, 0, SLJIT_MEM1(SLJIT_S0), offsetof(adsp2100_Regs, i) + ireg * sizeof(UINT32));
 	if (dag == 1)
 		adsp_jit_emit_reverse(C);
-	sljit_emit_op1(C, SLJIT_MOV_P, SLJIT_R1, 0, SLJIT_MEM2(write ? SLJIT_S4 : SLJIT_S3, SLJIT_R0), SLJIT_WORD_SHIFT);
+	sljit_emit_op1(C, SLJIT_MOV_P, SLJIT_R1, 0, SLJIT_MEM2(write ? SLJIT_S4 : SLJIT_S3, SLJIT_R0), SLJIT_POINTER_SHIFT);
 }
 
 static void adsp_jit_emit_call(struct sljit_compiler *C, UINT32 op)
@@ -1069,6 +1069,13 @@ static void *adsp_jit_compile(UINT32 pc)
 			sljit_set_label(backs[i], labels[body[i]]);
 
 	code = sljit_generate_code(C, 0, NULL);
+	/* the executable memory is full (a fixed arena on the Xbox 360): drop */
+	/* every translation before the next block, as a boot load does */
+	if (!code && sljit_get_compiler_error(C) == SLJIT_ERR_EX_ALLOC_FAILED)
+	{
+		log_cb(RETRO_LOG_INFO, LOGPRE "ADSP-2100 recompiler: executable memory full, translations dropped\n");
+		adsp_jit_flush_all = adsp2100_pgm_dirty = 1;
+	}
 	sljit_free_compiler(C);
 	if (code)
 		adsp_jit_len[pc] = n;
@@ -1089,25 +1096,41 @@ static void adsp_jit_run(void)
 			adsp_jit_build_dm();
 		if (adsp2100_pgm_dirty)
 		{
+			PERF_DECL(perf_t0)
+			PERF_START(perf_t0);
 			/* a boot load, a reset or too many writes: everything; else what was dropped */
 			if (adsp_jit_flush_all)
+			{
 				adsp_jit_flush();
+				PERF_COUNT(PERF_N_ADSP_FLUSH, 1);
+			}
 			adsp_jit_free_dead();
 			adsp2100_pgm_dirty = 0;
+			PERF_STOP(PERF_ADSP_COMPILE, perf_t0);
 		}
 		if (pc > 0x3fff)
 		{
 			adsp_jit_step();
+			PERF_COUNT(PERF_N_ADSP_INTERP, 1);
 			continue;
 		}
 		code = adsp_jit_code[pc];
 		if (!code)
+		{
+			PERF_DECL(perf_t0)
+			PERF_START(perf_t0);
 			code = adsp_jit_code[pc] = adsp_jit_compile(pc);
+			PERF_STOP(PERF_ADSP_COMPILE, perf_t0);
+			PERF_COUNT(PERF_N_ADSP_BLOCKS, 1);
+		}
 		/* a block runs only when all of it fits in the timeslice */
 		if (code && (int)adsp_jit_len[pc] <= adsp2100_icount)
 			((adsp_jit_func)code)();
 		else
+		{
 			adsp_jit_step();
+			PERF_COUNT(PERF_N_ADSP_INTERP, 1);
+		}
 	} while (adsp2100_icount > 0);
 }
 
@@ -1156,6 +1179,7 @@ void adsp2100_set_jit(int enable)
 			adsp_jit_code = NULL; adsp_dm_rptr = adsp_dm_wptr = NULL;
 		}
 		adsp_jit_enabled = (adsp_jit_code != NULL);
+		log_cb(RETRO_LOG_INFO, LOGPRE "ADSP-2100 recompiler %s\n", adsp_jit_enabled ? "on" : "off (no memory)");
 		adsp_jit_flush_all = adsp2100_pgm_dirty = 1;		/* scans program memory first */
 		/* a loaded state rewrites program memory behind our back */
 		if (adsp_jit_enabled)

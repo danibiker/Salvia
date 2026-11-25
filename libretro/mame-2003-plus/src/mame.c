@@ -115,6 +115,7 @@
 #include "driver.h"
 #include "mame.h"
 #include "bootstrap.h"
+#include "perflog.h"
 
 
 /***************************************************************************
@@ -1269,17 +1270,23 @@ void update_video_and_audio(void)
 
 int updatescreen(void)
 {
+	PERF_DECL(perf_t0)
+
 	/* update sound */
+	PERF_START(perf_t0);
 	if (pause_action)
 		osd_update_silent_stream();
 	else
 		sound_update();
+	PERF_STOP(PERF_SOUND, perf_t0);
 
 	/* if we're not skipping this frame, draw the screen */
 	if (osd_skip_this_frame() == 0)
 	{
 		profiler_mark(PROFILER_VIDEO);
+		PERF_START(perf_t0);
 		draw_screen();
+		PERF_STOP(PERF_DRAW, perf_t0);
 		profiler_mark(PROFILER_END);
 	}
 
@@ -1291,7 +1298,9 @@ int updatescreen(void)
 		return 1;
 
 	/* blit to the screen */
+	PERF_START(perf_t0);
 	update_video_and_audio();
+	PERF_STOP(PERF_BLIT, perf_t0);
 
 	/* call the end-of-frame callback */
 	if (Machine->drv->video_eof)

@@ -17,10 +17,11 @@
 #include "adsp2100.h"
 #include "state.h"
 #include "common.h"
+#include "perflog.h"
 
 /* the sljit build shared by the recompilers decides where adsp2100jit.c runs */
 #include "../../lib/sljit/sljit_mame.h"
-#define ADSP2100_JIT_SUPPORTED	SLJIT_MAME_SUPPORTED
+#define ADSP2100_JIT_SUPPORTED	(SLJIT_MAME_SUPPORTED || SLJIT_MAME_BE_RECOMPILERS)
 
 #if defined(__GNUC__)
 #define ADSP_ALWAYS_INLINE	__attribute__((always_inline))

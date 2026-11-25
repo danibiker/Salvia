@@ -35,6 +35,7 @@
 #include "hash.h"
 #include "lib/libchdr/include/libchdr/chd.h"
 #include <compat/zlib.h>
+#include "perflog.h"
 
 
 
@@ -310,7 +311,13 @@ static UINT8 *cache_hunk(struct hard_disk_file *file, UINT32 hunknum)
 
 	if (file->cachetag[slot] != hunknum)
 	{
-		if (!read_hunk(file, hunknum, hunk))
+		int ok;
+		PERF_DECL(perf_t0)
+		PERF_START(perf_t0);
+		ok = read_hunk(file, hunknum, hunk);
+		PERF_STOP(PERF_DISK, perf_t0);
+		PERF_COUNT(PERF_N_DISK, 1);
+		if (!ok)
 		{
 			file->cachetag[slot] = ~0;
 			return NULL;

@@ -13,6 +13,7 @@
 #include "driver.h"
 #include "state.h"
 #include "mamedbg.h"
+#include "perflog.h"
 
 
 
@@ -1195,13 +1196,17 @@ CPU_FUNC(const char *, activecpu_win_layout,         "", (*cpu[activecpu].intf.c
 int cpunum_execute(int cpunum, int cycles)
 {
 	int ran;
+	PERF_DECL(perf_t0)
 	VERIFY_CPUNUM(0, cpunum_execute);
+	PERF_START(perf_t0);
 	cpuintrf_push_context(cpunum);
 	executingcpu = cpunum;
 	(*cpu[cpunum].intf.set_op_base)(activecpu_get_pc_byte());
 	ran = (*cpu[cpunum].intf.execute)(cycles);
 	executingcpu = -1;
 	cpuintrf_pop_context();
+	PERF_STOP(PERF_CPU0 + (cpunum < 3 ? cpunum : 3), perf_t0);
+	PERF_COUNT(PERF_N_SLICES, 1);
 	return ran;
 }
 

@@ -13,6 +13,6 @@
 /* the sljit build shared by the recompilers decides where they run */
 #include "../../lib/sljit/sljit_mame.h"
 
-#define MIPS3_JIT_SUPPORTED		SLJIT_MAME_SUPPORTED
+#define MIPS3_JIT_SUPPORTED		(SLJIT_MAME_SUPPORTED || SLJIT_MAME_BE_RECOMPILERS)
 
 #endif /* MIPS3JIT_H */

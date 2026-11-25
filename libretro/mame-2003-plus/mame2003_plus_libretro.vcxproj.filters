@@ -378,6 +378,9 @@
     <ClCompile Include="src\mame2003\core_options.c">
       <Filter>src\mame2003</Filter>
     </ClCompile>
+    <ClCompile Include="src\mame2003\perflog.c">
+      <Filter>src\mame2003</Filter>
+    </ClCompile>
     <ClCompile Include="src\mame2003\video.c">
       <Filter>src\mame2003</Filter>
     </ClCompile>

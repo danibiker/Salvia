@@ -48,6 +48,17 @@ typedef sljit_u32 sljit_ins;
 
 #if (defined SLJIT_CACHE_FLUSH_OWN_IMPL && SLJIT_CACHE_FLUSH_OWN_IMPL)
 
+#if defined(_XBOX)
+/* The XDK has __dcbst but no icbi intrinsic (as in pcsxr-360) */
+void __declspec(naked) sljit_xbox_icbi(int offset, const void *base)
+{
+	__asm {
+		icbi r3,r4
+		blr
+	}
+}
+#endif /* _XBOX */
+
 static void ppc_cache_flush(sljit_ins *from, sljit_ins *to)
 {
 #ifdef _AIX
@@ -84,6 +95,20 @@ static void ppc_cache_flush(sljit_ins *from, sljit_ins *to)
 #	endif
 #elif defined(__xlc__)
 #error "Please enable GCC syntax for inline assembly statements with -qasm=gcc"
+#elif defined(_XBOX)
+	/* Xbox 360 (Xenon): write the data cache lines back, then invalidate
+	   the instruction cache lines (32 bytes, not more than a cache line) */
+	sljit_u8 *ptr = (sljit_u8 *)((size_t)from & ~(size_t)31);
+	sljit_u8 *end = (sljit_u8 *)to;
+
+	for (; ptr < end; ptr += 32)
+		__dcbst(0, ptr);
+	__emit(0x7c0004ac);	/* sync */
+
+	for (ptr = (sljit_u8 *)((size_t)from & ~(size_t)31); ptr < end; ptr += 32)
+		sljit_xbox_icbi(0, ptr);
+	__emit(0x7c0004ac);	/* sync */
+	__emit(0x4c00012c);	/* isync */
 #else
 #error "This platform requires a cache flush implementation."
 #endif /* _AIX */
@@ -319,7 +344,7 @@ static SLJIT_INLINE sljit_ins* detect_jump_type(struct sljit_jump *jump, sljit_i
 {
 	sljit_sw diff;
 	sljit_uw target_addr;
-	sljit_uw jump_addr = (sljit_uw)code_ptr;
+	sljit_uw jump_addr = SLJIT_PTR_UW(code_ptr);
 	sljit_uw orig_addr = jump->addr;
 	SLJIT_UNUSED_ARG(executable_offset);
 
@@ -336,10 +361,10 @@ static SLJIT_INLINE sljit_ins* detect_jump_type(struct sljit_jump *jump, sljit_i
 		target_addr = jump->u.target;
 	else {
 		SLJIT_ASSERT(jump->u.label != NULL);
-		target_addr = (sljit_uw)(code + jump->u.label->size) + (sljit_uw)executable_offset;
+		target_addr = SLJIT_PTR_UW(code + jump->u.label->size) + (sljit_uw)executable_offset;
 
 		if (jump->u.label->size > orig_addr)
-			jump_addr = (sljit_uw)(code + orig_addr);
+			jump_addr = SLJIT_PTR_UW(code + orig_addr);
 	}
 
 #if (defined SLJIT_PASS_ENTRY_ADDR_TO_CALL && SLJIT_PASS_ENTRY_ADDR_TO_CALL) && (defined SLJIT_CONFIG_PPC_64 && SLJIT_CONFIG_PPC_64)
@@ -347,7 +372,7 @@ static SLJIT_INLINE sljit_ins* detect_jump_type(struct sljit_jump *jump, sljit_i
 		goto keep_address;
 #endif
 
-	diff = (sljit_sw)target_addr - (sljit_sw)SLJIT_ADD_EXEC_OFFSET(jump_addr, executable_offset);
+	diff = (sljit_sw)target_addr - SLJIT_PTR_SW(SLJIT_ADD_EXEC_OFFSET(jump_addr, executable_offset));
 
 	if (jump->flags & IS_COND) {
 		if (diff <= 0x7fff && diff >= -0x8000) {
@@ -383,14 +408,14 @@ static SLJIT_INLINE sljit_ins* detect_jump_type(struct sljit_jump *jump, sljit_i
 #if (defined SLJIT_PASS_ENTRY_ADDR_TO_CALL && SLJIT_PASS_ENTRY_ADDR_TO_CALL)
 keep_address:
 #endif /* SLJIT_PASS_ENTRY_ADDR_TO_CALL */
-	if (target_addr < 0x80000000l) {
+	if (target_addr < SLJIT_W(0x80000000)) {
 		jump->flags |= PATCH_ABS32;
 		code_ptr[2] = MTCTR | S(TMP_CALL_REG);
 		code_ptr[3] = code_ptr[0];
 		return code_ptr + 3;
 	}
 
-	if (target_addr < 0x800000000000l) {
+	if (target_addr < SLJIT_W(0x800000000000)) {
 		jump->flags |= PATCH_ABS48;
 		code_ptr[4] = MTCTR | S(TMP_CALL_REG);
 		code_ptr[5] = code_ptr[0];
@@ -420,15 +445,15 @@ static SLJIT_INLINE sljit_sw mov_addr_get_length(struct sljit_jump *jump, sljit_
 	if (jump->flags & JUMP_ADDR)
 		addr = jump->u.target;
 	else
-		addr = (sljit_uw)SLJIT_ADD_EXEC_OFFSET(code + jump->u.label->size, executable_offset);
+		addr = SLJIT_PTR_UW(SLJIT_ADD_EXEC_OFFSET(code + jump->u.label->size, executable_offset));
 
-	if (addr < 0x80000000l) {
+	if (addr < SLJIT_W(0x80000000)) {
 		SLJIT_ASSERT(jump->flags >= ((sljit_uw)1 << JUMP_SIZE_SHIFT));
 		jump->flags |= PATCH_ABS32;
 		return 1;
 	}
 
-	if (addr < 0x800000000000l) {
+	if (addr < SLJIT_W(0x800000000000)) {
 		SLJIT_ASSERT(jump->flags >= ((sljit_uw)3 << JUMP_SIZE_SHIFT));
 		jump->flags |= PATCH_ABS48;
 		return 3;
@@ -451,7 +476,7 @@ static void generate_jump_or_mov_addr(struct sljit_jump *jump, sljit_sw executab
 	if (flags & PATCH_B) {
 		if (flags & IS_COND) {
 			if (!(flags & PATCH_ABS_B)) {
-				addr -= (sljit_uw)SLJIT_ADD_EXEC_OFFSET(ins, executable_offset);
+				addr -= SLJIT_PTR_UW(SLJIT_ADD_EXEC_OFFSET(ins, executable_offset));
 				SLJIT_ASSERT((sljit_sw)addr <= 0x7fff && (sljit_sw)addr >= -0x8000);
 				ins[0] = BCx | ((sljit_ins)addr & 0xfffc) | (ins[0] & 0x03ff0001);
 			} else {
@@ -462,7 +487,7 @@ static void generate_jump_or_mov_addr(struct sljit_jump *jump, sljit_sw executab
 		}
 
 		if (!(flags & PATCH_ABS_B)) {
-			addr -= (sljit_uw)SLJIT_ADD_EXEC_OFFSET(ins, executable_offset);
+			addr -= SLJIT_PTR_UW(SLJIT_ADD_EXEC_OFFSET(ins, executable_offset));
 			SLJIT_ASSERT((sljit_sw)addr <= 0x01ffffff && (sljit_sw)addr >= -0x02000000);
 			ins[0] = Bx | ((sljit_ins)addr & 0x03fffffc) | (ins[0] & 0x1);
 		} else {
@@ -481,14 +506,14 @@ static void generate_jump_or_mov_addr(struct sljit_jump *jump, sljit_sw executab
 
 	/* The TMP_ZERO cannot be used because it is restored for tail calls. */
 	if (flags & PATCH_ABS32) {
-		SLJIT_ASSERT(addr < 0x80000000l);
+		SLJIT_ASSERT(addr < SLJIT_W(0x80000000));
 		ins[0] = ADDIS | D(reg) | A(0) | IMM(addr >> 16);
 		ins[1] = ORI | S(reg) | A(reg) | IMM(addr);
 		return;
 	}
 
 	if (flags & PATCH_ABS48) {
-		SLJIT_ASSERT(addr < 0x800000000000l);
+		SLJIT_ASSERT(addr < SLJIT_W(0x800000000000));
 		ins[0] = ADDIS | D(reg) | A(0) | IMM(addr >> 32);
 		ins[1] = ORI | S(reg) | A(reg) | IMM(addr >> 16);
 		ins[2] = SLDI(16) | S(reg) | A(reg);
@@ -557,9 +582,9 @@ static void reduce_code_size(struct sljit_compiler *compiler)
 					if (jump->u.target <= 0x01ffffff)
 						total_size = 1 - 1;
 #if (defined SLJIT_CONFIG_PPC_64 && SLJIT_CONFIG_PPC_64)
-					else if (jump->u.target < 0x80000000l)
+					else if (jump->u.target < SLJIT_W(0x80000000))
 						total_size = 4 - 1;
-					else if (jump->u.target < 0x800000000000l)
+					else if (jump->u.target < SLJIT_W(0x800000000000))
 						total_size = 6 - 1;
 #endif /* SLJIT_CONFIG_PPC_64 */
 				} else {
@@ -587,10 +612,10 @@ static void reduce_code_size(struct sljit_compiler *compiler)
 			total_size = (sljit_uw)4 << JUMP_SIZE_SHIFT;
 
 			if (jump->flags & JUMP_ADDR) {
-				if (jump->u.target < 0x80000000l) {
+				if (jump->u.target < SLJIT_W(0x80000000)) {
 					total_size = (sljit_uw)1 << JUMP_SIZE_SHIFT;
 					size_reduce += 3;
-				} else if (jump->u.target < 0x800000000000l) {
+				} else if (jump->u.target < SLJIT_W(0x800000000000)) {
 					total_size = (sljit_uw)3 << JUMP_SIZE_SHIFT;
 					size_reduce += 1;
 				}
@@ -671,7 +696,7 @@ SLJIT_API_FUNC_ATTRIBUTE void* sljit_generate_code(struct sljit_compiler *compil
 					}
 
 					/* Just recording the address. */
-					label->u.addr = (sljit_uw)SLJIT_ADD_EXEC_OFFSET(code_ptr, executable_offset);
+					label->u.addr = SLJIT_PTR_UW(SLJIT_ADD_EXEC_OFFSET(code_ptr, executable_offset));
 					label->size = (sljit_uw)(code_ptr - code);
 					label = label->next;
 					next_label_size = SLJIT_GET_NEXT_SIZE(label);
@@ -681,12 +706,12 @@ SLJIT_API_FUNC_ATTRIBUTE void* sljit_generate_code(struct sljit_compiler *compil
 					if (!(jump->flags & JUMP_MOV_ADDR)) {
 						word_count += jump->flags >> JUMP_SIZE_SHIFT;
 #if (defined SLJIT_DEBUG && SLJIT_DEBUG)
-						jump_addr = (sljit_uw)code_ptr;
+						jump_addr = SLJIT_PTR_UW(code_ptr);
 #endif
 						code_ptr = detect_jump_type(jump, code_ptr, code, executable_offset);
-						SLJIT_ASSERT(((sljit_uw)code_ptr - jump_addr <= (jump->flags >> JUMP_SIZE_SHIFT) * sizeof(sljit_ins)));
+						SLJIT_ASSERT((SLJIT_PTR_UW(code_ptr) - jump_addr <= (jump->flags >> JUMP_SIZE_SHIFT) * sizeof(sljit_ins)));
 					} else {
-						jump->addr = (sljit_uw)code_ptr;
+						jump->addr = SLJIT_PTR_UW(code_ptr);
 #if (defined SLJIT_CONFIG_PPC_64 && SLJIT_CONFIG_PPC_64)
 						word_count += jump->flags >> JUMP_SIZE_SHIFT;
 						code_ptr += mov_addr_get_length(jump, code, executable_offset);
@@ -698,7 +723,7 @@ SLJIT_API_FUNC_ATTRIBUTE void* sljit_generate_code(struct sljit_compiler *compil
 					jump = jump->next;
 					next_jump_addr = SLJIT_GET_NEXT_ADDRESS(jump);
 				} else if (next_min_addr == next_const_addr) {
-					const_->addr = (sljit_uw)code_ptr;
+					const_->addr = SLJIT_PTR_UW(code_ptr);
 					const_ = const_->next;
 					next_const_addr = SLJIT_GET_NEXT_ADDRESS(const_);
 				}
@@ -716,7 +741,7 @@ SLJIT_API_FUNC_ATTRIBUTE void* sljit_generate_code(struct sljit_compiler *compil
 		if (label->u.index >= SLJIT_LABEL_ALIGNED)
 			code_ptr = process_extended_label(code_ptr, (struct sljit_extended_label*)label);
 
-		label->u.addr = (sljit_uw)SLJIT_ADD_EXEC_OFFSET(code_ptr, executable_offset);
+		label->u.addr = SLJIT_PTR_UW(SLJIT_ADD_EXEC_OFFSET(code_ptr, executable_offset));
 		label->size = (sljit_uw)(code_ptr - code);
 		label = label->next;
 	}
@@ -832,6 +857,12 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_cmp_info(sljit_s32 type)
 #define BYTE_DATA	0x08
 #define HALF_DATA	0x10
 #define INT_DATA	0x18
+/* A C pointer in memory (code addresses loaded by jumps and calls). */
+#if (defined SLJIT_PPC_64_ILP32 && SLJIT_PPC_64_ILP32)
+#define POINTER_DATA	INT_DATA
+#else
+#define POINTER_DATA	WORD_DATA
+#endif
 /* Separates integer and floating point registers */
 #define GPR_REG		0x1f
 #define DOUBLE_DATA	0x20
@@ -880,13 +911,24 @@ static sljit_s32 emit_op_mem(struct sljit_compiler *compiler, sljit_s32 inp_flag
 #define STACK_LOAD	LD
 #endif
 
+#if (defined SLJIT_PPC_64_ILP32 && SLJIT_PPC_64_ILP32)
+/* Xbox 360: the LR is saved in the function's own frame, just below the
+   stack pointer of its caller, as the XDK compiler does, so nothing is
+   written in the caller's frame (whose layout is not the ELF one). The
+   saved registers go below it. */
+#define LR_SAVE_OFFSET		(-SSIZE_OF(sw))
+#define LR_IN_OWN_FRAME		1
+#define STACK_MAX_DISTANCE	(0x8000 - 2 * SSIZE_OF(sw))
+#else
 #if (defined SLJIT_PPC_STACK_FRAME_V2 && SLJIT_PPC_STACK_FRAME_V2)
 #define LR_SAVE_OFFSET		(2 * SSIZE_OF(sw))
 #else
 #define LR_SAVE_OFFSET		SSIZE_OF(sw)
 #endif
+#define LR_IN_OWN_FRAME		0
 
 #define STACK_MAX_DISTANCE	(0x8000 - SSIZE_OF(sw) - LR_SAVE_OFFSET)
+#endif
 
 SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_enter(struct sljit_compiler *compiler,
 	sljit_s32 options, sljit_s32 arg_types,
@@ -911,6 +953,9 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_enter(struct sljit_compiler *compi
 		+ GET_SAVED_FLOAT_REGISTERS_SIZE(fscratches, fsaveds, f64);
 
 	if (!(options & SLJIT_ENTER_REG_ARG))
+		local_size += SSIZE_OF(sw);
+
+	if (LR_IN_OWN_FRAME)
 		local_size += SSIZE_OF(sw);
 
 	local_size = (local_size + SLJIT_LOCALS_OFFSET + 15) & ~0xf;
@@ -939,6 +984,9 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_enter(struct sljit_compiler *compi
 		local_size = 0;
 		offset = 0;
 	}
+
+	if (LR_IN_OWN_FRAME)
+		offset += LR_SAVE_OFFSET;
 
 	tmp = SLJIT_FS0 - fsaveds;
 	for (i = SLJIT_FS0; i > tmp; i--) {
@@ -1028,6 +1076,9 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_set_context(struct sljit_compiler *comp
 	if (!(options & SLJIT_ENTER_REG_ARG))
 		local_size += SSIZE_OF(sw);
 
+	if (LR_IN_OWN_FRAME)
+		local_size += SSIZE_OF(sw);
+
 	compiler->local_size = (local_size + SLJIT_LOCALS_OFFSET + 15) & ~0xf;
 	return SLJIT_SUCCESS;
 }
@@ -1054,6 +1105,9 @@ static sljit_s32 emit_stack_frame_release(struct sljit_compiler *compiler, sljit
 	offset = local_size;
 	if (!is_return_to)
 		FAIL_IF(push_inst(compiler, STACK_LOAD | S(0) | A(base) | IMM(offset + LR_SAVE_OFFSET)));
+
+	if (LR_IN_OWN_FRAME)
+		offset += LR_SAVE_OFFSET;
 
 	tmp = SLJIT_FS0 - compiler->fsaveds;
 	for (i = SLJIT_FS0; i > tmp; i--) {
@@ -1112,7 +1166,7 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_return_to(struct sljit_compiler *c
 
 	if (src & SLJIT_MEM) {
 		ADJUST_LOCAL_OFFSET(src, srcw);
-		FAIL_IF(emit_op_mem(compiler, WORD_DATA | LOAD_DATA, TMP_CALL_REG, src, srcw, TMP_CALL_REG));
+		FAIL_IF(emit_op_mem(compiler, POINTER_DATA | LOAD_DATA, TMP_CALL_REG, src, srcw, TMP_CALL_REG));
 		src = TMP_CALL_REG;
 		srcw = 0;
 	} else if (src >= SLJIT_FIRST_SAVED_REG && src <= (SLJIT_S0 - SLJIT_KEPT_SAVEDS_COUNT(compiler->options))) {
@@ -1330,7 +1384,7 @@ static sljit_s32 emit_op_mem(struct sljit_compiler *compiler, sljit_s32 inp_flag
 		return push_inst(compiler, INST_CODE_AND_DST(inst, inp_flags, reg) | A(arg) | IMM(argw));
 
 #if (defined SLJIT_CONFIG_PPC_64 && SLJIT_CONFIG_PPC_64)
-	if (argw <= 0x7fff7fffl && argw >= -0x80000000l) {
+	if (argw <= SLJIT_W(0x7fff7fff) && argw >= -SLJIT_W(0x80000000)) {
 #endif /* SLJIT_CONFIG_PPC_64 */
 		FAIL_IF(push_inst(compiler, ADDIS | D(tmp_reg) | A(arg) | IMM((argw + 0x8000) >> 16)));
 		return push_inst(compiler, INST_CODE_AND_DST(inst, inp_flags, reg) | A(tmp_reg) | IMM(argw));
@@ -1403,6 +1457,18 @@ static sljit_s32 emit_op(struct sljit_compiler *compiler, sljit_s32 op, sljit_s3
 	}
 
 	FAIL_IF(emit_single_op(compiler, op, flags, dst_r, src1_r, src2_r));
+
+#if (defined SLJIT_PPC_64_32BIT_MODE && SLJIT_PPC_64_32BIT_MODE)
+	/* 32-bit mode: a record form of a 64-bit operation compared only the low
+	   32 bits of its result with zero. Compare the whole result. */
+	if ((flags & ALT_SET_FLAGS) && (input_flags & INT_DATA) != INT_DATA && compiler->buf->used_size >= sizeof(sljit_ins)) {
+		sljit_ins last = *(sljit_ins*)(compiler->buf->memory + compiler->buf->used_size - sizeof(sljit_ins));
+		sljit_ins primary = last >> 26;
+
+		if ((last & 0x1) && (primary == 31 || primary == 30 || primary == 20 || primary == 21 || primary == 23))
+			FAIL_IF(push_inst(compiler, CMPI | CRD(0 | 1) | A(dst_r) | 0));
+	}
+#endif
 
 	if (!(dst & SLJIT_MEM))
 		return SLJIT_SUCCESS;
@@ -1550,7 +1616,7 @@ static sljit_s32 emit_rev(struct sljit_compiler *compiler, sljit_s32 op,
 			offs_reg = TMP_REG2;
 		}
 #if (defined SLJIT_CONFIG_PPC_64 && SLJIT_CONFIG_PPC_64)
-	} else if (memw > 0x7fff7fffl || memw < -0x80000000l) {
+	} else if (memw > SLJIT_W(0x7fff7fff) || memw < -SLJIT_W(0x80000000)) {
 		FAIL_IF(load_immediate(compiler, TMP_REG2, memw));
 		offs_reg = TMP_REG2;
 		mem &= REG_MASK;
@@ -1669,10 +1735,15 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_op1(struct sljit_compiler *compile
 	case SLJIT_MOV_S32:
 	case SLJIT_MOV32:
 #endif
+#if !(defined SLJIT_PPC_64_ILP32 && SLJIT_PPC_64_ILP32)
 	case SLJIT_MOV_P:
+#endif
 		return emit_op(compiler, SLJIT_MOV, flags | WORD_DATA, dst, dstw, TMP_REG1, 0, src, srcw);
 
 #if (defined SLJIT_CONFIG_PPC_64 && SLJIT_CONFIG_PPC_64)
+#if (defined SLJIT_PPC_64_ILP32 && SLJIT_PPC_64_ILP32)
+	case SLJIT_MOV_P:
+#endif
 	case SLJIT_MOV_U32:
 		return EMIT_MOV(SLJIT_MOV_U32, INT_DATA, (sljit_u32));
 
@@ -1730,9 +1801,9 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_op1(struct sljit_compiler *compile
 
 #if (defined SLJIT_CONFIG_PPC_64 && SLJIT_CONFIG_PPC_64)
 #define TEST_SH_IMM(src, srcw) \
-	((src) == SLJIT_IMM && !((srcw) & 0xffff) && (srcw) <= 0x7fffffffl && (srcw) >= -0x80000000l)
+	((src) == SLJIT_IMM && !((srcw) & 0xffff) && (srcw) <= SLJIT_W(0x7fffffff) && (srcw) >= -SLJIT_W(0x80000000))
 #define TEST_ADD_IMM(src, srcw) \
-	((src) == SLJIT_IMM && (srcw) <= 0x7fff7fffl && (srcw) >= -0x80000000l)
+	((src) == SLJIT_IMM && (srcw) <= SLJIT_W(0x7fff7fff) && (srcw) >= -SLJIT_W(0x80000000))
 #define TEST_UI_IMM(src, srcw) \
 	((src) == SLJIT_IMM && !((srcw) & ~(sljit_sw)0xffffffff))
 
@@ -1787,6 +1858,15 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_op2(struct sljit_compiler *compile
 			flags |= ALT_SIGN_EXT;
 	}
 #endif
+#if (defined SLJIT_PPC_64_32BIT_MODE && SLJIT_PPC_64_32BIT_MODE)
+	/* 32-bit mode: XER[CA] and XER[OV] only see the low 32 bits */
+	if (!(op & SLJIT_32) && (GET_FLAG_TYPE(op) == SLJIT_OVERFLOW || GET_FLAG_TYPE(op) == SLJIT_CARRY
+			|| GET_OPCODE(op) == SLJIT_ADDC || GET_OPCODE(op) == SLJIT_SUBC)) {
+		compiler->error = SLJIT_ERR_UNSUPPORTED;
+		return SLJIT_ERR_UNSUPPORTED;
+	}
+#endif
+
 	if (GET_FLAG_TYPE(op) == SLJIT_OVERFLOW)
 		FAIL_IF(push_inst(compiler, MTXER | S(TMP_ZERO)));
 
@@ -2729,7 +2809,11 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_ijump(struct sljit_compiler *compi
 		jump = (struct sljit_jump*)ensure_abuf(compiler, sizeof(struct sljit_jump));
 		FAIL_IF(!jump);
 		set_jump(jump, compiler, JUMP_ADDR);
+#if (defined SLJIT_PPC_64_ILP32 && SLJIT_PPC_64_ILP32)
+		jump->u.target = (sljit_uw)(sljit_u32)srcw;	/* a 32-bit code address */
+#else
 		jump->u.target = (sljit_uw)srcw;
+#endif
 
 #if (defined SLJIT_PASS_ENTRY_ADDR_TO_CALL && SLJIT_PASS_ENTRY_ADDR_TO_CALL)
 		if (type >= SLJIT_CALL)
@@ -2756,7 +2840,7 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_ijump(struct sljit_compiler *compi
 #endif /* SLJIT_PASS_ENTRY_ADDR_TO_CALL */
 	} else {
 		ADJUST_LOCAL_OFFSET(src, srcw);
-		FAIL_IF(emit_op_mem(compiler, WORD_DATA | LOAD_DATA, TMP_CALL_REG, src, srcw, TMP_CALL_REG));
+		FAIL_IF(emit_op_mem(compiler, POINTER_DATA | LOAD_DATA, TMP_CALL_REG, src, srcw, TMP_CALL_REG));
 		src_r = TMP_CALL_REG;
 	}
 
@@ -2775,7 +2859,7 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_icall(struct sljit_compiler *compi
 
 	if (src & SLJIT_MEM) {
 		ADJUST_LOCAL_OFFSET(src, srcw);
-		FAIL_IF(emit_op_mem(compiler, WORD_DATA | LOAD_DATA, TMP_CALL_REG, src, srcw, TMP_CALL_REG));
+		FAIL_IF(emit_op_mem(compiler, POINTER_DATA | LOAD_DATA, TMP_CALL_REG, src, srcw, TMP_CALL_REG));
 		src = TMP_CALL_REG;
 	}
 
@@ -3103,7 +3187,7 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_fselect(struct sljit_compiler *com
 #define EMIT_MEM_LOAD_IMM(inst, mem, memw) \
 	((((inst) & INT_ALIGNED) && ((memw) & 0x3) != 0) \
 		|| ((sljit_s16)(memw) > SIMM_MAX - SSIZE_OF(sw)) \
-		|| ((memw) > 0x7fff7fffl || (memw) < -0x80000000l)) \
+		|| ((memw) > SLJIT_W(0x7fff7fff) || (memw) < -SLJIT_W(0x80000000))) \
 
 #endif /* SLJIT_CONFIG_PPC_32 */
 
@@ -3187,7 +3271,9 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_mem_update(struct sljit_compiler *
 
 	switch (type & 0xff) {
 	case SLJIT_MOV:
+#if !(defined SLJIT_PPC_64_ILP32 && SLJIT_PPC_64_ILP32)
 	case SLJIT_MOV_P:
+#endif
 #if (defined SLJIT_CONFIG_PPC_32 && SLJIT_CONFIG_PPC_32)
 	case SLJIT_MOV_U32:
 	case SLJIT_MOV_S32:
@@ -3197,6 +3283,9 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_mem_update(struct sljit_compiler *
 		break;
 
 #if (defined SLJIT_CONFIG_PPC_64 && SLJIT_CONFIG_PPC_64)
+#if (defined SLJIT_PPC_64_ILP32 && SLJIT_PPC_64_ILP32)
+	case SLJIT_MOV_P:
+#endif
 	case SLJIT_MOV_U32:
 	case SLJIT_MOV32:
 		mem_flags = INT_DATA;
@@ -3321,11 +3410,16 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_atomic_load(struct sljit_compiler 
 
 	switch (GET_OPCODE(op)) {
 	case SLJIT_MOV:
+#if !(defined SLJIT_PPC_64_ILP32 && SLJIT_PPC_64_ILP32)
 	case SLJIT_MOV_P:
+#endif
 #if (defined SLJIT_CONFIG_PPC_64 && SLJIT_CONFIG_PPC_64)
 		ins = LDARX;
 		break;
 #endif /* SLJIT_CONFIG_PPC_64 */
+#if (defined SLJIT_PPC_64_ILP32 && SLJIT_PPC_64_ILP32)
+	case SLJIT_MOV_P:
+#endif
 	case SLJIT_MOV_U32:
 	case SLJIT_MOV32:
 		ins = LWARX;
@@ -3359,11 +3453,16 @@ SLJIT_API_FUNC_ATTRIBUTE sljit_s32 sljit_emit_atomic_store(struct sljit_compiler
 
 	switch (GET_OPCODE(op)) {
 	case SLJIT_MOV:
+#if !(defined SLJIT_PPC_64_ILP32 && SLJIT_PPC_64_ILP32)
 	case SLJIT_MOV_P:
+#endif
 #if (defined SLJIT_CONFIG_PPC_64 && SLJIT_CONFIG_PPC_64)
 		ins = STDCX | 0x1;
 		break;
 #endif /* SLJIT_CONFIG_PPC_64 */
+#if (defined SLJIT_PPC_64_ILP32 && SLJIT_PPC_64_ILP32)
+	case SLJIT_MOV_P:
+#endif
 	case SLJIT_MOV_U32:
 	case SLJIT_MOV32:
 		ins = STWCX | 0x1;

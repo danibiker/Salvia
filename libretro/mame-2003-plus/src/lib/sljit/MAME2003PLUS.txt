@@ -13,3 +13,65 @@ sljit_mame.h   configuration shared by the recompilers, and
                generation is forbidden or restricted)
 sljit_mame.c   builds sljit once (only on those hosts; elsewhere nothing
                of it is compiled)
+
+Xbox 360 (Salvia): PowerPC 64 back end with 32-bit pointers
+-----------------------------------------------------------
+
+Local changes to sljit itself, all under SLJIT_PPC_64_ILP32 (set for
+SLJIT_CONFIG_PPC_64 with _XBOX) or harmless elsewhere:
+
+sljitConfigInternal.h  SLJIT_PPC_64_ILP32; 64-bit types on _XBOX; pointer
+                       shift 2; SLJIT_PTR_UW/SLJIT_PTR_SW (pointers zero
+                       extended: MSVC sign extends 32-bit pointers cast to
+                       64-bit integers); SLJIT_W with ll; no function
+                       descriptors
+sljitLir.h             SLJIT_FUNC_ADDR/UADDR zero extended
+sljitLir.c             <xtl.h> on _XBOX; absolute addresses (SLJIT_MEM0)
+                       zero extended in ADJUST_LOCAL_OFFSET; the Xbox 360
+                       executable allocator
+sljitUtils.c           no mmap/unistd on _XBOX
+sljitNativePPC_common.c  64-bit constants with SLJIT_W ('l' is 32 bits on
+                       MSVC); cache flush with __dcbst/icbi/sync/isync; code
+                       addresses zero extended; LR saved in the function's
+                       own frame; SLJIT_MOV_P and the pointers loaded by
+                       jumps/calls are 32 bits
+sljitNativePPC_64.c    64-bit constants with SLJIT_W; count leading zeroes in C
+                       on _XBOX (no GCC inline assembly)
+allocator_src/sljitExecAllocatorXbox360.c  (new) a static 16 MB arena (as
+                       pcsxr-360), or VirtualAlloc chunks with
+                       SLJIT_XBOX_EXEC_VIRTUALALLOC (they do not run code on
+                       the console tested)
+
+The console runs programs in the 32-bit mode of the CPU (MSR[SF]=0, seen
+by the self test): SLJIT_PPC_64_32BIT_MODE (set with _XBOX) compares the
+whole result after the record forms of 64-bit operations, takes the flags of
+32-bit operations from the CPU (no shift to the upper half for overflow),
+and refuses 64-bit carry and overflow (SLJIT_ERR_UNSUPPORTED).
+
+Added: sljit_mame_selftest.c (self test, SLJIT_MAME_SELFTEST) and
+xbox360_test/ (the same test under qemu-ppc64). On the Xbox 360 sljit is
+built only with SLJIT_MAME_XBOX_JIT or SLJIT_MAME_SELFTEST; the recompilers
+stay off there (little-endian only).
+
+Recompilers on the Xbox 360 (SLJIT_MAME_XBOX_JIT)
+--------------------------------------------------
+With SLJIT_MAME_XBOX_JIT the MIPS III (mips3jit.c) and ADSP-2100
+(adsp2100jit.c) recompilers run on the Xbox 360 (SLJIT_MAME_BE_RECOMPILERS
+in sljit_mame.h): Killer Instinct 1 and 2, and CarnEvil / SF Rush, which
+use the same MIPS III recompiler. The others (PSX, SH-2, SH-3) stay off.
+
+mips3jit.c on a big-endian host: fast RAM keeps 32-bit words in host
+order (byte at address ^ 3, halfword at ^ 2, doubleword as two words with
+the halves swapped: rotated by 32 after a 64-bit load); the low word of
+the 64-bit fields of mips3_regs is at + 4 (JLOW); JREG32/JREG8/JREG16
+for 32-bit operations and byte/halfword stores on a register in memory;
+the fused unaligned doubleword load is off. With the CPU in its 32-bit
+mode the page tables keep 32-bit differences. Executable memory full
+(the 16 MB arena): every translation is dropped and the block compiled
+again (both recompilers; logged).
+
+adsp2100jit.c: the pointer tables indexed with SLJIT_POINTER_SHIFT.
+
+xbox360_test/recompilers: differential tests (interpreter against
+recompiler on random programs) for little-endian x86-64 and big-endian
+PowerPC 64 under qemu-ppc64.

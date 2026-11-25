@@ -71,7 +71,7 @@ static SLJIT_INLINE void allocator_grab_lock(void)
 	&& !((defined SLJIT_PROT_EXECUTABLE_ALLOCATOR && SLJIT_PROT_EXECUTABLE_ALLOCATOR) \
 	|| (defined SLJIT_WX_EXECUTABLE_ALLOCATOR && SLJIT_WX_EXECUTABLE_ALLOCATOR)))
 
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(_XBOX)
 /* Provides mmap function. */
 #include <sys/types.h>
 #include <sys/mman.h>
@@ -123,13 +123,19 @@ static SLJIT_INLINE int open_dev_zero(void)
 #endif /* SLJIT_SINGLE_THREADED */
 #undef SLJIT_CLOEXEC
 #endif /* !MAP_ANON */
-#endif /* !_WIN32 */
+#endif /* !_WIN32 && !_XBOX */
 #endif /* open_dev_zero */
 
 #if (defined SLJIT_UTIL_STACK && SLJIT_UTIL_STACK) \
 	|| (defined SLJIT_EXECUTABLE_ALLOCATOR && SLJIT_EXECUTABLE_ALLOCATOR)
 
-#ifdef _WIN32
+#if defined(_XBOX)
+
+static SLJIT_INLINE sljit_up get_page_alignment(void) {
+	return 0xfff;
+}
+
+#elif defined(_WIN32)
 
 static SLJIT_INLINE sljit_up get_page_alignment(void) {
 	SYSTEM_INFO si;

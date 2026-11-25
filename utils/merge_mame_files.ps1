@@ -1,6 +1,6 @@
 $ErrorActionPreference = "Stop"
 
-$baseDir = "C:\Users\USERNAME\mameDats"
+$baseDir = "."
 $outputFile = "$baseDir\merged_mame.xml"
 
 function Extract-GameData {
@@ -28,6 +28,10 @@ function Extract-GameData {
         $romof = ""
         $romofMatch = [regex]::Match($fullMatch, 'romof="([^"]+)"')
         if ($romofMatch.Success) { $romof = $romofMatch.Groups[1].Value }
+		
+		$sourcefile = ""
+        $sourcefileMatch = [regex]::Match($fullMatch, 'sourcefile="([^"]+)"')
+        if ($sourcefileMatch.Success) { $sourcefile = $sourcefileMatch.Groups[1].Value }
         
         $description = ""
         $descMatch = [regex]::Match($fullMatch, '<description>([^<]+)</description>')
@@ -45,6 +49,7 @@ function Extract-GameData {
             name = $name
             cloneof = $cloneof
             romof = $romof
+			sourcefile = $sourcefile
             description = $description
             year = $year
             manufacturer = $manufacturer
@@ -120,6 +125,7 @@ foreach ($gameName in $gameNames) {
     $attrs = "name=`"$($g.name)`""
     if ($g.cloneof) { $attrs += " cloneof=`"$($g.cloneof)`"" }
     if ($g.romof) { $attrs += " romof=`"$($g.romof)`"" }
+	if ($g.sourcefile) { $attrs += " sourcefile=`"$($g.sourcefile)`"" }
     
     $null = $sb.AppendLine("	<game $attrs>")
     $null = $sb.AppendLine("		<description>$($g.description)</description>")
