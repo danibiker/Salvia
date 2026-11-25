@@ -26,6 +26,7 @@ enum
 	PERF_DRAW,			/* draw_screen: the driver's video update */
 	PERF_BLIT,			/* update_video_and_audio */
 	PERF_DISK,			/* hard disk hunks read and decompressed */
+	PERF_GPU,			/* PSX GPU commands (drawing), inside a CPU's time */
 	PERF_MIPS_COMPILE,	/* MIPS III recompiler compiling, flushing */
 	PERF_ADSP_COMPILE,	/* ADSP-2100 recompiler compiling, flushing */
 	PERF_TIMES
@@ -44,6 +45,10 @@ enum
 	PERF_N_ADSP_BLOCKS,	/* ADSP blocks compiled */
 	PERF_N_ADSP_INTERP,	/* ADSP instructions run by the interpreter (with the recompiler on) */
 	PERF_N_ADSP_FLUSH,	/* all ADSP translations dropped */
+	PERF_N_GPU_WORDS,	/* PSX GPU: command words written (port and DMA) */
+	PERF_N_GPU_STATUS,	/* status register reads */
+	PERF_N_GPU_READS,	/* data port reads (VRAM to the CPU) */
+	PERF_N_GPU_DMAREADS,	/* DMA reads from the GPU (VRAM to RAM), in calls */
 	PERF_COUNTS
 };
 

@@ -10,6 +10,7 @@
 #include "state.h"
 #include "includes/psx.h"
 #include "cpu/mips/psx.h"
+#include "perflog.h"
 
 #define VERBOSE_LEVEL ( 0 )
 
@@ -29,9 +30,11 @@ static INLINE void verboselog( int n_level, const char *s_fmt, ... )
 static UINT8 *m_p_n_ram;
 static size_t m_n_ramsize;
 
+/* main RAM is 32-bit words in host order: a byte of a little-endian word */
+/* (BYTE4_XOR_LE; BYTE_XOR_LE is for 16-bit words) */
 static INLINE UINT8 psxreadbyte( UINT32 n_address )
 {
-	return m_p_n_ram[ BYTE_XOR_LE( n_address ) ];
+	return m_p_n_ram[ BYTE4_XOR_LE( n_address ) ];
 }
 
 static INLINE UINT16 psxreadword( UINT32 n_address )
@@ -1124,10 +1127,12 @@ static INLINE UINT16 mdec_clamp_b15( INT32 n_b )
 	return m_p_n_mdec_b15[ n_b + 128 + 256 ];
 }
 
+/* two pixels as a 32-bit value: the first in its low half (the output */
+/* goes to RAM as words, so this holds on hosts of either byte order) */
 static INLINE UINT32 mdec_makergb15( INT32 n_r, INT32 n_g, INT32 n_b, INT32 *p_n_y )
 {
-	return mdec_clamp_r15( p_n_y[ BYTE_XOR_LE( 0 ) ] + n_r ) | mdec_clamp_g15( p_n_y[ BYTE_XOR_LE( 0 ) ] + n_g ) | mdec_clamp_b15( p_n_y[ BYTE_XOR_LE( 0 ) ] + n_b ) |
-		( mdec_clamp_r15( p_n_y[ BYTE_XOR_LE( 1 ) ] + n_r ) | mdec_clamp_g15( p_n_y[ BYTE_XOR_LE( 1 ) ] + n_g ) | mdec_clamp_b15( p_n_y[ BYTE_XOR_LE( 1 ) ] + n_b ) ) << 16;
+	return mdec_clamp_r15( p_n_y[ 0 ] + n_r ) | mdec_clamp_g15( p_n_y[ 0 ] + n_g ) | mdec_clamp_b15( p_n_y[ 0 ] + n_b ) |
+		( mdec_clamp_r15( p_n_y[ 1 ] + n_r ) | mdec_clamp_g15( p_n_y[ 1 ] + n_g ) | mdec_clamp_b15( p_n_y[ 1 ] + n_b ) ) << 16;
 }
 
 static void mdec_yuv2_to_rgb15( void )
@@ -1405,6 +1410,7 @@ READ32_HANDLER( psx_mdec_r )
 
 static void gpu_read( UINT32 n_address, INT32 n_size )
 {
+	PERF_COUNT( PERF_N_GPU_DMAREADS, 1 );
 	psx_gpu_read( (UINT32 *)&m_p_n_ram[ n_address ], n_size );
 }
 

@@ -21,6 +21,7 @@
 #include "state.h"
 #include "includes/psx.h"
 #include "usrintrf.h"
+#include "perflog.h"
 
 #define STOP_ON_ERROR ( 0 )
 
@@ -3860,7 +3861,19 @@ void psx_gpu_list_node_end( void )
 	}
 }
 
+static void psx_gpu_write_( UINT32 *p_ram, INT32 n_size );
+
+/* the GPU commands: timed for the performance log (MAME_PERF_LOG) */
 void psx_gpu_write( UINT32 *p_ram, INT32 n_size )
+{
+	PERF_DECL( perf_t0 )
+	PERF_START( perf_t0 );
+	psx_gpu_write_( p_ram, n_size );
+	PERF_STOP( PERF_GPU, perf_t0 );
+	PERF_COUNT( PERF_N_GPU_WORDS, n_size );
+}
+
+static void psx_gpu_write_( UINT32 *p_ram, INT32 n_size )
 {
 	while( n_size > 0 )
 	{
@@ -4642,10 +4655,12 @@ READ32_HANDLER( psx_gpu_r )
 	switch( offset )
 	{
 	case 0x00:
+		PERF_COUNT( PERF_N_GPU_READS, 1 );
 		psx_gpu_read( &data, 1 );
 		break;
 	case 0x01:
 		/*verboselog( 1, "read GPU status (%08x)\n", m_n_gpustatus );*/
+		PERF_COUNT( PERF_N_GPU_STATUS, 1 );
 		data = m_n_gpustatus;
 		break;
 	default:

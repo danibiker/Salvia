@@ -494,7 +494,8 @@ static data32_t m_n_tektagdmaoffset;
 static void namcos12_rom_read( UINT32 n_address, INT32 n_size )
 {
 	INT32 n_left;
-	data16_t *p_n_src;
+	UINT8 *p_n_src;		/* the ROM region: 32-bit words in host order */
+	UINT32 n_src;		/* byte offset in it of the next 16-bit unit */
 	UINT32 *p_n_dst;
 	data32_t n_offset = m_has_tektagt_dma ? m_n_tektagdmaoffset : m_n_dmaoffset;
 
@@ -511,7 +512,8 @@ static void namcos12_rom_read( UINT32 n_address, INT32 n_size )
 		{
 			return; /* past the end: nothing is copied (current MAME) */
 		}
-		p_n_src = (data16_t *)( memory_region( REGION_USER2 ) + ( n_offset & ~1 ) );
+		p_n_src = memory_region( REGION_USER2 );
+		n_src = n_offset & ~1;
 		n_left = ( memory_region_length( REGION_USER2 ) - n_offset ) / 4;
 		if( n_size > n_left )
 		{
@@ -537,7 +539,8 @@ static void namcos12_rom_read( UINT32 n_address, INT32 n_size )
 		{
 			return; /* past the end: nothing is copied (current MAME) */
 		}
-		p_n_src = (data16_t *)( memory_region( REGION_USER3 ) + ( n_offset & ~1 ) );
+		p_n_src = memory_region( REGION_USER3 );
+		n_src = n_offset & ~1;
 		n_left = ( memory_region_length( REGION_USER3 ) - n_offset ) / 4;
 		if( n_size > n_left )
 		{
@@ -552,11 +555,14 @@ static void namcos12_rom_read( UINT32 n_address, INT32 n_size )
 	{
 		n_size = n_left;
 	}
-	/* in 16-bit units: the offset can end in 2 (dmaoffset_w) */
+	/* in 16-bit units: the offset can end in 2 (dmaoffset_w); the units */
+	/* of the little-endian words (WORD_XOR_LE: on a big-endian host the */
+	/* low half of a word is its second halfword in memory) */
 	while( n_size > 0 )
 	{
-		*( p_n_dst++ ) = p_n_src[ 0 ] | ( p_n_src[ 1 ] << 16 );
-		p_n_src += 2;
+		*( p_n_dst++ ) = *( (data16_t *)&p_n_src[ WORD_XOR_LE( n_src ) ] ) |
+			( *( (data16_t *)&p_n_src[ WORD_XOR_LE( n_src + 2 ) ] ) << 16 );
+		n_src += 4;
 		n_size--;
 	}
 }

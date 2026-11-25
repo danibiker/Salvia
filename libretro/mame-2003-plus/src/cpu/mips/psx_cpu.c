@@ -20,6 +20,7 @@
 #include "psx.h"
 #include "state.h"
 #include "usrintrf.h"
+#include "perflog.h"
 
 #define EXC_INT ( 0 )
 #define EXC_ADEL ( 4 )
@@ -186,9 +187,19 @@ int mips_ICount = 0;
 
     Loads and stores to plain RAM regions registered by the driver
     (psxcpu_add_fastram) use a direct pointer instead of the memory
-    system. Off unless a driver registers regions. Little-endian hosts
-    only (the regions are kept in host order).
+    system. Off unless a driver registers regions. The regions are 32-bit
+    words in host order, as the memory system keeps the RAM of a 32-bit
+    little-endian bus: on a big-endian host a byte is at its address ^ 3
+    and a halfword at its address ^ 2.
 ***************************************************************************/
+
+#ifdef MSB_FIRST
+#define PSX_BYTE_XOR	3
+#define PSX_HALF_XOR	2
+#else
+#define PSX_BYTE_XOR	0
+#define PSX_HALF_XOR	0
+#endif
 
 #define PSX_MAX_FASTRAM		8
 
@@ -232,7 +243,6 @@ static void psx_verify_log( UINT8 *p, int size )
 
 void psxcpu_add_fastram( offs_t start, offs_t end, int readonly, void *base )
 {
-#ifndef MSB_FIRST
 	int i;
 	for( i = 0; i < fastram_count; i++ )
 	{
@@ -253,7 +263,6 @@ void psxcpu_add_fastram( offs_t start, offs_t end, int readonly, void *base )
 	{
 		fastram_count++;
 	}
-#endif
 }
 
 /* the region holding all 'size' bytes at 'address', or NULL */
@@ -285,7 +294,7 @@ static INLINE struct psx_fastram *find_fastram( offs_t address, int size )
 static INLINE data8_t psx_read8( offs_t address )
 {
 	struct psx_fastram *r = find_fastram( address, 1 );
-	if( r ) return r->base[ address - r->start ];
+	if( r ) return r->base[ ( address - r->start ) ^ PSX_BYTE_XOR ];
 	psx_slow_access = 1;
 	return cpu_readmem32ledw( address );
 }
@@ -293,7 +302,7 @@ static INLINE data8_t psx_read8( offs_t address )
 static INLINE data16_t psx_read16( offs_t address )
 {
 	struct psx_fastram *r = find_fastram( address, 2 );
-	if( r ) return *(data16_t *)&r->base[ address - r->start ];
+	if( r ) return *(data16_t *)&r->base[ ( address - r->start ) ^ PSX_HALF_XOR ];
 	psx_slow_access = 1;
 	return cpu_readmem32ledw_word( address );
 }
@@ -312,8 +321,8 @@ static INLINE void psx_write8( offs_t address, data8_t data )
 	if( r && !r->readonly )
 	{
 		psx_jit_check_write( &r->base[ address - r->start ] );
-		PSX_VERIFY_LOG( &r->base[ address - r->start ], 1 );
-		r->base[ address - r->start ] = data;
+		PSX_VERIFY_LOG( &r->base[ ( address - r->start ) ^ PSX_BYTE_XOR ], 1 );
+		r->base[ ( address - r->start ) ^ PSX_BYTE_XOR ] = data;
 		return;
 	}
 	psx_slow_access = 1;
@@ -326,8 +335,8 @@ static INLINE void psx_write16( offs_t address, data16_t data )
 	if( r && !r->readonly )
 	{
 		psx_jit_check_write( &r->base[ address - r->start ] );
-		PSX_VERIFY_LOG( &r->base[ address - r->start ], 2 );
-		*(data16_t *)&r->base[ address - r->start ] = data;
+		PSX_VERIFY_LOG( &r->base[ ( address - r->start ) ^ PSX_HALF_XOR ], 2 );
+		*(data16_t *)&r->base[ ( address - r->start ) ^ PSX_HALF_XOR ] = data;
 		return;
 	}
 	psx_slow_access = 1;
@@ -1812,6 +1821,7 @@ int mips_execute( int cycles )
 				pc_hook_fn();
 			}
 			mipscpu.op = cpu_readop32( from );
+			PERF_COUNT( PERF_N_MIPS_INTERP, 1 );
 			mips_step();
 			mips_ICount--;
 			/* back to an earlier address: maybe a wait loop to skip (psxloop.c) */
