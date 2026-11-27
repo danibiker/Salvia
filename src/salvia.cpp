@@ -30,6 +30,7 @@
 #include <io/inputscore.h>
 #include <io/dischelper.h>
 #include <io/refresco50.h>
+#include <io/rewindbuffer.h>
 #include <libretro/libretro_dynamic.h>
 #include <so/launcher.h>
 #include <so/soutils.h>
@@ -46,6 +47,7 @@ GameMenu *gameMenu;
 ListMenu *listMenu;
 Logger *logger;
 TileMap *tileMap;
+DeltaRewindBuffer *rewindBuffer;
 
 /* Musica de menu.  Suena en todo estado menos partida en marcha y overlay sobre
  * ella (ver musicWantedFor en salvia.cpp).  Es posible gracias a que el
@@ -60,6 +62,8 @@ TileMap *tileMap;
  * en su constructor, y como global eso correria ANTES de main.  Se reserva en
  * main, como gameMenu y listMenu. */
 MusicPlayer* g_music = NULL;
+
+#define RETRO_LOG_BUFFER_SIZE 256
 
 /* ---------- Memory map descriptors from the core ----------
  * Capturados cuando el core llama RETRO_ENVIRONMENT_SET_MEMORY_MAPS.
@@ -98,6 +102,8 @@ static std::size_t rotation_buffer_size = 0;
 int audio_opened = 0;
 // En tu clase/global:
 volatile bool audio_closing = false;
+// Definir cuanta RAM de Xbox 360 dedicar al rewind (ej. 32 MB)
+const size_t REWIND_MEMORY_BUDGET = 32 * 1024 * 1024; 
 
 /* Tasa a la que se PIDE abrir el dispositivo de audio.  Se abre una sola vez al
  * arrancar y no se vuelve a tocar en toda la sesion: en Xbox 360 el ciclo
@@ -396,38 +402,61 @@ static void unescape_newlines(std::string& str) {
     }
 }
 
+/* En la Xbox 360 OutputDebugStringA acaba en la salida de depuracion del kernel,
+ * que vuelve a interpretar el texto como formato de printf (ver Logger::write).
+ * Un '%' del mensaje (las lineas [PERF] de yabasanshiro llevan "busy=3%" o
+ * "msh2 41%") lee argumentos que no existen y el kernel falla (0x8010DF60),
+ * fuera de nuestro __try. Se duplica cada '%' para que salga tal cual. */
+static void retro_log_output(const char *text)
+{
+#ifdef _XBOX
+	char safe[RETRO_LOG_BUFFER_SIZE * 2];
+	int i, j = 0;
+	for (i = 0; text[i] != '\0' && j < (int)sizeof(safe) - 2; i++) {
+		if (text[i] == '%')
+			safe[j++] = '%';
+		safe[j++] = text[i];
+	}
+	safe[j] = '\0';
+	text = safe;
+#endif
+	OutputDebugStringA(text);
+}
+
 void retro_log_printf(enum retro_log_level level, const char *fmt, ...) {
-    #ifndef DEBUG_LOG
-    if (level != RETRO_LOG_ERROR && gameMenu->romLoaded) {
-        return;
-    }
-    #endif
+	if (fmt == NULL)
+		return;
 
-	const unsigned int MAX_BUFFER = 128;
-	char buffer[MAX_BUFFER] = {0}; 
-    va_list args;
-    va_start(args, fmt);
-    int len = _vsnprintf_s(buffer, MAX_BUFFER, _TRUNCATE, fmt, args);
-    va_end(args);
-    buffer[MAX_BUFFER - 1] = '\0';
+#ifndef DEBUG_LOG
+	if (level != RETRO_LOG_ERROR && gameMenu != NULL && gameMenu->romLoaded)
+		return;
+#endif
 
-	//This code is intended to detect loading process for fbanext and mame
-    if (!gameMenu->romLoaded && progress_loader.total_rom_files > 0) {
-        if (strstr(buffer, "Opening ROM file:")) {
-            progress_loader.current_rom_file++;
-            float progress = (float)progress_loader.current_rom_file / (float)progress_loader.total_rom_files;
-            gameMenu->drawLoadingProgressBar(gameMenu->overlay, (progress > 1.0f) ? 1.0f : progress);
-        }
-    }
+	char buffer[RETRO_LOG_BUFFER_SIZE];
+	va_list args;
+
+	buffer[0] = '\0';
+	va_start(args, fmt);
+	_vsnprintf(buffer, sizeof(buffer) - 1, fmt, args);
+	buffer[sizeof(buffer) - 1] = '\0';
+	va_end(args);
 
 	//Log the output of the core
-	#ifdef DEBUG_LOG
-		OutputDebugStringA(buffer);
-	#else 
-		if (level == RETRO_LOG_ERROR) {
-			OutputDebugStringA(buffer);
-		}
-	#endif
+#ifdef DEBUG_LOG
+	retro_log_output(buffer);
+#else
+	if (level == RETRO_LOG_ERROR)
+		retro_log_output(buffer);
+#endif
+
+	//This code is intended to detect loading process for fbanext and mame
+	if (progress_loader.total_rom_files > 0 && gameMenu != NULL && !gameMenu->romLoaded
+	    && gameMenu->overlay != NULL && strstr(buffer, "Opening ROM file:") != NULL) {
+		float progress;
+		progress_loader.current_rom_file++;
+		progress = (float)progress_loader.current_rom_file / (float)progress_loader.total_rom_files;
+		gameMenu->drawLoadingProgressBar(gameMenu->overlay, (progress > 1.0f) ? 1.0f : progress);
+	}
 }
 
 /**
@@ -2594,6 +2623,11 @@ void closeGame(){
 		 * read_memory haria memcpy sobre memoria invalida. */
 		g_num_mem_descriptors = 0;
 		memset(g_mem_descriptors, 0, sizeof(g_mem_descriptors));
+
+		// Liberar el bufer de rewind ANTES de descargar el juego
+		if (rewindBuffer != NULL) {
+			rewindBuffer->Clear();
+		}
 	}
 }
 
@@ -2680,6 +2714,7 @@ int launchGame(std::string rompath, bool tmpDelete){
 
 	//Cargamos el juego en memoria o lo extraemos al disco
 	bool gameLoaded = extractAndLoadGame(rompath, tmpDelete);
+
 	if(!gameLoaded) {
 		refresco50AlFallarCarga();
 		LOG_ERROR("Error cargando la ROM\n");
@@ -2688,6 +2723,10 @@ int launchGame(std::string rompath, bool tmpDelete){
 		return 0;
 	}
 
+    if (rewindBuffer != NULL) {
+		// Consultar el tamanyo del savestate al core
+		rewindBuffer->InitForGame(retro_serialize_size());
+	}
 
 	// En BIOS-only usamos el centinela como rom path: setRomPaths
 	// genera "@bios-only.sav" y "@bios-only.srm" coherentes para que
@@ -2816,22 +2855,16 @@ bool loadGameAtStart(int argc, char *argv[]){
 	return ret;
 }
 
-
-
 inline void updateGame() {
     if (!g_noSram) {
-	const Uint32 currentTime = SDL_GetTicks();
-    // Verificamos si ha pasado el intervalo desde el ultimo guardado
-	if (currentTime - gameMenu->statesSram.saveContext.lastSramSaved >= INTERVAL_SRAM_SAVE) {
-        gameMenu->statesSram.saveSram(romPaths.sram.c_str());
-        gameMenu->statesSram.saveContext.lastSramSaved = currentTime;
-    }
+		const Uint32 currentTime = SDL_GetTicks();
+		// Verificamos si ha pasado el intervalo desde el ultimo guardado
+		if (currentTime - gameMenu->statesSram.saveContext.lastSramSaved >= INTERVAL_SRAM_SAVE) {
+			gameMenu->statesSram.saveSram(romPaths.sram.c_str());
+			gameMenu->statesSram.saveContext.lastSramSaved = currentTime;
+		}
 	}
-	// retro_run hace todo: 
-	// 1. Llama a input_poll() -> update_input()
-	// 2. Calcula la logica del juego
-	// 3. Llama a audio_batch() -> (Aqui el audio bloquea si va muy rapido)
-	// 4. Llama a video_refresh() -> (Aqui se dibuja el frame y los FPS)
+
 	/* Estado del anillo de audio para el frameskip del core (si lo usa): Sync
 	 * se lo pasa por SET_AUDIO_BUFFER_STATUS_CALLBACK y decide si este frame se
 	 * recupera sin esperar.  Ver io/sync.h. */
@@ -2864,7 +2897,36 @@ inline void updateGame() {
 			}
 		}
 	}
-	retro_run();
+
+	const bool canRewind = cfgLoader->getCfgEmu()->enableRewind 
+                && !cfgLoader->configMain[cfg::hardcoreRA].valueBool 
+                && (rewindBuffer != NULL);
+
+	static int frameCounter = 0;
+
+	if (canRewind && rewindBuffer->isRewindButtonPressed()) {
+		if (++frameCounter >= rewindBuffer->getRewindInterval()) {
+			frameCounter = 0;
+
+			if (rewindBuffer->PopState()) {
+				retro_run();
+				rc_client_reset(Achievements::instance()->getClient());
+			} else {
+				retro_input_poll();
+			}
+		} else {
+			// Frame intermedio de espera: mantenemos la lectura del mando activa
+			retro_input_poll();
+		}
+	} else {
+		retro_run();
+
+		if (canRewind && ++frameCounter >= rewindBuffer->getSaveInterval()) {
+			rewindBuffer->PushState();
+			frameCounter = 0;
+		}
+	}
+
 #ifdef _XBOX
 	/* Lo que viene (mira, FPS, mensajes) pinta en el overlay.  Aqui la GPU ha
 	 * tenido toda la emulacion de este frame para terminar el anterior, asi
@@ -2909,8 +2971,14 @@ inline void updateGame() {
 void processFrontendEvents(){
 	// Procesamos el teclado virtual de Xbox (si hay uno pendiente)
 	SOUtils::updateKeyboard();
+
+	if (rewindBuffer != NULL){
+		rewindBuffer->setRewindButtonPressed(gameMenu->joystick->hotkeys->isHotkeyPressed(&gameMenu->joystick->inputs, HK_REWIND) != HK_MAX);
+	}
+
 	//Procesamos las hotkeys
 	HOTKEYS_LIST hotkey = gameMenu->joystick->findHotkey();
+
 #ifdef _XBOX
 	/* En el juego el overlay se bloquea despues de retro_run (ver runGameLoop).
 	 * Una hotkey o un guardado pendiente pintan en el antes, asi que en ese
@@ -2964,6 +3032,7 @@ void closeResources() {
 	delete gameMenu;
 	delete cfgLoader;
 	delete tileMap;
+	delete rewindBuffer;
 }
 
 /**
@@ -3212,6 +3281,8 @@ void initObjects(int argc, char *argv[]){
 	listMenu->setLayout(LAYBOXES, gameMenu->overlay->w, gameMenu->overlay->h);
 	tileMap = new TileMap(9, 0, 16, 16);
 	tileMap->load(Constant::getAppDir() + Constant::getFileSep() + "assets" + Constant::getFileSep() + "art" + Constant::getFileSep() + "bricks2.png");
+	rewindBuffer = new (std::nothrow) DeltaRewindBuffer(32 * 1024 * 1024);
+
 	initializeMenus(*listMenu, *gameMenu, *cfgLoader);
 	
 	//Callback de environment

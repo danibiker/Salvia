@@ -15,6 +15,7 @@ typedef enum{
 	HK_VIEW_MENU,
 	HK_ONSCREEN_KEYB,
 	HK_FAST_FORWARD,
+	HK_REWIND,
 	//HK_DISC_NEXT,
 	//HK_DISC_PREV,
 	//HK_DISC_EJECT,
@@ -34,6 +35,10 @@ class Hotkeys{
 		Hotkeys(t_joy_state *inputs);
 		~Hotkeys();
 		HOTKEYS_LIST procesarHotkeys(t_joy_state *inputs);
+		HOTKEYS_LIST isHotkeyPressed(t_joy_state *inputs, HOTKEYS_LIST i);
+		/* Igual que isHotkeyPressed pero sin el log: para consultar cada frame
+		 * una hotkey MANTENIDA (rewind), que si no llenaria el log. */
+		bool isHotkeyHeld(t_joy_state *inputs, HOTKEYS_LIST i);
 		void setDefaults(t_joy_state *inputs, int p, const int *sdlOfLogical);
 	private:
 };

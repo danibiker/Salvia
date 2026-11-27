@@ -1391,6 +1391,13 @@ bool Joystick::pollKeys(int gameStatus){
 */
 HOTKEYS_LIST Joystick::findHotkey(){
 	HOTKEYS_LIST hk = hotkeys->procesarHotkeys(&inputs);
+	/* Las hotkeys MANTENIDAS (rewind) no pasan por procesarHotkeys, porque su
+	 * boton no debe consumirse, pero cuentan igual como "hotkey usada": asi el
+	 * habilitador no se filtra al core tras HK_MANTENIDO_MS mientras el combo
+	 * sigue pulsado. */
+	if (hk == HK_MAX && hkPulsadoDesde[0] != 0
+	    && hotkeys->isHotkeyHeld(&inputs, HK_REWIND))
+		hkUsada[0] = true;
 	//Hotkey disparada con el habilitador pulsado: el core no debe verlo
 	if (hk != HK_MAX && hkPulsadoDesde[0] != 0)
 		hkUsada[0] = true;

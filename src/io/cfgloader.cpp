@@ -706,6 +706,8 @@ void CfgLoader::loadEmuConfig(std::string emuname){
 						cfgEmu->config.system_opt = value;
 					} else if (key.compare("path_replace") == 0){
 						cfgEmu->config.path_replace = value;
+					} else if (key.compare("enable_rewind") == 0){
+						cfgEmu->config.enableRewind = value.compare("yes") == 0 ? true : false;
 					}
 				}
 			}             
@@ -1266,6 +1268,7 @@ std::string CfgLoader::saveCoreOverrideParams(int emuIdx){
         {"menu_show_directories", "Show directories in the game list", &ConfigEmu::menu_show_directories},
 		{"menu_directory_recursive", "List directory contents recursively", &ConfigEmu::menu_directory_recursive},
         {"chd", "CHD disc images can be loaded: their RetroAchievements hash is calculated from them", &ConfigEmu::chd},
+		{"enable_rewind", "Enables libretro rewind", &ConfigEmu::enableRewind},
         //{"generalConfig", &ConfigEmu::generalConfig}
     };
 

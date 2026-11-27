@@ -929,6 +929,33 @@ struct t_joy_state {
 		return getCoreBtn(player, btn) || getCoreHat(player, btn) || getCoreAxis(player, btn);
 	}
 
+	/* Igual que getCoreBtn/getCoreHat/getCoreAxis, pero indexando con el INDICE
+	 * SDL crudo en vez de con un id de destino: estado real + direcciones de eje
+	 * convertidas en boton/cruceta (analogDst). Lo usan las hotkeys, cuyo mapper
+	 * guarda indices SDL. */
+	bool getSdlBtnAny(unsigned int player, int sdlBtn){
+		if (player < MAX_PLAYERS && sdlBtn > -1 && sdlBtn < MAX_SDL_BUTTONS){
+			return btn_state[player][sdlBtn] || axisSimBtn[player][sdlBtn];
+		}
+		return false;
+	}
+
+	bool getSdlHatAny(unsigned int player, int sdlHat){
+		if (player < MAX_PLAYERS && sdlHat > -1 && sdlHat < MAX_SDL_HAT_VALUES){
+			return hats_state[player][sdlHat] || axisSimHat[player][sdlHat];
+		}
+		return false;
+	}
+
+	/* Direccion de eje (eje*2 + signo). En Windows los gatillos son las dos
+	 * mitades del eje combinado 2 (LT = 5, RT = 4). */
+	bool getSdlAxis(unsigned int player, int sdlAxis){
+		if (player < MAX_PLAYERS && sdlAxis > -1 && sdlAxis < MAX_SDL_AXIS_DIRS){
+			return axis_state[player][sdlAxis];
+		}
+		return false;
+	}
+
 	/* Magnitud 0..32767 de una direccion FISICA del stick (indice virtual
 	 * eje*2+signo): solo la parte del recorrido que va en ese sentido. */
 	int getPhysAxisMagnitude(unsigned int player, int virtualIdx){
@@ -1134,6 +1161,7 @@ class ConfigEmu{
 		syncMode = 0;
 		music_file_index = 0;
 		chd = false;
+		enableRewind = false;
     }
     ~ConfigEmu(){
     }
@@ -1233,6 +1261,8 @@ class ConfigEmu{
 	//Las rutas que el core abre y contienen este texto cambian el '+' por "plus"
 	//(blueMSX: "msx2+")
 	std::string path_replace;
+	//Add rewind support for the core
+	bool enableRewind;
 };
 
 struct t_rom_paths{
