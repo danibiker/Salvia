@@ -272,6 +272,9 @@
     <ClCompile Include="src\audio\midisynth.cpp">
       <Filter>Source Files\audio</Filter>
     </ClCompile>
+    <ClCompile Include="src\audio\audioout.cpp">
+      <Filter>Source Files\audio</Filter>
+    </ClCompile>
     <ClCompile Include="src\audio\sc55synth.cpp">
       <Filter>Source Files\audio</Filter>
     </ClCompile>
@@ -494,6 +497,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="src\audio\audiorate.h">
+      <Filter>Source Files\audio</Filter>
+    </ClInclude>
+    <ClInclude Include="src\audio\audioout.h">
       <Filter>Source Files\audio</Filter>
     </ClInclude>
     <ClInclude Include="src\audio\audiobuffer.h">

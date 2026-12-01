@@ -24,11 +24,6 @@
  * semitono). */
 #define MAX_TIMING_SKEW         0.01
 
-/* Ocupacion del anillo de audio (%) por debajo de la cual un core que hace
- * frameskip por audio corre sin esperas hasta recuperarse.  Por encima del
- * aviso de "underrun probable" (25%) y por debajo del centro del DRC (50%). */
-#define CATCHUP_PCT             40
-
 /* Presentaciones seguidas que se pueden omitir por frames duplicados, para que
  * el overlay (FPS, mensajes, mira) no se congele si un core manda muchos. */
 #define MAX_DUPED_SIN_PRESENTAR 5
@@ -224,12 +219,30 @@ void Sync::reancla() {
 
 /* Antes de retro_run: el estado del anillo de audio, para el frameskip. */
 void Sync::beginGameFrame(size_t audioUsado, size_t audioCapacidad) {
-	const unsigned ocup = audioCapacidad ? (unsigned)(audioUsado * 100 / audioCapacidad) : 0;
+	/* La referencia es la consigna del DRC, no la capacidad.  Si no hay
+	 * consigna todavia (arranque), se usa el 50% de la capacidad como antes. */
+	const size_t target = (audioRate && audioRate->getTargetSamples() > 0)
+	                      ? audioRate->getTargetSamples()
+	                      : audioCapacidad / 2;
+
+	/* El core interpreta `occupancy` como "cerca del 100 = buffer lleno", y
+	 * muchos hacen frameskip cuando baja de un umbral fijo (25-40%).  Con la
+	 * capacidad grande y la consigna baja, reportar usado/capacidad daria ~30%
+	 * en regimen y dispararia frameskip sin motivo.  Se normaliza la CONSIGNA
+	 * al 50%, que es el centro que esos cores esperaban del DRC antiguo. */
+	unsigned ocup = 0;
+	if (target > 0)
+		ocup = (unsigned)(audioUsado * 50 / target);
+	if (ocup > 100) ocup = 100;
 
 	if (audioCb)
-		audioCb(true, ocup, audioUsado < audioCapacidad / 4);
+		audioCb(true, ocup, audioUsado < target / 2);
 
-	catchUp = (audioCb != NULL) && audioCapacidad != 0 && ocup < CATCHUP_PCT;
+	/* Catch-up solo cuando el anillo esta por debajo del 80% de la consigna;
+	 * si no, con una consigna baja (p.ej. 30 ms) el umbral fijo del 40% de la
+	 * capacidad se cumpliria casi siempre y el core correria sin esperas. */
+	catchUp = (audioCb != NULL) && audioCapacidad != 0 &&
+	          target > 0 && audioUsado < target * 4 / 5;
 }
 
 void Sync::onVideoRefresh(bool duplicado) {

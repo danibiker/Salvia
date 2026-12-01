@@ -17,6 +17,7 @@
 
 #include <menus/gameMenu.h>
 #include <audio/musicplayer.h>
+#include <audio/audioout.h>
 #include <const/menuconst.h>
 #include <image/icons.h>
 #include <uiobjects/listmenu.h>
@@ -79,7 +80,7 @@ enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_RGB565;
 retro_keyboard_event_t core_key_callback = nullptr;
 
 void closeGame();
-void init_sdl_audio(double sample_rate);
+void init_audio_output(double sample_rate);
 
 //Maximo de 30 MB. Los CHD que son grandes no debemos cargarlos en memoria. Ya se encarga
 //la implementacion de vfs
@@ -106,27 +107,26 @@ volatile bool audio_closing = false;
 const size_t REWIND_MEMORY_BUDGET = 32 * 1024 * 1024; 
 
 /* Tasa a la que se PIDE abrir el dispositivo de audio.  Se abre una sola vez al
- * arrancar y no se vuelve a tocar en toda la sesion: en Xbox 360 el ciclo
- * SDL_OpenAudio/SDL_CloseAudio repetido cuelga libSDLx360 (ver closeGame).  Cada
- * core entrega su audio a su propia tasa y lo adapta AudioRateControl.
+ * arrancar y no se vuelve a tocar en toda la sesion (AudioOut, ver
+ * audio/audioout.h).  Cada core entrega su audio a su propia tasa y lo adapta
+ * AudioRateControl.
  *
  * 48000 y no 44100 porque en la 360 el mastering voice de XAudio2 ya trabaja a
  * 48000, asi que pedir esa misma tasa evita un segundo remuestreo dentro de
- * XAudio2 (SDL_xboxaudio.c, XboxDX_OpenAudio crea el source voice con
- * spec->freq). */
+ * XAudio2.  En Windows AudioOut entrega a la tasa del mezclador, sea cual sea. */
 #define AUDIO_DEVICE_RATE 48000
 
 /* Tasa REAL con la que quedo abierto el dispositivo.  Puede no ser
- * AUDIO_DEVICE_RATE: init_sdl_audio lee el `obtained` de SDL, asi que si un
- * driver de Windows abre a otra tasa el resampler usa esta y todo sigue
+ * AUDIO_DEVICE_RATE: init_audio_output la toma de AudioOut::open, que en
+ * Windows devuelve la del mezclador, asi que el resampler usa esta y todo sigue
  * cuadrando en vez de salir desafinado. */
 static int g_audio_device_rate = AUDIO_DEVICE_RATE;
 
 /* Tasa REAL de consumo del dispositivo, en miliherzios, 0 hasta la primera
- * ventana.  La publica `sdl_audio_callback` (hilo de audio, contando los frames
- * que el dispositivo se lleva de verdad) y la saca al log `updateGame` (hilo
- * principal).  La declarada de arriba viene del `obtained` de SDL y nunca se ha
- * comprobado; esto es lo que la comprueba.  Ver el bloque largo del callback. */
+ * ventana.  La publica `audio_output_callback` (hilo de audio, contando los
+ * frames que el dispositivo se lleva de verdad) y la saca al log `updateGame`
+ * (hilo principal).  La declarada de arriba es la que dice el dispositivo al
+ * abrirse; esto es lo que la comprueba.  Ver el bloque largo del callback. */
 static volatile unsigned int g_audio_dev_rate_mhz = 0;
 
 /* Ultimos fps/sample_rate que el frontend aplico del core.  Son la guarda de
@@ -506,19 +506,30 @@ void initializeMenus(ListMenu &menuData, GameMenu &gameMenu, CfgLoader &cfgLoade
 	gameMenu.configMenus->iniciarFiltros(menuData.gameDataFields);
 }
 
+/* Consigna de latencia del anillo (audioTargetMs).  Se lee de la configuracion
+ * en cada carga y en cada SET_SYSTEM_AV_INFO.  OJO: no es la capacidad del
+ * anillo; la capacidad sigue siendo BUFF_SIZE y solo es el colchon. */
+static double audioTargetMsFromCfg() {
+	if (!gameMenu || !gameMenu->getCfgLoader())
+		return (double)AUDIO_TARGET_MS_DEFAULT;
+
+	int ms = gameMenu->getCfgLoader()->configMain[cfg::audioTargetMs].valueInt;
+	if (ms < AUDIO_TARGET_MS_MIN) ms = AUDIO_TARGET_MS_MIN;
+	if (ms > AUDIO_TARGET_MS_MAX) ms = AUDIO_TARGET_MS_MAX;
+	return (double)ms;
+}
+
 /* Prepara el audio para el juego que se acaba de cargar.
  *
  * NO abre ni reabre el dispositivo: eso se hizo una sola vez al arrancar
- * (init_sdl_audio con AUDIO_DEVICE_RATE).  Aqui solo se le dice al resampler a
- * que tasa entrega este core, y se reanuda el callback que closeGame dejo
- * pausado.
+ * (init_audio_output con AUDIO_DEVICE_RATE).  Aqui solo se le dice al
+ * resampler a que tasa entrega este core, y se reanuda el relleno que
+ * closeGame dejo pausado.
  *
  * Antes esto abria el device con la tasa del PRIMER juego y se quedaba asi para
  * toda la sesion, de modo que un juego posterior con otra tasa sonaba a
- * velocidad y tono equivocados.  La valvula de escape que habia (RESET_AUDIO,
- * reabrir el device) queda eliminada porque reexponia el cuelgue de
- * SDL_OpenAudio/SDL_CloseAudio de libSDLx360 en la 360; ahora el desajuste se
- * resuelve remuestreando, sin tocar el dispositivo. */
+ * velocidad y tono equivocados.  El desajuste se resuelve remuestreando, sin
+ * tocar el dispositivo. */
 void initGameAudio(double sampleRate){
 	/* La musica NO se libera aqui.  Se libero mientras el criterio era "solo
 	 * suena sin ROM cargada", pero ahora suena tambien en el menu de pausa
@@ -532,19 +543,38 @@ void initGameAudio(double sampleRate){
 		/* Red de seguridad: si por lo que sea el arranque no pudo abrirlo,
 		 * intentarlo aqui -- pero SIEMPRE a la tasa del dispositivo, nunca a la
 		 * del core. */
-		init_sdl_audio(AUDIO_DEVICE_RATE);
-	} else {
-		SDL_PauseAudio(0);
+		init_audio_output(AUDIO_DEVICE_RATE);
 	}
+	/* Pausar mientras se prepara el anillo: si el callback corre con el anillo
+	 * vacio cuenta underruns y consume el silencio del Prefill antes de que el
+	 * juego empiece.  Se reanuda al final, ya con la consigna dentro.  La pausa
+	 * de AudioOut es sincrona: al volver nadie esta leyendo el anillo. */
+	if (audio_opened)
+		AudioOut::pause(true);
 
 	gameMenu->g_audioRate.init(BUFF_SIZE);
 	gameMenu->g_audioRate.setRates(sampleRate, (double)g_audio_device_rate);
+	gameMenu->g_audioRate.setTargetMs(audioTargetMsFromCfg());
+
+	/* Arrancar el anillo ya en la consigna, con silencio.  Si se deja a cero,
+	 * el DRC (autoridad +-0,5%) tarda segundos en subir al target y durante
+	 * ese rato el consumo provoca underruns.  El silencio inicial no se oye:
+	 * es el propio colchon de latencia que va a existir siempre. */
+	gameMenu->g_audioBuffer.Prefill(gameMenu->g_audioRate.getTargetSamples());
+
 	/* El sintetizador MIDI se mezcla ANTES del resampler, o sea a la tasa del
 	 * core, no a la del dispositivo.  Si el juego nuevo declara otra, hay que
 	 * reafinarlo o sonaria a destiempo y desafinado. */
 	gameMenu->g_midi.setSampleRate((int)sampleRate);
-	LOG_INFO("Audio: core a %.1f Hz -> dispositivo a %d Hz (ratio %.4f)\n",
-		sampleRate, g_audio_device_rate, gameMenu->g_audioRate.getBaseRatio());
+	LOG_INFO("Audio: core a %.1f Hz -> dispositivo a %d Hz (ratio %.4f, consigna %.0f ms / %lu muestras de %d, salida %.1f ms)\n",
+		sampleRate, g_audio_device_rate, gameMenu->g_audioRate.getBaseRatio(),
+		gameMenu->g_audioRate.getTargetMs(),
+		(unsigned long)gameMenu->g_audioRate.getTargetSamples(), BUFF_SIZE,
+		AudioOut::queueBuffers() * AudioOut::periodFrames() * 1000.0 /
+			(g_audio_device_rate > 0 ? g_audio_device_rate : AUDIO_DEVICE_RATE));
+
+	if (audio_opened)
+		AudioOut::pause(false);
 }
 
 bool extractAndLoadGame(std::string rompath, bool tmpDelete = true){
@@ -792,14 +822,16 @@ static void applyCoreAvInfo(const struct retro_system_av_info& av) {
 	gameMenu->sync->setCoreFps(av.timing.fps);
 	gameMenu->g_audioRate.reset();
 	gameMenu->g_audioRate.init(BUFF_SIZE);
+	gameMenu->g_audioRate.setTargetMs(audioTargetMsFromCfg());
 	gameMenu->g_midi.setSampleRate((int)av.timing.sample_rate);
 	/* Con el dispositivo fijo, un cambio de tasa no obliga a reabrir nada:
 	 * basta recalcular el ratio del resampler. */
 	if (av.timing.sample_rate > 0.0){
 		gameMenu->g_audioRate.setRates(av.timing.sample_rate,
 			(double)g_audio_device_rate);
-		LOG_INFO("Audio: el core cambia a %.1f Hz (ratio %.4f)\n",
-			av.timing.sample_rate, gameMenu->g_audioRate.getBaseRatio());
+		LOG_INFO("Audio: el core cambia a %.1f Hz (ratio %.4f, consigna %.0f ms)\n",
+			av.timing.sample_rate, gameMenu->g_audioRate.getBaseRatio(),
+			gameMenu->g_audioRate.getTargetMs());
 	}
 	if (av.geometry.aspect_ratio > 0.0f){
 		aspectRatioValues[RATIO_CORE] = av.geometry.aspect_ratio;
@@ -2162,7 +2194,7 @@ int16_t retro_input_state(unsigned port, unsigned device, unsigned index, unsign
 }
 
 /* Unico sitio donde se decide si toca musica de menu.  Lo consultan el hilo de
- * audio (sdl_audio_callback, para elegir fuente) y el principal (runGameLoop,
+ * audio (audio_output_callback, para elegir fuente) y el principal (runGameLoop,
  * para rellenar el anillo); teniendolo aqui no pueden discrepar.
  *
  * Suena en todo estado MENOS con la partida en marcha y el overlay dibujado
@@ -2267,7 +2299,7 @@ void applyMenuMusic() {
 		return;
 	}
 	if (g_music->ensureLoaded(path, g_audio_device_rate)) {
-		SDL_PauseAudio(0);
+		AudioOut::pause(false);
 	}
 }
 
@@ -2340,7 +2372,7 @@ std::size_t retro_audio_sample_batch(const int16_t * __restrict data, std::size_
 	return frames;
 }
 
-void sdl_audio_callback(void* userdata, Uint8* stream, int len) {
+void audio_output_callback(void* userdata, Uint8* stream, int len) {
     if (audio_closing) {
         memset(stream, 0, len);
         return;
@@ -2352,8 +2384,8 @@ void sdl_audio_callback(void* userdata, Uint8* stream, int len) {
     /* TASA REAL DE CONSUMO DEL DISPOSITIVO.
      *
      * POR QUE.  Es el ultimo reloj del sistema que nunca se ha medido:
-     * `g_audio_device_rate` se toma del `obtained` de SDL (init_sdl_audio) y se
-     * cree a ciegas.  Y hay una medida que apunta justo aqui: el DRC del
+     * `g_audio_device_rate` es la que declara el dispositivo al abrirse
+     * (init_audio_output) y se cree a ciegas.  Y hay una medida que apunta justo aqui: el DRC del
      * remuestreador, que es un controlador proporcional con consigna en el 50%
      * de ocupacion, se estabiliza en el 32-40% (medido, log 23). Un P puro deja
      * error de regimen, y ese desvio de 15 puntos es exactamente lo que hace
@@ -2411,7 +2443,7 @@ void sdl_audio_callback(void* userdata, Uint8* stream, int len) {
             cbCount = 0;
             char buf[128];
             _snprintf(buf, sizeof(buf),
-                "[SDL_CB] freq=%.1f Hz request=%lu samples (%lu frames)",
+                "[AUDIO_CB] freq=%.1f Hz request=%lu samples (%lu frames)",
                 callsPerSec, (unsigned long)count, (unsigned long)(count / 2));
             OutputDebugStringA(buf);
         }
@@ -2444,7 +2476,14 @@ void sdl_audio_callback(void* userdata, Uint8* stream, int len) {
         return;
     }
 
-    gameMenu->g_audioBuffer.Read(samples, count);
+    /* Solo cuenta como underrun si el juego esta corriendo a velocidad normal:
+     * en el menu de pausa (sin musica) o en avance rapido el anillo esta vacio
+     * a proposito, y contarlo enterraba los cortes reales en la linea [AUDIO]
+     * del log (miles por minuto de pausa). */
+    const bool enJuego = gameMenu->getEmuStatus() == EMU_STARTED &&
+                         gameMenu->sync != NULL &&
+                         !gameMenu->sync->audioDiscard();
+    gameMenu->g_audioBuffer.Read(samples, count, enJuego);
 }
 
 /**
@@ -2453,49 +2492,31 @@ void sdl_audio_callback(void* userdata, Uint8* stream, int len) {
 /* Abre el dispositivo de audio.  Se llama UNA vez por sesion, desde el arranque,
  * con AUDIO_DEVICE_RATE: no se reabre al cargar juegos ni cuando un core pide
  * otra tasa.  De adaptar la tasa del core a la del dispositivo se encarga
- * AudioRateControl (audio/audiorate.h). */
-void init_sdl_audio(double sample_rate) {
-	LOG_DEBUG("init_sdl_audio %.1f\n", sample_rate);
-    SDL_AudioSpec wanted, obtained;
-    wanted.freq = (int)sample_rate;
-    wanted.format = AUDIO_S16SYS;
-    wanted.channels = 2;
-	#ifdef WIN
-	wanted.samples = 1024;
-	#elif defined(_XBOX)
-	wanted.samples = 1024; 
-	#endif
-    wanted.callback = sdl_audio_callback;
+ * AudioRateControl (audio/audiorate.h).
+ *
+ * La salida es AudioOut (XAudio2 directo, ver audio/audioout.h) y no SDL: el
+ * driver de SDL anadia su propio colchon de 60-90 ms detras del anillo, que es
+ * el unico que controla el DRC.  AudioOut deja en cola solo unos pocos bloques
+ * pequenos, asi que la latencia la decide la consigna del anillo. */
+void init_audio_output(double sample_rate) {
+	LOG_DEBUG("init_audio_output %.1f\n", sample_rate);
 
-#ifdef AUDIO_LOG
-    {
-        char buf[128];
-        _snprintf(buf, sizeof(buf),
-            "[AUDIO_INIT] rate=%d samples=%d buffer=%d callback_ms=%.1f",
-            wanted.freq, wanted.samples, BUFF_SIZE,
-            (float)wanted.samples / (float)wanted.freq * 1000.0f);
-        OutputDebugStringA(buf);
-    }
-#endif
-
-    /* Con `obtained` en vez de NULL: SDL nos dice a que tasa quedo abierto de
-     * verdad.  Es el fallback de todo el diseno -- si el driver no da la tasa
-     * pedida, el resampler se ajusta a la real y el tono sigue siendo correcto,
-     * en vez de sonar desafinado por un desajuste invisible. */
-    memset(&obtained, 0, sizeof(obtained));
-    if (SDL_OpenAudio(&wanted, &obtained) < 0) {
-		string error = "Error SDL Audio: " + string(SDL_GetError());
-        LOG_ERROR("%s\n", error.c_str());
-        return;
-    }
+	/* Lo que devuelve AudioOut es la tasa REAL: en Windows la del mezclador,
+	 * que puede no ser la pedida.  El resampler se ajusta a ella y el tono
+	 * sigue siendo correcto. */
+	int obtained = 0;
+	if (!AudioOut::open((int)sample_rate, audio_output_callback, NULL, &obtained)) {
+		LOG_ERROR("Audio: no se pudo abrir la salida de audio\n");
+		return;
+	}
 	audio_opened = 1;
-	g_audio_device_rate = (obtained.freq > 0) ? obtained.freq : wanted.freq;
-	if (g_audio_device_rate != wanted.freq) {
-		LOG_INFO("Audio: se pidio %d Hz y el driver abrio %d Hz; el resampler usa la tasa real\n",
-			wanted.freq, g_audio_device_rate);
+	g_audio_device_rate = (obtained > 0) ? obtained : (int)sample_rate;
+	if (g_audio_device_rate != (int)sample_rate) {
+		LOG_INFO("Audio: se pidio %d Hz y el dispositivo va a %d Hz; el resampler usa la tasa real\n",
+			(int)sample_rate, g_audio_device_rate);
 	}
 	LOG_INFO("Audio: dispositivo abierto a %d Hz (una sola vez por sesion)\n", g_audio_device_rate);
-    SDL_PauseAudio(0); // Inicia el audio
+	AudioOut::pause(false);
 }
 
 /**
@@ -2539,23 +2560,19 @@ void closeGame(){
 	if (gameMenu->romLoaded){
 		/* IMPORTANTE: NO cerrar el dispositivo de audio entre cargas.
 		 *
-		 * SDL 1.2 en Xbox 360 (libSDLx360) tiene un bug en el ciclo
-		 * SDL_OpenAudio / SDL_CloseAudio: tras varias iteraciones, el
-		 * proximo SDL_OpenAudio se cuelga silenciosamente y arrastra
-		 * todo el frontend.  Dado que PSX siempre es 44100 Hz estereo
-		 * S16 y el formato no cambia entre juegos, no hace falta
-		 * reabrir.  Estrategia:
-		 *   1. Pausar el callback de audio (SDL_PauseAudio(1)).
-		 *   2. Delay para dar tiempo a que el callback termine la
-		 *      ultima iteracion (no haya races con el AudioBuffer).
-		 *   3. Limpiar el AudioBuffer para que el siguiente juego no
+		 * Se abre una vez por sesion (con SDL 1.2 en la 360 el ciclo
+		 * SDL_OpenAudio / SDL_CloseAudio acababa colgando el frontend, y
+		 * con AudioOut tampoco hace falta: el formato no cambia y cada
+		 * core se remuestrea).  Estrategia:
+		 *   1. Pausar el relleno (AudioOut::pause(true)).  Es sincrona:
+		 *      al volver nadie esta dentro de AudioBuffer::Read.
+		 *   2. Limpiar el AudioBuffer para que el siguiente juego no
 		 *      oiga residuos del anterior.
-		 *   4. Mantener audio_opened=1 — el device sigue vivo.
-		 * En launchGame se reanuda con SDL_PauseAudio(0). */
+		 *   3. Mantener audio_opened=1 — el device sigue vivo.
+		 * En launchGame se reanuda con AudioOut::pause(false). */
 		if (audio_opened) {
 			audio_closing = true;
-			SDL_PauseAudio(1);
-			SDL_Delay(50);
+			AudioOut::pause(true);
 			gameMenu->g_audioBuffer.Clear();
 			audio_closing = false;
 			/* audio_opened se mantiene a 1: el device sigue abierto,
@@ -2607,7 +2624,7 @@ void closeGame(){
 		 * memoria y continua donde se quedo; de elegir fuente ya se encarga
 		 * musicWantedFor(estado) en el callback. */
 		if (audio_opened && g_music && g_music->isActive()) {
-			SDL_PauseAudio(0);
+			AudioOut::pause(false);
 		}
 
 		/* Descartar los descriptores capturados via SET_MEMORY_MAPS:
@@ -2860,6 +2877,22 @@ inline void updateGame() {
 		}
 	}
 
+	/* La consigna de audio se puede cambiar en caliente desde el menu.  Se
+	 * aplica aqui, una vez por frame, solo si cambio.  Si baja, se recorta el
+	 * exceso de una vez (con el crossfade de AudioBuffer) para que el cambio
+	 * se note ya; si sube, el anillo se rellena solo. */
+	{
+		const double ms = audioTargetMsFromCfg();
+		if (ms != gameMenu->g_audioRate.getTargetMs()) {
+			gameMenu->g_audioRate.setTargetMs(ms);
+
+			const size_t nuevoTarget = gameMenu->g_audioRate.getTargetSamples();
+			const size_t usado = gameMenu->g_audioBuffer.getUsed();
+			if (nuevoTarget > 0 && usado > nuevoTarget)
+				gameMenu->g_audioBuffer.RequestDrop((usado - nuevoTarget) / 2);
+		}
+	}
+
 	/* Estado del anillo de audio para el frameskip del core (si lo usa): Sync
 	 * se lo pasa por SET_AUDIO_BUFFER_STATUS_CALLBACK y decide si este frame se
 	 * recupera sin esperar.  Ver io/sync.h. */
@@ -2996,7 +3029,7 @@ void closeResources() {
 	/* Musica: parar el dispositivo ANTES de destruir el reproductor, o el
 	 * callback podria entrar a leer un anillo que ya no existe.  El destructor
 	 * de MusicPlayer espera a su hilo de IO_THREAD antes de soltar nada. */
-	if (audio_opened) SDL_PauseAudio(1);
+	if (audio_opened) AudioOut::pause(true);
 	if (g_music) {
 		delete g_music;
 		g_music = NULL;
@@ -3238,14 +3271,13 @@ void initObjects(int argc, char *argv[]){
 	gameMenu = new GameMenu(cfgLoader);
 
 	/* Dispositivo de audio: se abre AQUI, una sola vez, a tasa fija, y ya no se
-		* vuelve a abrir en toda la sesion (el ciclo SDL_OpenAudio/SDL_CloseAudio
-		* cuelga libSDLx360 en la 360).  Cada core entrega a su tasa y AudioRateControl
-		* la adapta.
+		* vuelve a abrir en toda la sesion (AudioOut, ver audio/audioout.h).  Cada core
+		* entrega a su tasa y AudioRateControl la adapta.
 		*
-		* Tiene que ir despues de crear gameMenu: sdl_audio_callback lee
+		* Tiene que ir despues de crear gameMenu: audio_output_callback lee
 		* gameMenu->g_audioBuffer.  Se deja PAUSADO hasta que haya juego, que es el
 		* mismo ciclo de siempre (closeGame pausa, initGameAudio reanuda). */
-	init_sdl_audio(AUDIO_DEVICE_RATE);
+	init_audio_output(AUDIO_DEVICE_RATE);
 
 	/* Musica de menu.  Si carga, el dispositivo se queda SONANDO (antes se
 		* pausaba hasta que hubiera juego); si no hay fichero o no decodifica, se
@@ -3254,7 +3286,7 @@ void initObjects(int argc, char *argv[]){
 	if (audio_opened) {
 		/* Pausado de partida: applyMenuMusic() lo reanuda si de verdad hay
 			* cancion que poner. */
-		SDL_PauseAudio(1);
+		AudioOut::pause(true);
 
 		g_music = new MusicPlayer();
 		/* Volumen ANTES de cargar: load() calcula el destino de la rampa a

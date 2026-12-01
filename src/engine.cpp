@@ -4,6 +4,7 @@
 #include <http/badgedownloader.h>
 #include <image/icons.h>
 #include <video/shaderpreset.h>
+#include <audio/audioout.h>
 
 #ifdef _XBOX
 	#include <xtl.h>
@@ -56,11 +57,10 @@ int Engine::initEngine(CfgLoader* cfgLoader){
 		SDL_XBOX_GetScreenResolution(&video_width, &video_height);
 	#endif
 
-	/* AUDIO va aqui explicitamente porque el dispositivo se abre en el arranque
-	 * (ver init_sdl_audio) y no al cargar el primer juego.  Antes funcionaba sin
-	 * pedirlo porque SDL_OpenAudio auto-inicializa el subsistema, pero conviene
-	 * que la inicializacion sea la que se declara. */
-	if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER | SDL_INIT_AUDIO) < 0) {
+	/* Sin SDL_INIT_AUDIO: la salida de audio es AudioOut (audio/audioout.h), que
+	 * va directa a XAudio2.  Iniciar el audio de SDL en la 360 crearia un
+	 * segundo motor XAudio2 con su mastering voice que nadie usa. */
+	if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) < 0) {
 		//fprintf(stderr, "Error SDL_Init: %s\n", SDL_GetError());
 		LOG_ERROR("Error SDL_Init: %s\n", SDL_GetError());
 		return 1;
@@ -208,7 +208,7 @@ void Engine::stopEngine(){
 #endif
 	BadgeDownloader::instance().stop();
 	//No llamamos a SDL_Quit porque los subsistemas ya los hemos ido cerrando uno a uno
-	SDL_CloseAudio();
+	AudioOut::close();
 }
 
 int Engine::initFont(const std::string& lang){

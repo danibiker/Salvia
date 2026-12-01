@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <audio/audiobuffer.h>
+#include <audio/audioout.h>
 
 // Maximo de frames estereo que puede producir el resampler por pasada.
 // 2048 frames * 2 canales * 2 bytes = 8KB en stack.  Los lotes que darian mas
@@ -27,9 +28,9 @@
  * Control de tasa + remuestreo de la tasa del CORE a la del DISPOSITIVO.
  *
  * El dispositivo de audio se abre UNA sola vez al arrancar, a una tasa fija
- * (48000 por defecto), y no se vuelve a abrir: en Xbox 360 el ciclo
- * SDL_OpenAudio/SDL_CloseAudio repetido cuelga libSDLx360.  Asi que es aqui
- * donde se adapta la tasa de cada core a la del dispositivo.
+ * (48000 por defecto, o la del mezclador en Windows), y no se vuelve a abrir
+ * (AudioOut, ver audio/audioout.h).  Asi que es aqui donde se adapta la tasa
+ * de cada core a la del dispositivo.
  *
  * Dos factores se multiplican en un unico ratio:
  *
@@ -61,9 +62,15 @@ private:
     // Configuracion
     size_t bufCapacity;
     double srcRateDeclared;   // la que declara el core
-    double dstRateDeclared;   // la que declaro SDL al abrir el dispositivo
+    double dstRateDeclared;   // la que declaro el dispositivo al abrirse
     double dstRateMeasured;   // la CONTADA; 0 = sin medida todavia
     double timingSkew;        // ritmo real del core / el declarado (ver setTimingSkew)
+
+    /* Consigna de latencia.  NO es la capacidad del anillo: es el punto de
+     * equilibrio del DRC, en muestras int16 estereo.  El resto de la capacidad
+     * queda como colchon para los tirones del productor. */
+    double targetMs;
+    double targetSamples;
 
     // Constantes de tuning
     static const int WARMUP_FRAMES = 30;
@@ -80,6 +87,29 @@ private:
             baseRatio = srcRateDeclared * timingSkew / dst;
     }
 
+    /* La consigna se expresa en ms y se convierte a muestras int16 estereo de
+     * DISPOSITIVO.  Se recalcula cuando cambia la tasa (carga de juego o
+     * SET_SYSTEM_AV_INFO) y cuando el hilo principal publica la tasa medida.
+     * El limite superior es la capacidad: no se puede pedir mas colchon que
+     * el que hay.  El inferior, 256 frames, es solo de cordura: el de verdad
+     * es AUDIO_TARGET_MS_MIN, que aplica setTargetMs. */
+    void recalcTarget() {
+        if (targetMs <= 0.0)
+            return;
+
+        const double dst = (dstRateMeasured > 0.0) ? dstRateMeasured : dstRateDeclared;
+        if (dst <= 0.0)
+            return;
+
+        double samples = targetMs * dst / 1000.0 * 2.0;   // dos canales
+        if (samples < (double)(2 * 256)) samples = (double)(2 * 256);
+        if (samples > (double)bufCapacity - 2.0) samples = (double)bufCapacity - 2.0;
+        /* Siempre par: el anillo es estereo intercalado y un target impar
+         * desplazaria los canales al hacer el recorte o el prefill. */
+        samples = (double)((size_t)(samples + 0.5) & ~(size_t)1);
+        targetSamples = samples;
+    }
+
     void recalcStep() {
         double r = ratio;
         if (r < 0.05) r = 0.05;           /* topes de cordura: un ratio absurdo */
@@ -88,51 +118,91 @@ private:
         if (stepFx == 0) stepFx = 1;
     }
 
-    /* --- Controlador proporcional, sin filtro y con autoridad acotada -------
+    /* --- Controlador proporcional con consigna ABSOLUTA ---------------------
      *
-     * Tres cambios respecto a la version anterior, los tres con el mismo origen:
-     * asi es como lo hace RetroArch, y las razones estan documentadas en su
-     * codigo.
+     * La consigna ya no es "el 50% de la capacidad" sino `targetSamples`, que
+     * sale de `audioTargetMs`.  Esto separa las dos funciones que antes estaban
+     * mezcladas: la CAPACIDAD del anillo es el colchon para los tirones del
+     * productor y no se toca; la CONSIGNA es la latencia de regimen.  Con el
+     * anillo grande y la consigna baja, un tiron puede llenar el anillo sin
+     * subir la latencia de regimen.
      *
-     * 1) SIN EMA EN EL ERROR.  Antes habia `smoothedFill` con alpha 0,1.  Un
-     *    controlador proporcional que actua sobre un INTEGRADOR -y el anillo lo
-     *    es- ya forma un lazo de primer orden estable; filtrar el error solo
-     *    anade retardo de fase.  RetroArch usa la muestra CRUDA de `write_avail`
-     *    y su anillo de 8192 muestras es telemetria, no lazo
-     *    (audio_driver.c:1243-1245, dice "for diagnostics" literalmente).
+     * Autoridad +-0,5% siempre: mas que eso se oye como desafine (+-2% es un
+     * tercio de semitono).  Para los excesos grandes, que el +-0,5% tardaria
+     * mucho en quemar, se descarta audio con crossfade (ver mas abajo); para
+     * los defectos ya esta la rampa de ganancia de AudioBuffer.
      *
-     * 2) AUTORIDAD DE +-0,005 en vez de +-0,02.  El tope viejo era 4x el de
-     *    RetroArch (`DEFAULT_RATE_CONTROL_DELTA 0.005f`) y en los extremos
-     *    desafina de forma audible.  Con el error normalizado a [-1,+1] el
-     *    ratio queda acotado exactamente a [1-delta, 1+delta].
-     *
-     * 3) EL ERROR SE NORMALIZA.  `(fill - 0.5) / 0.5` en vez de `fill - 0.5`,
-     *    para que el delta signifique de verdad "autoridad maxima" y no la
-     *    mitad.  Es la forma de `direction = delta_mid / half_size` de
-     *    RetroArch.
-     *
-     * Signo, que conviene tener escrito porque es facil equivocarse: `ratio` son
-     * frames de ENTRADA por frame de SALIDA, asi que un ratio MENOR produce MAS
-     * salida.  Anillo vaciandose -> fill < 0,5 -> error < 0 -> adj < 0 -> ratio
-     * baja -> mas salida -> el anillo se rellena.  Correcto. */
-    void updateRatio(size_t currentUsed) {
-        double fill = (double)currentUsed / (double)bufCapacity;
+     * Signo: `ratio` son frames de ENTRADA por frame de SALIDA, asi que un
+     * ratio MENOR produce MAS salida.  Anillo por debajo del target -> error
+     * < 0 -> adj < 0 -> ratio baja -> mas salida -> el anillo se rellena.
+     * Correcto. */
+    void updateRatio(AudioBuffer& buffer) {
+        const size_t currentUsed = buffer.getUsed();
+        const double fill = (double)currentUsed / (double)bufCapacity;
 
         /* Se conserva `smoothedFill` SOLO para el overlay y las trazas: ya no
          * entra en el lazo. */
         smoothedFill = fill;
 
-        double error = (fill - 0.5) / 0.5;      /* normalizado a [-1, +1] */
+        const double target = (targetSamples > 0.0)
+                              ? targetSamples
+                              : (double)bufCapacity * 0.5;
+
+        const double rawError = ((double)currentUsed - target) / target;
+
+        double error = rawError;
+        if (error >  1.0) error =  1.0;
+        if (error < -1.0) error = -1.0;
 
         double adj = error * DRC_DELTA;
 
         if (adj >  DRC_DELTA) adj =  DRC_DELTA;
         if (adj < -DRC_DELTA) adj = -DRC_DELTA;
 
+        /* Si el anillo supera EL DOBLE de la consigna, el DRC no basta: al 0,5%
+         * tardaria segundos en quemar el exceso y mientras tanto la latencia
+         * sigue alta.  Se pide al consumidor que descarte audio (crossfade en
+         * Read) hasta dejar 1,25x el target.  Solo pasa tras un tiron gordo
+         * (un stall del productor, un savestate); en regimen no se llega. */
+        if (rawError > 1.0) {
+            const double keep = target * 1.25;
+            if ((double)currentUsed > keep) {
+                const size_t excessFrames =
+                    (size_t)(((double)currentUsed - keep) * 0.5);
+                buffer.RequestDrop(excessFrames);
+            }
+        }
+
         /* El DRC ya no fija el ratio, lo MODULA: el grueso lo pone la relacion
          * entre la tasa del core y la del dispositivo. */
         ratio = baseRatio * (1.0 + adj);
         recalcStep();
+
+        /* Telemetria de regimen: una linea cada 10 s, tambien en builds sin
+         * AUDIO_LOG.  Es lo que permite comprobar que la consigna se cumple
+         * sin tener que instrumentar a mano.  `salida` es lo que hay en la
+         * cola de XAudio2 (AudioOut) y `total` la suma con el anillo: la
+         * latencia de audio del frontend, sin contar el motor de XAudio2 ni lo
+         * que haya despues (mezclador de Windows, HDMI, la tele). */
+        {
+            static DWORD lastTelem = 0;
+            const DWORD now = GetTickCount();
+            if (now - lastTelem >= 10000) {
+                lastTelem = now;
+                const double dst = (dstRateMeasured > 0.0) ? dstRateMeasured : dstRateDeclared;
+                const double usedMs = (dst > 0.0)
+                                      ? ((double)currentUsed * 0.5 * 1000.0 / dst)
+                                      : 0.0;
+                const double targetEffMs = (dst > 0.0)
+                                           ? (target * 0.5 * 1000.0 / dst)
+                                           : targetMs;
+                const double outMs = AudioOut::queuedMs();
+                LOG_INFO("[AUDIO] consigna=%.1fms (cfg %.0f) anillo=%.1fms salida=%.1fms total=%.1fms ratio=%.5f drops=%ld underruns=%ld huecos=%ld\n",
+                    targetEffMs, targetMs, usedMs, outMs, usedMs + outMs, ratio,
+                    buffer.getDropsTotal(), buffer.getUnderrunsTotal(),
+                    AudioOut::starvations());
+            }
+        }
 
 #ifdef AUDIO_LOG
         // Trace periodico cada 2s: DRC state
@@ -141,8 +211,11 @@ private:
             DWORD now = GetTickCount();
             if (now - lastDrct >= 2000) {
                 lastDrct = now;
-                LOG_DEBUG("[DRC] base=%.4f ratio=%.4f fill_raw=%.1f%% fill_smooth=%.1f%% err=%.4f adj=%.4f",
-                    baseRatio, ratio, fill * 100.0, smoothedFill * 100.0, error, adj);
+                LOG_DEBUG("[DRC] base=%.4f ratio=%.4f target=%.1fms (%lu) used=%lu/%lu err=%.3f adj=%.4f drops=%ld underruns=%ld",
+                    baseRatio, ratio, targetMs, (unsigned long)targetSamples,
+                    (unsigned long)currentUsed, (unsigned long)buffer.getCapacity(),
+                    error, adj,
+                    buffer.getDropsTotal(), buffer.getUnderrunsTotal());
             }
         }
 #endif
@@ -244,6 +317,8 @@ public:
         dstRateDeclared = 0.0;
         dstRateMeasured = 0.0;
         timingSkew = 1.0;
+        targetMs = (double)AUDIO_TARGET_MS_DEFAULT;
+        targetSamples = 0.0;
     }
 
     void init(size_t capacity) {
@@ -256,6 +331,15 @@ public:
         prevL = 0;
         prevR = 0;
         hasPrev = false;
+
+        /* La consigna se recalcula para la capacidad nueva.  Si todavia no hay
+         * tasa de dispositivo (primer init), se deja un 25% de la capacidad
+         * como respaldo; setRates la ajusta en cuanto llega la tasa real. */
+        targetSamples = 0.0;
+        recalcTarget();
+        if (targetSamples <= 0.0)
+            targetSamples = (double)capacity * 0.25;
+
         recalcStep();
     }
 
@@ -279,6 +363,7 @@ public:
         /* La medida del dispositivo sobrevive a un cambio de core: es una
          * propiedad del cristal del hardware, no del juego. */
         recalcBase();
+        recalcTarget();
         ratio = baseRatio;
         posFx = 0;
         prevL = 0;
@@ -288,6 +373,23 @@ public:
     }
 
     double getBaseRatio() const { return baseRatio; }
+    double getTargetMs() const { return targetMs; }
+    size_t getTargetSamples() const {
+        if (targetSamples <= 0.0) return 0;
+        return (size_t)(targetSamples + 0.5) & ~(size_t)1;
+    }
+
+    /* Consigna de latencia del anillo, en milisegundos.  No toca la capacidad
+     * ni el resampler: solo mueve el punto de equilibrio del DRC.  Se llama al
+     * cargar el juego y cuando cambia la configuracion. */
+    void setTargetMs(double ms) {
+        if (ms < (double)AUDIO_TARGET_MS_MIN) ms = (double)AUDIO_TARGET_MS_MIN;
+        if (ms > (double)AUDIO_TARGET_MS_MAX) ms = (double)AUDIO_TARGET_MS_MAX;
+        targetMs = ms;
+        recalcTarget();
+        if (targetSamples <= 0.0)
+            targetSamples = (double)bufCapacity * 0.25;
+    }
 
     /* Factor de tiempo del core.  Cuando Sync ata el juego al ritmo del panel
      * (60,0988 fps en un panel de 59,94, por ejemplo) el core produce audio a
@@ -337,6 +439,7 @@ public:
 
         dstRateMeasured = medida;
         recalcBase();
+        recalcTarget();
     }
 
     // Punto de entrada principal.
@@ -365,7 +468,7 @@ public:
              * Entre recomputes se reutiliza el ratio ya calculado, que es lo que
              * hace `cached_rate_adjust` alli. */
             drcPending = false;
-            updateRatio(buffer.getUsed());
+            updateRatio(buffer);
         }
 
         int16_t tmpBuf[DRC_MAX_FRAMES * 2];
@@ -390,7 +493,7 @@ public:
 
             if (outFrames > 0) {
                 if (blocking)
-                    buffer.WriteBlocking(tmpBuf, outFrames * 2);
+                    buffer.WriteBlockingTo(tmpBuf, outFrames * 2, getTargetSamples());
                 else
                     buffer.Write(tmpBuf, outFrames * 2);
             }

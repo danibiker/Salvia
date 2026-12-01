@@ -295,11 +295,15 @@ public:
 	std::string format;
 	int divisor;
 	bool allowNegative;
+	int minValue;
+	int maxValue;
 
     OpcionInt(std::string t, int* v, std::string f, int div) : Opcion(t, OPC_INT), valor(v), format(f) {
 		divisor = div == 0 ? 1 : div;
 		description = Constant::string_format(f, *v / (float)divisor);
 		allowNegative = false;
+		minValue = -0x7fffffff;
+		maxValue =  0x7fffffff;
 	}
 	std::string ejecutar() override {
         return "";

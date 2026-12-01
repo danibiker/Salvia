@@ -52,10 +52,13 @@ static const char *CPU_FORMAT = "CPU: %.0f%%";
  *
  * FRAMESKIP (cores con SET_AUDIO_BUFFER_STATUS_CALLBACK, p. ej. FBNeo).  El
  * core decide saltar frames mirando la ocupacion del anillo de audio, que se
- * le pasa en beginGameFrame().  Con el anillo por debajo de CATCHUP_PCT no se
- * espera nada: los frames saltados sirven para recuperar el tiempo perdido y
- * volver a llenar el anillo.  Los frames que el core no dibuja (data == NULL)
- * no se presentan, con un tope de MAX_DUPED_SIN_PRESENTAR seguidos.
+ * le pasa en beginGameFrame().  Si el anillo esta por debajo del 80% de la
+ * consigna del DRC no se espera nada: los frames saltados sirven para
+ * recuperar el tiempo perdido y volver a llenar el anillo.  La ocupacion que
+ * ve el core se normaliza con la consigna al 50%, que es el centro que esos
+ * cores esperaban cuando la consigna era la mitad de la capacidad.  Los frames
+ * que el core no dibuja (data == NULL) no se presentan, con un tope de
+ * MAX_DUPED_SIN_PRESENTAR seguidos.
  *
  * El modo pedido se lee de un int de la configuracion (el que cambian el
  * override del core y el menu) y se aplica en el frame siguiente.

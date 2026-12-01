@@ -956,6 +956,17 @@ void GestorMenus::poblarMenuLightgun(Menu* menuLightgun, CfgLoader *refConfig){
 }
 
 void GestorMenus::poblarMenuAudio(Menu* menuAudio, CfgLoader *refConfig){
+
+		//--------Consigna de latencia del anillo de audio---------
+	// No es la capacidad (BUFF_SIZE): es el punto de equilibrio del DRC.  Se
+	// aplica en caliente, sin recargar el juego.
+	OpcionInt* audioTarget = new OpcionInt(
+		trOrDefault("menu.options.audiotarget", "Audio latency (ms)"),
+		&refConfig->configMain[cfg::audioTargetMs].getIntRef(), "%.0f ms", 1);
+	audioTarget->minValue = AUDIO_TARGET_MS_MIN;    // mismos limites que AudioRateControl
+	audioTarget->maxValue = AUDIO_TARGET_MS_MAX;
+	menuAudio->opciones.push_back(audioTarget);
+
 	/* Volumen de la musica de menu, en pasos de 10%.  Va aqui, junto al fondo,
 	 * porque este submenu es donde viven los ajustes de presentacion DEL
 	 * FRONTEND (fondo, resolucion, shaders) y la musica de menu es uno mas.
@@ -2341,9 +2352,11 @@ void GestorMenus::cambiarValor(int dir) {
 		b->ejecutar();
     } else if (opt->tipo == OPC_INT) {
 		OpcionInt* i = (OpcionInt*)opt;
-		if (!(dir < 0 && *(i->valor) == 0) || i->allowNegative){
-			*(i->valor) = *(i->valor) + dir;
-		}
+		int v = *(i->valor) + dir;
+		if (!i->allowNegative && v < 0) v = 0;
+		if (v < i->minValue) v = i->minValue;
+		if (v > i->maxValue) v = i->maxValue;
+		*(i->valor) = v;
 		i->description = Constant::string_format(i->format, *(i->valor) / (float)i->divisor);
 	} else if (opt->tipo == OPC_ACHIEVEMENT){
 		for (int i=0; i < this->maxLines -1; i++){

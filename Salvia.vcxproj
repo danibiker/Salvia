@@ -8721,6 +8721,7 @@
     <ClCompile Include="src\retroachievements\HashCHD.cpp" />
     <ClCompile Include="src\salvia.cpp" />
     <ClCompile Include="src\audio\midisynth.cpp" />
+    <ClCompile Include="src\audio\audioout.cpp" />
     <ClCompile Include="src\audio\sc55synth.cpp" />
     <ClCompile Include="src\audio\sc55_frontend.c">
       <CompileAs>CompileAsC</CompileAs>
@@ -8738,6 +8739,7 @@
     <ClInclude Include="libs\rcheevos\include\rc_consoles.h" />
     <ClInclude Include="src\audio\audiobuffer.h" />
     <ClInclude Include="src\audio\audiorate.h" />
+    <ClInclude Include="src\audio\audioout.h" />
     <ClInclude Include="src\audio\midisynth.h" />
     <ClInclude Include="src\audio\midireplay.h" />
     <ClInclude Include="src\audio\sc55synth.h" />

@@ -8,6 +8,7 @@
 #include <io/fileio.h>
 #include <video/shaderpreset.h>
 #include <audio/sc55synth.h>
+#include <audio/audioout.h>      /* AUDIO_TARGET_MS_DEFAULT */
 #include <audio/mt32synth.h>
 
 #include <libretro/libretro.h>
@@ -113,6 +114,19 @@ void CfgLoader::initMainConfig(){
 									"\n#SYNC_TO_VIDEO	1"
 									"\n#SYNC_TO_VIDEO_ADAPT	2"
 									"\n#SYNC_NONE		3";
+
+	/* Consigna de latencia del anillo de audio, en milisegundos.  OJO: no es
+	 * la capacidad del anillo (BUFF_SIZE), que se queda grande para absorber
+	 * los tirones del productor.  Es solo el punto de equilibrio del DRC: el
+	 * anillo vive aqui en regimen y usa el resto como colchon transitorio.
+	 * El margen util depende de la salida: ver AUDIO_TARGET_MS_* en
+	 * audio/audioout.h. */
+	configMain[cfg::audioTargetMs] = cfg::t_cfg_props("audioTargetMs", (int)AUDIO_TARGET_MS_DEFAULT);
+	configMain[cfg::audioTargetMs].desc =
+		"#Audio ring target latency in milliseconds (DRC setpoint)."
+		"\n#This does NOT change the ring capacity; the extra capacity is the"
+		"\n#transient cushion. 20-50 ms is the useful range; lower values may"
+		"\n#cause audible gaps depending on the core and the scene.";
 
 	configMain[cfg::libretrosystem] = cfg::t_cfg_props("libretrosystem", dir.getDirActual() + Constant::getFileSep() + "system");
 	configMain[cfg::libretrosystem].desc = "#Directory where the libretro bios are stored";

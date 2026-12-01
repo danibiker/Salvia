@@ -19,6 +19,9 @@ namespace cfg {
 			lightgunCrossEnabled, lightgunCrossSize, lightgunThickness,
 			refresh50Hz, smoothFonts,
 			lastOptSel,
+			/* Consigna de latencia del anillo de audio, en ms.  No cambia la
+			 * capacidad (BUFF_SIZE): solo el punto de equilibrio del DRC. */
+			audioTargetMs,
 			MAIN_CFG_MAX} MAIN_CFG_PROPS_KEYS;
 
 	typedef enum{generalConfig = 0, name,
