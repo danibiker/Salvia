@@ -10,14 +10,14 @@
 #define NUM_LOGS_TO_FLUSH 20
 #define MAX_MSG_BUFFER_LEN 200
 
-enum {
+typedef enum {
     L_DEBUG = 0,
     L_INFO,
     L_WARN,
     L_ERROR,
 	L_RETRO,
     L_MAX
-};
+} Level;
 
 class Logger {
 private:
@@ -27,6 +27,7 @@ private:
 	char* logFilepath;
 public:
     Logger(const char* filename);
+	static void vwrite(Level level, const char* fmt, va_list args);
     ~Logger() {
 		delete [] logFilepath;
     }

@@ -58,6 +58,7 @@ class dirutil{
 		unsigned int listFilesRecursive(const char *strdir, vector<unique_ptr<FileProps>> &filelist, string filtroExt, string filtroName, bool order, bool properties);
 		unsigned int listFilesRecursive(const char *strdir, vector<unique_ptr<FileProps>> &filelist, string filtroExt, string filtroName, bool includeDirs, bool order, bool properties);
         string getFolder(string file);
+		string getLastFolderOrFilename(string file);
         
         bool changeDirAbsolute(const char *str);
         bool borrarArchivo(string ruta);
@@ -77,6 +78,7 @@ class dirutil{
 		/* CRC32 del fichero completo (sin saltar cabeceras ni tope de tamano). ok indica
 		 * si se pudo leer entero: un CRC de 0 tambien es valido. */
 		static uint32_t computeCrcFromFile(const std::string& path, bool* ok = NULL);
+		static bool isDirectChildOf(const std::string& filePath, const std::string& dirPath);
     private:
         char rutaActual[PATH_MAX]; //Ruta actual que se esta navegando
         char* formatdate(char* str, time_t val);

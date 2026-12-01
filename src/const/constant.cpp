@@ -20,6 +20,7 @@ svColor Constant::colors[clTotalColors] = {
 	{{128, 128, 128}, 255},		//clMenuBars
 	{{138, 207, 178}, 255},		//clTxtNavBar
 	{{160, 160, 160}, 255},		//clDarkGray
+	{{230, 230, 230}, 255},		//clLightGray
 	{{200, 200, 200}, 255},		//clSwitchEnabled
 	{{77, 77, 77}, 255},		//clSwitchEnabled
 	{{57, 72, 93}, 255},		//clPaleBlue
@@ -97,6 +98,7 @@ const char *ICONS_PATH[] = {"menu_log.png",		// page_white_text
 	"menu_updater.png",							// ico_updater
 	"menu_check.png",							// ico_menu_check
 	"menu_error.png",							// ico_menu_error
+	"add-favorite.png",							// ico_favorite
 	"input_DPAD-U.png",							// ico_input_dpad_u
 	"input_DPAD-D.png",							// ico_input_dpad_d
 	"input_DPAD-L.png",							// ico_input_dpad_l

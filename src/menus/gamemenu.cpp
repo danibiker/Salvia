@@ -13,7 +13,6 @@
 #include <menus/mameparser.h>
 #include <io/keyboard.h>
 #include "unzip/unziptool.h"
-#include "rhash/md5.h" // To generate a filename hash
 #include <video/shaderpreset.h>
 #include <io/progress_bar.h>
 
@@ -227,17 +226,27 @@ void GameMenu::createMenuImages(ListMenu &listMenu){
 	TextArea textareaYear(overlay->w / 2, posTextSectionY, overlay->w / 2, face_h_big);
 	textareaYear.setFontType(Fonts::FONTBIG);
     textareaYear.marginX = (int)floor((double)overlay->w / 100);
+	textareaYear.color = Constant::colors[clLightGray].sdlColor;
     menuTextAreas.insert(make_pair(YEAR, textareaYear));
+
+	//La posicion x de playtime se calcula dinamicamente
+	TextArea textareaPlaytime(0, posTextSectionY, overlay->w / 2, face_h_big);
+	textareaPlaytime.setFontType(Fonts::FONTBIG);
+	textareaPlaytime.color = Constant::colors[clLightGray].sdlColor;
+    textareaPlaytime.marginX = (int)floor((double)overlay->w / 100);
+    menuTextAreas.insert(make_pair(PLAYTIME, textareaPlaytime));
 
 	posTextSectionY += face_h_big;
 	TextArea textareaManufacturer(overlay->w / 2, posTextSectionY, overlay->w / 2, face_h_big);
 	textareaManufacturer.setFontType(Fonts::FONTBIG);
+	textareaManufacturer.color = Constant::colors[clLightGray].sdlColor;
 	textareaManufacturer.marginX = textareaYear.marginX;
     menuTextAreas.insert(make_pair(MANUFACTURER, textareaManufacturer));
 
 	posTextSectionY += face_h_big;
 	TextArea textareaSystem(overlay->w / 2, posTextSectionY, overlay->w / 2, face_h_big);
 	textareaSystem.setFontType(Fonts::FONTBIG);
+	textareaSystem.color = Constant::colors[clLightGray].sdlColor;
     textareaSystem.marginX = textareaYear.marginX;
     menuTextAreas.insert(make_pair(SYSTEM, textareaSystem));
 
@@ -319,6 +328,11 @@ void GameMenu::refreshScreen(ListMenu &listMenu){
 	bool debug = true;
 	const SDL_Color &textColor = Constant::colors[clWhite].sdlColor;
 	const SDL_Color &menuBars = Constant::colors[clMenuBars].sdlColor;
+	GameFile *game = NULL;
+	
+	if (listMenu.curPos >= 0 && (std::size_t)listMenu.curPos < listMenu.filteredGames.size()){
+		game = listMenu.filteredGames.at(listMenu.curPos);
+	}
 
 	if (getEmuStatus() == EMU_MENU_IMAGE_VIEWER){
 		const std::string path = menuImages[FS_IMAGES[selectedFsImage]].getFilepath();
@@ -326,100 +340,96 @@ void GameMenu::refreshScreen(ListMenu &listMenu){
 			fsImage.cloneSurface(menuImages[FS_IMAGES[selectedFsImage]].getImg(), path, overlay->format);
 		}
 		fsImage.printImage(overlay);
-	} else if (listMenu.getNumGames() > (std::size_t)listMenu.curPos){
+	} else if (!emu.generalConfig){
 		//Drawing the rest of list and images
-        auto game = listMenu.filteredGames.at(listMenu.curPos);
-		if (!game->longFileName.empty()){
-            if (listMenu.layout == LAYBOXES) {
-				//Draw the title. It can be an image or a text
-				drawTitle(listMenu, fontBig);
-				//Draw a status bar with the time, connection status and mouse availability 
-				drawStatusBar(listMenu);
-				//Draw the scrapping process text
-				showScrapProcess(listMenu);
-				//Horizontal separation line
-				fastline(this->overlay, listMenu.marginX, listMenu.marginY - 1 , overlay->w - listMenu.marginX, listMenu.marginY - 1, menuBars);
-				//Vertical separation line
-                fastline(this->overlay, sepVertX, listMenu.marginY , sepVertX, listMenu.getH() + listMenu.marginY - 1, menuBars);
-				//Drawing all the menu entries
-                listMenu.draw(this->overlay, getEmuStatus() != EMU_MENU_FILTER);
+        if (listMenu.layout == LAYBOXES) {
+			//Draw the title. It can be an image or a text
+			drawTitle(listMenu, fontBig);
+			//Draw a status bar with the time, connection status and mouse availability 
+			drawStatusBar(listMenu);
+			//Draw the scrapping process text
+			showScrapProcess(listMenu);
+			//Horizontal separation line
+			fastline(this->overlay, listMenu.marginX, listMenu.marginY - 1 , overlay->w - listMenu.marginX, listMenu.marginY - 1, menuBars);
+			//Vertical separation line
+            fastline(this->overlay, sepVertX, listMenu.marginY , sepVertX, listMenu.getH() + listMenu.marginY - 1, menuBars);
+			//Drawing all the menu entries
+            listMenu.draw(this->overlay, getEmuStatus() != EMU_MENU_FILTER);
 
-				if (getEmuStatus() == EMU_MENU_FILTER){
-					drawFilters(listMenu);
-				} else {
-					drawSelectedGameAssets(listMenu, game);
-				}
+			if (getEmuStatus() == EMU_MENU_FILTER){
+				drawFilters(listMenu);
+			} else {
+				drawSelectedGameAssets(listMenu, game);
+			}
 
-				if (listMenu.showBottomInfo){
-					const int posYBottom = listMenu.getY() + listMenu.getH();
-					fastline(this->overlay, 0, posYBottom , overlay->w - 1, posYBottom, menuBars);
-					SDL_Rect rect = {0, posYBottom + 1, overlay->w, overlay->h - posYBottom};
-					drawInfoButtons(rect);
-				}
+			if (listMenu.showBottomInfo){
+				const int posYBottom = listMenu.getY() + listMenu.getH();
+				fastline(this->overlay, 0, posYBottom , overlay->w - 1, posYBottom, menuBars);
+				SDL_Rect rect = {0, posYBottom + 1, overlay->w, overlay->h - posYBottom};
+				drawInfoButtons(rect);
+			}
 
-            } else if (listMenu.layout == LAYSIMPLE) {
-                if (listMenu.updateAssets){
-                    //Snapshot picture
-                    menuImages[SNAPFS].loadImageFromGame(dirutil::getPathPrefix(emu.assets) + string(Constant::tempFileSep)
-                        + "snap" + string(Constant::tempFileSep), *game, ".png");
-                }
-                menuImages[SNAPFS].printImage(this->overlay);
-                //Draw the menu element after the image
-                Fonts::drawTextCent(overlay, fontBig, emu.name.c_str(), 
-					halfWidth, face_h_big < listMenu.marginY ? (listMenu.marginY - face_h_big) / 2 : 0 , 
-					true, false, textColor, 0);
-
-                fastline(this->overlay, listMenu.marginX, listMenu.marginY - 1, listMenu.getW(), listMenu.marginY - 1, textColor);
-                listMenu.draw(this->overlay);
-
-            } else if (listMenu.layout == LAYTEXT) {
-
-				Fonts::drawTextCent(overlay, fontBig, emu.name.c_str(), 
-					halfWidth, face_h_big < listMenu.marginY ? (listMenu.marginY - face_h_big) / 2 : 0 , 
-					true, false, textColor, 0);
-
-                fastline(this->overlay, listMenu.marginX, listMenu.marginY - 1, listMenu.getW(), listMenu.marginY - 1, textColor);
-                listMenu.draw(this->overlay);
+        } else if (listMenu.layout == LAYSIMPLE) {
+            if (listMenu.updateAssets && game != NULL){
+                //Snapshot picture
+                menuImages[SNAPFS].loadImageFromGame(dirutil::getPathPrefix(emu.assets) + string(Constant::tempFileSep)
+                    + "snap" + string(Constant::tempFileSep), *game, ".png");
             }
+            menuImages[SNAPFS].printImage(this->overlay);
+            //Draw the menu element after the image
+            Fonts::drawTextCent(overlay, fontBig, emu.name.c_str(), 
+				halfWidth, face_h_big < listMenu.marginY ? (listMenu.marginY - face_h_big) / 2 : 0 , 
+				true, false, textColor, 0);
+
+            fastline(this->overlay, listMenu.marginX, listMenu.marginY - 1, listMenu.getW(), listMenu.marginY - 1, textColor);
+            listMenu.draw(this->overlay);
+
+        } else if (listMenu.layout == LAYTEXT) {
+			Fonts::drawTextCent(overlay, fontBig, emu.name.c_str(), 
+				halfWidth, face_h_big < listMenu.marginY ? (listMenu.marginY - face_h_big) / 2 : 0 , 
+				true, false, textColor, 0);
+
+            fastline(this->overlay, listMenu.marginX, listMenu.marginY - 1, listMenu.getW(), listMenu.marginY - 1, textColor);
+            listMenu.draw(this->overlay);
         }
-	} else if (listMenu.getNumGames() == 0 && emu.generalConfig){
+	} else {
+		//Show the config menu by default if everything fails
 		configMenus->draw(overlay);
 		showScrapProcess(listMenu);
-    } else if (listMenu.getNumGames() == 0){
-		Fonts::drawTextCentTransparent(overlay, fontBig, emu.name.c_str(), 0, face_h_big < listMenu.marginY ? (listMenu.marginY - face_h_big) / 2 : 0 , 
-			true, false, textColor, 0);
-		showScrapProcess(listMenu);
-		fastline(this->overlay, listMenu.marginX, listMenu.marginY - 1 , overlay->w - listMenu.marginX, listMenu.marginY - 1, menuBars);
-
-		if (getEmuStatus() == EMU_MENU_FILTER){
-			fastline(this->overlay, sepVertX, listMenu.marginY , sepVertX, listMenu.getH() + listMenu.marginY - 1, menuBars);
-			drawFilters(listMenu);
-		} else {
-			Fonts::drawTextCent(overlay, fontsmall, "No roms found", 0, 0, true, true, textColor, 0);
-		}
-
-    } else {
-		Fonts::drawTextCent(overlay, fontsmall, "The configuration is not valid", 0, 0, true, true, textColor, 0);
-		Fonts::drawTextCent(overlay, fontsmall, "Press TAB to select the next entry or", 0, face_h_small + 3, true, true, textColor, 0);
-		Fonts::drawTextCent(overlay, fontsmall, "Press ESC to exit", 0, (face_h_small + 3) * 2, true, true, textColor, 0);
-    }
+    } 
 }
 
 void GameMenu::drawSelectedGameAssets(ListMenu &listMenu, GameFile *game){
+	if (game == NULL)
+		return;
+
 	const ConfigEmu emu = *cfgLoader->getCfgEmu();
 
 	if (listMenu.updateAssets){
 		const std::string assetsDir = dirutil::getPathPrefix(emu.assets) + std::string(Constant::tempFileSep);
 		// Labels inline (bajo lock para no chocar con createMenuImages)
-		if (game->gameData != NULL){
-			menuTextAreas[YEAR].loadString(LanguageManager::instance()->get("menu.filter.year") + ": " + Constant::TipoToStr(game->gameData->year));
-			menuTextAreas[MANUFACTURER].loadString(LanguageManager::instance()->get("menu.filter.manufacturer") + ": " + game->gameData->manufacturer);
-			menuTextAreas[SYSTEM].loadString(LanguageManager::instance()->get("menu.filter.system") + ": " + listMenu.extractSystem(game->gameData->sourcefile));
+		if (game->hasGameData){
+			menuTextAreas[YEAR].loadString(LanguageManager::instance()->get("menu.filter.year") + ": " + Constant::TipoToStr(game->gameData.year));
+			menuTextAreas[MANUFACTURER].loadString(LanguageManager::instance()->get("menu.filter.manufacturer") + ": " + game->gameData.manufacturer);
+			menuTextAreas[SYSTEM].loadString(LanguageManager::instance()->get("menu.filter.system") + ": " + listMenu.extractSystem(game->gameData.sourcefile));
 		} else {
 			menuTextAreas[YEAR].clear();
 			menuTextAreas[MANUFACTURER].clear();
 			menuTextAreas[SYSTEM].clear();
 		}
+		
+		if (emu.use_rom_file){
+			const std::string txtPlayTime = LanguageManager::instance()->get("menu.filter.playtime") + ": " + (game->playTimeSec > 0 ? Constant::formatPlayTimeHours(game->playTimeSec) : "-");
+			menuTextAreas[PLAYTIME].loadString(txtPlayTime);
+			if (game->hasGameData){
+				menuTextAreas[PLAYTIME].setX(this->overlay->w - Fonts::getSize(menuTextAreas[PLAYTIME].getFontType(), txtPlayTime) - menuTextAreas[PLAYTIME].marginX * 2);
+			} else {
+				menuTextAreas[PLAYTIME].setX(overlay->w / 2);
+			}
+		} else {
+			menuTextAreas[PLAYTIME].clear();
+		}
+		
 
 		const int synMaxW = menuTextAreas[SYNOPSIS].getW() - menuTextAreas[SYNOPSIS].marginX;
 		m_menuAssetLoader.submit(dirutil::getFileNameNoExt(game->longFileName),
@@ -429,14 +439,18 @@ void GameMenu::drawSelectedGameAssets(ListMenu &listMenu, GameFile *game){
 					
 	/* Textos estaticos (YEAR/MANUFACTURER/SYSTEM): solo lectura, sin lock */
 	menuTextAreas[YEAR].draw(this->overlay);
+	menuTextAreas[PLAYTIME].draw(this->overlay);
 	menuTextAreas[MANUFACTURER].draw(this->overlay);
 	menuTextAreas[SYSTEM].draw(this->overlay);
 
-	if (menuTextAreas[YEAR].isEmpty() && menuTextAreas[MANUFACTURER].isEmpty() && menuTextAreas[SYSTEM].isEmpty()){
+	if (menuTextAreas[YEAR].isEmpty() && menuTextAreas[MANUFACTURER].isEmpty() && menuTextAreas[SYSTEM].isEmpty() && menuTextAreas[PLAYTIME].isEmpty()){
 		menuTextAreas[SYNOPSIS].setY(this->overlay->h / 2 + face_h_big);
 		menuTextAreas[SYNOPSIS].setH(overlay->h - menuTextAreas[SYNOPSIS].getY());
 	} else if (!menuTextAreas[YEAR].isEmpty() && !menuTextAreas[MANUFACTURER].isEmpty() && !menuTextAreas[SYSTEM].isEmpty()){
 		menuTextAreas[SYNOPSIS].setY(menuTextAreas[SYSTEM].getY() + face_h_big * 2 + 2);
+		menuTextAreas[SYNOPSIS].setH(overlay->h - menuTextAreas[SYNOPSIS].getY());
+	} else if (!menuTextAreas[PLAYTIME].isEmpty()){
+		menuTextAreas[SYNOPSIS].setY(menuTextAreas[PLAYTIME].getY() + face_h_big * 2 + 2);
 		menuTextAreas[SYNOPSIS].setH(overlay->h - menuTextAreas[SYNOPSIS].getY());
 	}
 
@@ -971,6 +985,9 @@ CfgLoader * GameMenu::getCfgLoader(){
 }
 
 void GameMenu::drawFilters(ListMenu &listMenu){
+	if (configMenus->menuGameFilter == NULL)
+		return;
+
 	int x = menuTextAreas[SYNOPSIS].getX() + listMenu.marginX;
 	int y = menuImages[SNAP].getY();
 	int w = menuTextAreas[SYNOPSIS].getW() - 2*listMenu.marginX;
@@ -1015,13 +1032,15 @@ void GameMenu::drawFilters(ListMenu &listMenu){
 		JFY_TYPE justifyHelper(JFY_RIGHT, w - leftTxtDim);
 
 		if (opciones[i]->tipo == OPC_LISTA_REF){
-			OpcionListaRef* l = (OpcionListaRef*)opciones[i];
-			int num = (int)(*l->items).size();
+			OpcionListaRef* l = reinterpret_cast<OpcionListaRef*>(opciones[i]);
+			if (l == NULL) continue;
+
+			int size = (int)(*l->items).size();
 			int idx = *l->indice;
 
 			if (idx <= -1){
 				val = LanguageManager::instance()->get("menu.filter.all");
-			} else {
+			} else if (idx < size){
 				val = (*l->items).at(idx);
 				//Lamentablemente la informacion de los anyos de mame no esta bien especificada.
 				//revisar mameparser.h -> convertYear si se quiere saber como se clasifican los anyos con el simbolo ?
@@ -1034,11 +1053,15 @@ void GameMenu::drawFilters(ListMenu &listMenu){
 				} else if (val == "9999"){
 					val = LanguageManager::instance()->get("menu.filter.unknown");
 				}
+			} else {
+				val = "-";
 			}
 			SDL_Rect dimRight = Fonts::drawTextTransparent(overlay, fontbig, val.c_str(), x + leftTxtDim, y + i * (face_h_big + 3), lineTextColor, 0, justifyHelper);
 
 		} else if (opciones[i]->tipo == OPC_BOOLEANA){
-			OpcionBool* b = (OpcionBool*)opciones[i];
+			OpcionBool* b = reinterpret_cast<OpcionBool*>(opciones[i]);
+			if (b == NULL) continue;
+
 			bool enabled = *b->valor;
 			// 2. Dibujar el fondo del switch
 			const int sw_x = x + leftTxtDim + justifyHelper.getJustification(sw_w);
@@ -1127,64 +1150,56 @@ void GameMenu::showMessage(string msg){
  * 
  */
 void GameMenu::loadEmuCfg(ListMenu &menuData){
-    TTF_Font *fontsmall = Fonts::getFont(Fonts::FONTSMALL);
+	dirutil dir;
+	TTF_Font *fontsmall = Fonts::getFont(Fonts::FONTSMALL);
 	const int& cblack = Constant::colors[clBlack].color;
 	const SDL_Color& white = Constant::colors[clWhite].sdlColor;
+	const ConfigEmu *emu = cfgLoader->getCfgEmu();
+	const string mapfilepath = dirutil::getPathPrefix(emu->assets + Constant::getFileSep() + emu->map_file);
+	const std::string relativePath = menuData.listDir.getRelativePath();
+	std::string dirToScan = dirutil::getPathPrefix(emu->rom_directory, CfgLoader::configMain[cfg::roms_path].valueStr);
+	if (!relativePath.empty()){
+		dirToScan.append(Constant::getFileSep() + relativePath);
+	}
+    vector<unique_ptr<FileProps>> files;
+	string extFilter = " " + emu->rom_extension;
+	extFilter = Constant::replaceAll(extFilter, " ", ".");
 
     if (cfgLoader->emulators.size() == 0){
-        SDL_FillRect(overlay, NULL, cblack);
-        string msg = "There are no emulators configured. Exiting..."; 
-		Fonts::drawTextCent(overlay, fontsmall, msg.c_str(), 0, 0, true, true,  white, -1);
-		Fonts::drawTextCent(overlay, fontsmall, "Press a key to continue", 0, face_h_small + 3, true, true, white, -1);
-		salviaFlip(gameScreen);
-        SDL_Delay(3000);
 		return;
     }
 
-	if (cfgLoader->emulators.size() <= (std::size_t)cfgLoader->emuCfgPos){
+	if ((std::size_t)cfgLoader->emuCfgPos >= cfgLoader->emulators.size()){
         cfgLoader->emuCfgPos = 0;
     } 
 
-    dirutil dir;
-	ConfigEmu *emu = cfgLoader->getCfgEmu();
-    string mapfilepath = Constant::getAppDir()
-            + string(Constant::tempFileSep) + "config" + string(Constant::tempFileSep) + emu->map_file;
-    
-    if (emu->use_rom_file && !emu->map_file.empty() && dir.fileExists(mapfilepath.c_str())){
-        menuData.mapFileToList(mapfilepath);
+    if (emu->use_rom_file && !emu->map_file.empty() && dirutil::fileExists(mapfilepath.c_str())){
+        menuData.mapFileToList(*emu);
     } else if (!emu->rom_directory.empty()){
-		mapfilepath = dirutil::getPathPrefix(emu->rom_directory, CfgLoader::configMain[cfg::roms_path].valueStr);
-		std::string relativePath = menuData.listDir.getRelativePath();
-		if (!relativePath.empty()){
-			mapfilepath.append(Constant::getFileSep() + relativePath);
-			menuData.resizeMarginTop(face_h_big, overlay->h);
-		}
-
-		LOG_DEBUG("Listing directory: %s", mapfilepath.c_str());
-        vector<unique_ptr<FileProps>> files;
-		string extFilter = " " + emu->rom_extension;
-        extFilter = Constant::replaceAll(extFilter, " ", ".");
-
-		if (emu->menu_directory_recursive){
-			dir.listFilesRecursive(mapfilepath.c_str(), files, extFilter, "", false, false, false);
+		//Continuamos para escanear el sistema de ficheros y crear la base de datos si aplica
+		LOG_DEBUG("Listing directory: %s", dirToScan.c_str());
+		if (emu->menu_directory_recursive || emu->use_rom_file){
+			dir.listFilesRecursive(dirToScan.c_str(), files, extFilter, "", true, false, false);
 		} else {
-			dir.listFiles(mapfilepath.c_str(), files, extFilter, "", emu->menu_show_directories, false, false);
+			dir.listFiles(dirToScan.c_str(), files, extFilter, "", emu->menu_show_directories, false, false);
 		}
-		
         menuData.filesToList(files, *emu);
         files.clear();
     } else {
 		menuData.clear();
 	}
 
-	//Se inician los menus de los filtros
-	configMenus->iniciarFiltros(menuData.gameDataFields);
+	loadResources(menuData);
+}
+
+void GameMenu::loadResources(ListMenu &menuData){
+	const ConfigEmu *emu = cfgLoader->getCfgEmu();
 
 	//Se cargan las imagenes
-	const std::string assetsDir = getAssetsDir(emu);
-	const std::string packetAssetsFile = dir.getPathPrefix(assetsDir + Constant::getFileSep() + SCRAPPING_DAT);
+	const std::string assetsDir = getAssetsDir(*emu);
+	const std::string packetAssetsFile = dirutil::getPathPrefix(assetsDir + Constant::getFileSep() + SCRAPPING_DAT);
 
-	if (dir.fileExists(packetAssetsFile.c_str())){
+	if (dirutil::fileExists(packetAssetsFile.c_str())){
 		filePackage.Load(packetAssetsFile.c_str());
 	} 
 	//else {
@@ -1192,11 +1207,15 @@ void GameMenu::loadEmuCfg(ListMenu &menuData){
 	//	LOG_DEBUG("Creating assets in %s\n", emu->assets.c_str());
 	//}
 	loadBgImageAndTitleEmu();	
+
+	//Resize the menus if we are showing the navigation bar
+	bool showNavBar = !menuData.listZipped.pathInZip.empty() || !menuData.listZipped.file.empty() || !menuData.listDir.getRelativePath().empty();
+	menuData.resizeMarginTop(showNavBar ? face_h_big : 0, overlay->h);
 }
 
 void GameMenu::loadBgImageAndTitleEmu(){
 	ConfigEmu *emu = cfgLoader->getCfgEmu();
-	const std::string assetsDir = getAssetsDir(emu);
+	const std::string assetsDir = getAssetsDir(*emu);
 	dirutil dir;
 
 	//Se carga la imagen del emulador que va en el titulo
@@ -1212,8 +1231,8 @@ void GameMenu::loadBgImageAndTitleEmu(){
 	loadBgImage();
 }
 
-string GameMenu::getAssetsDir(ConfigEmu *emu){
-	return emu->title_bkg_assets.empty() ? emu->assets : emu->title_bkg_assets;
+string GameMenu::getAssetsDir(const ConfigEmu &emu){
+	return emu.title_bkg_assets.empty() ? emu.assets : emu.title_bkg_assets;
 }
 
 /**
@@ -1334,7 +1353,7 @@ FILE_STATUS GameMenu::listableZip(ListMenu &listMenu, FILE_NAVIGATION nav){
 		if (selectedListableZip){
 			if (!emu.menu_directory_recursive){
 				listMenu.listZipped.dir = emu.use_rom_directory ? dirutil::getPathPrefix(emu.rom_directory, CfgLoader::configMain[cfg::roms_path].valueStr) + string(Constant::tempFileSep) : "";
-				listMenu.listZipped.file = emu.use_extension ? romFile : dir.getFileNameNoExt(romFile);
+				listMenu.listZipped.file = emu.use_extension ? dir.getFileName(romFile) : dir.getFileNameNoExt(romFile);
 			} else {
 				listMenu.listZipped.dir = emu.use_rom_directory ? dir.getFolder(romFile) + Constant::getFileSep() : "";
 				listMenu.listZipped.file = emu.use_extension ? dir.getFileName(romFile) : dir.getFileNameNoExt(romFile);
@@ -1345,10 +1364,10 @@ FILE_STATUS GameMenu::listableZip(ListMenu &listMenu, FILE_NAVIGATION nav){
 		// Abrir el ZIP
 		ZipBrowser zb;
 		if (!zb.Open(romzip)){
-			LOG_ERROR("Error: no se pudo abrir el fichero: %s", romzip.c_str());
+			LOG_ERROR("Error: Zip file could not be opened: %s", romzip.c_str());
 			return ret;
 		}
-		LOG_DEBUG("Fichero abierto correctamente: %s", romzip.c_str());
+		LOG_DEBUG("Zip file opened: %s", romzip.c_str());
 		
 		std::string internalPath = listMenu.listZipped.getInternalDir();
 		if (!selectedListableZip && nav == FS_ZIP_CD){
@@ -1364,8 +1383,8 @@ FILE_STATUS GameMenu::listableZip(ListMenu &listMenu, FILE_NAVIGATION nav){
 				listMenu.clear();
 				listMenu.zippedToList(Constant::strToTipo<int>(emu.system));
 				//Solo actualizamos el path interno si es un directorio
-				if (nav == FS_ZIP_CD && (selectedListableZip || !romFile.empty())){
-					listMenu.listZipped.cd(romFileName[0] != '@' ? romFileName : "");
+				if (nav == FS_ZIP_CD && romFileName[0] != '@' && (selectedListableZip || !romFile.empty())){
+					listMenu.listZipped.cd(romFileName);
 				}
 			}
 			ret = FS_ZIP_NAVIGATION;
@@ -1391,22 +1410,17 @@ FILE_STATUS GameMenu::listableZip(ListMenu &listMenu, FILE_NAVIGATION nav){
 			if (ret != FS_ZIP_FILE_EXTRACTED){
 				//Extract the file generating an md5 hash of the full filename path "\1 US - Q-Z\Sonic The Hedgehog 3 (USA).md"
 				LOG_ERROR("Error extracting %s Trying to generate an md5 hash...", extractionPath.c_str());
-				extractionPath = Constant::getTmpDir() + Constant::getFileSep() + GetMD5(internalPath) + dir.getExtension(internalPath);
+				extractionPath = Constant::getTmpDir() + Constant::getFileSep() + Constant::GetMD5(internalPath) + dir.getExtension(internalPath);
 				ret = extractFileFromZip(internalPath, extractionPath, zb, listMenu);
 			}
 			
 			if (ret != FS_ZIP_FILE_EXTRACTED){
-				//We give up
 				LOG_ERROR("Unable to extract file");
 			}
 		} 
 		zb.Close();
 	}
-
-	if (ret != FS_NOZIP_TO_LIST){
-		//Cambiamos el tamanyo del listado para poder mostrar la ruta relativa de directorios
-		listMenu.resizeMarginTop(face_h_big, overlay->h);
-	}
+	loadResources(listMenu);
 	return ret;
 }
 
@@ -1415,71 +1429,58 @@ FILE_STATUS GameMenu::listableDir(ListMenu &listMenu, FILE_NAVIGATION nav){
 	ConfigEmu emu = *cfgLoader->getCfgEmu();
 	FILE_STATUS ret = FS_DIR_EMPTY;
 	string romFile;
-
-	if (listMenu.curPos >= 0 && listMenu.curPos < (int)listMenu.filteredGames.size()){
-		auto game = listMenu.filteredGames.at(listMenu.curPos);
-		romFile = game->longFileName;
-	}
-	
-	listMenu.listDir.dir = emu.use_rom_directory ? dirutil::getPathPrefix(emu.rom_directory, CfgLoader::configMain[cfg::roms_path].valueStr) + string(Constant::tempFileSep) : "";
-	
 	std::string fileSelected;
 	std::string rompath;
 
-	if (nav == FS_DIR_CD){
-		fileSelected = emu.use_extension ? romFile : dir.getFileNameNoExt(romFile);
-		rompath = listMenu.listDir.dir;
-		std::string relativePath = listMenu.listDir.getRelativePath();
-		if (!relativePath.empty()){
-			rompath.append(relativePath + Constant::getFileSep());
-		}
-		rompath.append(fileSelected);
-	} else if (nav == FS_DIR_BACK){
-		rompath = listMenu.listDir.dir + listMenu.listDir.getRelativePath();
+	//Cargamos el directorio base del core
+	listMenu.listDir.dir = emu.use_rom_directory ? dirutil::getPathPrefix(emu.rom_directory, CfgLoader::configMain[cfg::roms_path].valueStr) : "";
+
+	//Obtenemos el nombre del fichero o directorio a cargar
+	if (listMenu.curPos >= 0 && (std::size_t)listMenu.curPos < listMenu.filteredGames.size()){
+		auto game = listMenu.filteredGames.at(listMenu.curPos);
+		romFile = game->longFileName;
 	}
-	LOG_DEBUG("rompath: %s", rompath.c_str());
+
+	if (nav == FS_DIR_CD){
+		if (!emu.use_rom_file){
+			if (!emu.menu_directory_recursive){
+				string tmpPath = dir.getPathPrefix(listMenu.listDir.getRelativePath(), listMenu.listDir.dir);
+				romFile = dir.getPathPrefix(romFile, tmpPath);
+			}
+		}
+
+		if (dir.isDir(romFile.c_str())){
+			listMenu.listDir.addRelativePath(dir.getLastFolderOrFilename(romFile));
+		} else if (!emu.menu_directory_recursive){
+			fileSelected = emu.use_extension ? dir.getFileName(romFile) : dir.getFileNameNoExt(romFile);
+		} else {
+			fileSelected = romFile;
+		}
+	}
+
+	rompath = dir.getPathPrefix(listMenu.listDir.getRelativePath(), listMenu.listDir.dir);
+	LOG_DEBUG("dir: %s, file: %s", rompath.c_str(), fileSelected.c_str());
 	
-	if (dir.isDir(rompath.c_str())){
-		vector<unique_ptr<FileProps>> files;
-		ConfigEmu *emu = cfgLoader->getCfgEmu();
-		string extFilter = " " + emu->rom_extension;
-		extFilter = Constant::replaceAll(extFilter, " ", ".");
-		dir.listFiles(rompath.c_str(), files, extFilter, "", emu->menu_show_directories, false, false);
-		listMenu.filesToList(files, *emu);
-		if (nav == FS_DIR_CD){
-			listMenu.listDir.addRelativePath(fileSelected);
+	if (fileSelected.empty() && dir.isDir(rompath.c_str())){
+		if (emu.use_rom_file){
+			//Obteniendo los resultados filtrados de la base de datos
+			listMenu.applyDbFilter(emu);
+			listMenu.resetIndexPos();
+		} else if (!emu.menu_directory_recursive) {
+			//Obteniendo los resultados del propio filesystem
+			vector<unique_ptr<FileProps>> files;
+			string extFilter = " " + emu.rom_extension;
+			extFilter = Constant::replaceAll(extFilter, " ", ".");
+			dir.listFiles(rompath.c_str(), files, extFilter, "", emu.menu_show_directories, false, false);
+			listMenu.filesToList(files, emu);
 		}
 		ret = FS_DIR_NAVIGATION;
 	} else {
 		listMenu.listDir.file = fileSelected;
 		ret = FS_DIR_ISFILE;
 	}
-
-	if (ret == FS_DIR_NAVIGATION){
-		//Cambiamos el tamanyo del listado para poder mostrar la ruta relativa de directorios
-		listMenu.resizeMarginTop(face_h_big, overlay->h);
-	}
+	loadResources(listMenu);
 	return ret;
-}
-
-std::string GameMenu::GetMD5(const std::string& input)
-{
-    md5_state_t state;
-    md5_byte_t  digest[16];   // 128 bits = 16 bytes
-
-    md5_init(&state);
-    md5_append(&state,
-               reinterpret_cast<const md5_byte_t*>(input.c_str()),
-               (int)input.size());
-    md5_finish(&state, digest);
-
-    // Convertir los 16 bytes a cadena hexadecimal (32 caracteres)
-    char hex[33];
-    for (int i = 0; i < 16; ++i)
-        sprintf_s(hex + i*2, 3, "%02x", digest[i]);   // sprintf_s para VS2010
-    hex[32] = '\0';
-
-    return std::string(hex);
 }
 
 /**
@@ -1498,46 +1499,6 @@ FILE_STATUS GameMenu::extractFileFromZip(const std::string& internalPath, const 
 		return FS_ZIP_EXTRACT_ERROR;
 	}
 }
-
-
-/**
- * 
- */
-int GameMenu::saveGameMenuPos(ListMenu &menuData){
-    FILE* outfile;
-    string filepath = Constant::getAppDir() + Constant::getFileSep() + MENUTMP;
-    int ret = 0;
-    // open file for writing
-    outfile = fopen(filepath.c_str(), "wb");
-    if (outfile == NULL) {
-        LOG_ERROR("Error Writing to File: %s", filepath.c_str());
-        return 1;
-    }
-
-    struct ListStatus input1(cfgLoader->emuCfgPos, menuData.iniPos, menuData.endPos, 
-		menuData.curPos, menuData.maxLines, menuData.layout, menuData.animateBkg, 
-		menuData.gameDataFields.posManufacturer, menuData.gameDataFields.posSystem, 
-		menuData.gameDataFields.posYear, menuData.gameDataFields.onlyParents);
-
-	//Guardando los datos si se ha seleccionado un fichero zip
-	strcpy_s(input1.zipname, sizeof(input1.zipname), (menuData.listZipped.dir + Constant::getFileSep() + menuData.listZipped.file).c_str());
-	strcpy_s(input1.zippedPath, sizeof(input1.zippedPath), menuData.listZipped.getInternalDir().c_str());
-	//Guardando los datos cuando se selecciona un directorio relativo al directorio de roms del emulador
-	strcpy_s(input1.relativePath, sizeof(input1.relativePath), menuData.listDir.getRelativePath().c_str());
-
-    int flag = 0;
-    flag = fwrite(&input1, sizeof(struct ListStatus), 1, outfile);
-
-    if (flag) {
-        LOG_DEBUG("Contents of the structure written successfully");
-    } else {
-        LOG_ERROR("Error Writing to File: %s", filepath.c_str());
-        ret = 1;
-    }
-    fclose(outfile);
-    return ret;
-}
-
 
 bool GameMenu::updateFps(){
 	bool shouldUpdateFps = false;
@@ -1640,7 +1601,7 @@ bool GameMenu::updateFps(){
 	return shouldUpdateFps;
 }
 
-void GameMenu::processFrontendEvents(HOTKEYS_LIST hotkey){
+void GameMenu::processFrontendEvents(HOTKEYS_LIST hotkey, ListMenu &listMenu){
 
 	//Actions to be processed or post-processed from a thread
 	//First, check if the save should be made effective
@@ -1680,7 +1641,7 @@ void GameMenu::processFrontendEvents(HOTKEYS_LIST hotkey){
 	showProgressMessage(guardando, progresoGuardado, 3000);
 
 	// Procesamos hotkeys
-	processHotkeys(hotkey);
+	processHotkeys(hotkey, listMenu);
 }
 
 void GameMenu::processFrontendEventsAfter(){
@@ -1705,7 +1666,7 @@ void GameMenu::processKeyUp(){
 /**
 * Procesamos las hotkeys mientras el juego esta corriendo
 */
-void GameMenu::processHotkeys(HOTKEYS_LIST hotkey){
+void GameMenu::processHotkeys(HOTKEYS_LIST hotkey, ListMenu &listMenu){
 	if (getEmuStatus() != EMU_STARTED) return;
 
 	#ifndef SALVIA_GPU_VIDEO
@@ -1821,9 +1782,10 @@ void GameMenu::processHotkeys(HOTKEYS_LIST hotkey){
 			}
 			bg_screenshot = clonarPantalla(gameScreen, 180);
 			fillOverlay(clBackground);
-			//fillOverlay(clBlack);
-			//clearOverlay();
 			setEmuStatus(EMU_MENU);
+
+			if (listMenu.curPos >= 0 && listMenu.curPos < (int)listMenu.filteredGames.size())
+					listMenu.updateGameTime(*cfgLoader->getCfgEmu(), listMenu.filteredGames[listMenu.curPos]->longFileName);
 			break;
 		case HK_VIEW_MENU:
 			if (!Achievements::instance()->canPause()){
@@ -1852,6 +1814,10 @@ void GameMenu::processHotkeys(HOTKEYS_LIST hotkey){
 						configMenus->poblarPartidasGuardadas(getCfgLoader(), romPaths.rompath);
 					}
 				}
+		
+				if (listMenu.curPos >= 0 && listMenu.curPos < (int)listMenu.filteredGames.size())
+					listMenu.updateGameTime(*cfgLoader->getCfgEmu(), listMenu.filteredGames[listMenu.curPos]->longFileName);
+
 			}
 			break;
 		case HK_ONSCREEN_KEYB:
@@ -2983,7 +2949,7 @@ void GameMenu::drawKeyboard(TTF_Font* font, t_keyboard& keyb){
 bool GameMenu::loadBgImage(){
 	const dirutil dir;
 	const ANIM_BACKGROUNDS bgType = static_cast<ANIM_BACKGROUNDS>(this->cfgLoader->configMain[cfg::animBG].valueInt);
-	const std::string image = dir.getPathPrefix(getAssetsDir(cfgLoader->getCfgEmu()) + Constant::getFileSep() + BG_FILENAME) + ".jpg";
+	const std::string image = dir.getPathPrefix(getAssetsDir(*cfgLoader->getCfgEmu()) + Constant::getFileSep() + BG_FILENAME) + ".jpg";
 
 	bool found = dir.fileExists(image.c_str());
 	if (bgType == BG_IMAGE && found){

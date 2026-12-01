@@ -119,7 +119,7 @@ void ListMenu::setLayout(int layout, int screenw, int screenh){
     }
 }
 
-void ListMenu::applyFilter() {
+void ListMenu::applyFilter(const ConfigEmu &emu) {
     filteredGames.clear();
 
 	bool hasMameData = !mameDatabase.empty();
@@ -136,26 +136,28 @@ void ListMenu::applyFilter() {
 
     for (auto it = listGames.cbegin(); it != listGames.cend(); ++it) {
         const auto& game = *it;
-        bool include = true;
+		//Si la recursividad esta activada, no debemos mostrar directorios
+        bool include = !(game->fileType == FT_DIR && emu.menu_directory_recursive);
 
-        if (game->gameData == NULL) {
-            include = gameDataFields.shouldInclude();
+        if (!game->hasGameData) {
+            include = include && gameDataFields.shouldInclude();
         } else {
-            include = gameDataFields.filterManufacturer(game->gameData->manufacturer) &&
-					  gameDataFields.filterYear(Constant::TipoToStr(game->gameData->year)) &&
-                      gameDataFields.filterSystem(game->gameData->sourcefile) && 
-					  gameDataFields.filterParent(!game->gameData->isClone());
+            include = include && gameDataFields.filterManufacturer(game->gameData.manufacturer) &&
+					  gameDataFields.filterYear(Constant::TipoToStr(game->gameData.year)) &&
+                      gameDataFields.filterSystem(game->gameData.sourcefile) && 
+					  gameDataFields.filterParent(!game->gameData.isClone()) &&
+					  gameDataFields.filterFavorite(game->isFavorite);
         }
 
         if (include) {
 			filteredGames.push_back(game.get());
-			if (hasMameData && game->gameData != NULL) {
+			if (hasMameData && game->hasGameData) {
 				if (gameDataFields.posManufacturer == -1)
-					gameDataFields.manufacturers.push_back(game->gameData->manufacturer);
+					gameDataFields.manufacturers.push_back(game->gameData.manufacturer);
 				if (gameDataFields.posYear == -1)
-					gameDataFields.years.push_back(Constant::TipoToStr(game->gameData->year));
+					gameDataFields.years.push_back(Constant::TipoToStr(game->gameData.year));
 				if (gameDataFields.posSystem == -1) {
-					std::string system = extractSystem(game->gameData->sourcefile);
+					std::string system = extractSystem(game->gameData.sourcefile);
 					if (!system.empty())
 						gameDataFields.systems.push_back(system);
 				}
@@ -177,11 +179,38 @@ void ListMenu::resetFilter() {
 	resetIndexPos();
 }
 
-void ListMenu::checkFilter(){
+void ListMenu::updateDbFilters(){
+	this->gamesDbFilter.onlyParents = this->gameDataFields.onlyParents;
+	this->gamesDbFilter.onlyFavorites  = this->gameDataFields.onlyFavorites;
+
+	if (gameDataFields.posManufacturer >= 0 && !this->gameDataFields.manufacturers.empty() && gameDataFields.posManufacturer < (int)this->gameDataFields.manufacturers.size())
+		this->gamesDbFilter.manufacturer = this->gameDataFields.manufacturers[this->gameDataFields.posManufacturer];
+	else 
+		this->gamesDbFilter.manufacturer = "";
+			
+	if (gameDataFields.posYear >= 0 && !this->gameDataFields.years.empty() && gameDataFields.posYear < (int)this->gameDataFields.years.size())
+		this->gamesDbFilter.year = Constant::strToTipo<int>(this->gameDataFields.years[this->gameDataFields.posYear]);
+	else 
+		this->gamesDbFilter.year = 0;
+			
+	if (gameDataFields.posSystem >= 0 && !this->gameDataFields.systems.empty() && gameDataFields.posSystem < (int)this->gameDataFields.systems.size())
+		this->gamesDbFilter.sourcefile = extractSystem(this->gameDataFields.systems[this->gameDataFields.posSystem]);
+	else 
+		this->gamesDbFilter.sourcefile = "";
+}
+
+void ListMenu::checkFilter(const ConfigEmu *emu){
 	if (gameDataFields.filterChanged()){
 		LOG_DEBUG("Filter changed. Aplying...");
-		applyFilter();
-		resetIndexPos();
+
+		if (emu->use_rom_file && !emu->map_file.empty()){
+			updateDbFilters();
+			mapFileToList(*emu);
+		} else {
+			applyFilter(*emu);
+			resetIndexPos();
+		}
+
 		LOG_DEBUG("Filter aplied");
 	}
 }
@@ -241,7 +270,7 @@ void ListMenu::draw(SDL_Surface *video_page, bool haveFocus){
 
     // Si cambio la seleccion: invalida la cache del elemento anterior y del nuevo
     if (prevCurPos != -1 && prevCurPos != this->curPos) {
-		if ((int)filteredGames.size() > prevCurPos){
+		if (!filteredGames.empty() && prevCurPos < (int)filteredGames.size()){
 			auto& prevGame = filteredGames[prevCurPos];
 			SDL_FreeSurface(prevGame->cache);
 			prevGame->cache = NULL;
@@ -249,7 +278,7 @@ void ListMenu::draw(SDL_Surface *video_page, bool haveFocus){
 			prevCurPos = -1;
 		}
         
-		if ((int)filteredGames.size() > this->curPos){
+		if (!filteredGames.empty() && this->curPos < (int)filteredGames.size()){
 			auto& curGame = filteredGames[this->curPos];
 			SDL_FreeSurface(curGame->cache);
 			curGame->cache = NULL;
@@ -271,7 +300,7 @@ void ListMenu::draw(SDL_Surface *video_page, bool haveFocus){
 		if (prevIniPos != -1) {
 			for (int i = prevIniPos; i < prevEndPos; i++) {
 				if (i < this->iniPos || i >= this->endPos) {
-					if (i < (int)filteredGames.size()) {
+					if (!filteredGames.empty() && i < (int)filteredGames.size()) {
 						//LOG_DEBUG("liberando cache %s", filteredGames[i]->shortFileName.c_str());
 						SDL_FreeSurface(filteredGames[i]->cache);
 						filteredGames[i]->cache = NULL;
@@ -287,10 +316,10 @@ void ListMenu::draw(SDL_Surface *video_page, bool haveFocus){
 	drawNavBar(video_page, colorTextNotSel, fontMenu, face_h_big);
 
 	//Dibujamos el texto
-    for (int i=this->iniPos; i < this->endPos; i++){
+	for (int i=this->iniPos; i < this->endPos && (std::size_t)i < filteredGames.size(); i++){
         auto& game = filteredGames.at(i);
         const int screenPos = i - this->iniPos;
-        const int fontHeightRect = screenPos * face_h_big;
+        const int fontHeightRect = screenPos * face_h_big; //Add the height of the navigation bar
         SDL_Rect dstRectIcon = {this->getX() + marginX, this->getY() + fontHeightRect + 2, 0, 0};
         SDL_Rect dstRectWithMargin = {dstRectIcon.x + marginTextIcon, dstRectIcon.y - 2, 0, 0};
 		const string line = game->gameTitle.empty() ? game->longFileName : game->gameTitle;
@@ -382,7 +411,7 @@ void ListMenu::drawNavBar(SDL_Surface *video_page, const SDL_Color& txtColor,
         return;
     }
 
-	SDL_Rect rectNavPath = {this->getX(), this->marginY, this->getW() - 1, face_h};
+	SDL_Rect rectNavPath = {this->getX() + this->marginX, this->marginY, this->getW() - this->marginX - 1, face_h};
 	
 	// --- 3. Regenerar superficie de texto si cambió ---
     if (txtNav != lastTxtNav) {
@@ -427,14 +456,23 @@ void ListMenu::drawNavBar(SDL_Surface *video_page, const SDL_Color& txtColor,
 void ListMenu::drawIconListElem(SDL_Surface *video_page, GameFile *game, SDL_Rect& dstRectIcon) {
 	SDL_Surface *icon = NULL;
 
-	// 1. Intentar obtener el icono de cartucho si aplica
-	const unsigned int posCart = getCartForSystem(game->systemid);
+	if (game->isFavorite || game->fileType != FT_CARTRIDGE){
+		dstRectIcon.x -= 7;
+		dstRectIcon.y -= 7;
+	}
+
+	if (game->isFavorite && Icons::getInstance().drawIcon(video_page, &dstRectIcon, ico_favorite))
+		return; // Si se dibuja el favorito, terminamos aqui
+
+	
 	if (game->fileType == FT_CARTRIDGE) {
+		// Intentar obtener el icono de cartucho si aplica
+		const unsigned int posCart = getCartForSystem(game->systemid);
 		if (Icons::getInstance().drawIconCart(video_page, &dstRectIcon, posCart))
 			return; // Si se dibuja el cartucho, terminamos aqui
 	}
 
-	// 2. Si no es cartucho (o no tenia imagen), determinar el tipo de icono generico
+	// Si no es cartucho (o no tenia imagen), determinar el tipo de icono generico
 	enumIco ico = page_white;
 	if (game->fileType == FT_DIR) {
 		ico = folder;
@@ -442,9 +480,7 @@ void ListMenu::drawIconListElem(SDL_Surface *video_page, GameFile *game, SDL_Rec
 		ico = page_white_zip;
 	}
 
-	// 3. Obtener y dibujar el icono generico aplicando el desplazamiento
-	dstRectIcon.x -= 7;
-	dstRectIcon.y -= 7;
+	// Obtener y dibujar el icono generico
     Icons::getInstance().drawIcon(video_page, &dstRectIcon, ico);
 }
 
@@ -524,38 +560,119 @@ int ListMenu::getCartForSystem(int systemid){
 	}
 }
 
+bool ListMenu::switchDbFavorite(const ConfigEmu &emu, const std::string &fullRomName){
+	dirutil dir;
+	bool ret = false;
+	string dbpath = dir.getPathPrefix(emu.assets + Constant::getFileSep() + emu.map_file);
+	RomDatabase db;
+
+	if (db.open(dbpath)) {
+		std::unique_ptr<GameFile> game = db.getGameByFileName(fullRomName);
+		if (game.get() != NULL) {
+			db.beginTransaction();
+			db.setFavorite(fullRomName, !game->isFavorite);
+			db.commitTransaction();	
+			ret = !game->isFavorite;
+		}
+		db.close();
+	}
+	return ret;
+}
+
+bool ListMenu::updateGameTime(const ConfigEmu &emu, const std::string &fullRomName){
+	dirutil dir;
+	bool ret = false;
+	string dbpath = dir.getPathPrefix(emu.assets + Constant::getFileSep() + emu.map_file);
+	RomDatabase db;
+
+	if (this->curPos >= 0 && this->curPos < (int)this->filteredGames.size()){
+		if (emu.use_rom_file && db.open(dbpath)){
+			auto& gameFiltered = this->filteredGames[this->curPos];
+			uint32_t seconds = (SDL_GetTicks() - gameFiltered->startPlaying) / 1000;
+			gameFiltered->playTimeSec += seconds;
+			db.beginTransaction();
+			db.addPlayTime(fullRomName, seconds);
+			db.commitTransaction();	
+			ret = true;
+			db.close();
+		}
+	}
+	return ret;
+}
+
 /**
 *
 */
-void ListMenu::mapFileToList(string filepath) {
-    dirutil dir;
-        fstream fileRomList;
-        fileRomList.open(filepath, ios::in);
+void ListMenu::mapFileToList(const ConfigEmu &emu) {
+	RomDatabase db;
+	//Determinar el sistema
+    vector<string> v = Constant::splitChar(emu.system, '_');
+    int system = (v.size() > 0) ? Constant::strToTipo<int>(v.at(0)) : 0;
+	dirutil dir;
+	string filepath = dir.getPathPrefix(emu.assets + Constant::getFileSep() + emu.map_file);
+	this->clear();
 
-        if (fileRomList.is_open()){
-            this->clear();
-            string uri;
-            string filelong;
-            while(getline(fileRomList, uri)){
-                if (uri.length() > 1){
-                    GameFile gameFile;
-					/**TODO: Esto viene del frontend de msdos, en el que no podian haber espacios en la ruta
-					* En el fichero .map, tenemos la ruta y la descripcion del juego separadas por un espacio,
-					* con lo que necesitamos buscar ese espacio para distinguirlos. Esto es incorrecto ahora 
-					* mismo en xbox360, windows, etc.
-					*/
-                    std::size_t found = uri.find_first_of(" ");
-                    if (found != string::npos){
-                        gameFile.longFileName = uri.substr(0, found);
-                        gameFile.gameTitle = Constant::Trim(Constant::replaceAll(uri.substr(found + 1), "\"", ""));;
-                    }
-					listGames.push_back(std::unique_ptr<GameFile>(new GameFile(gameFile)));
-                }
-            }
-            std::sort(listGames.begin(), listGames.end(), ListMenu::compareUniquePtrs);
-            resetIndexPos();
-        }
-        fileRomList.close();
+	uint32_t time = SDL_GetTicks();
+	if (db.open(filepath)) {
+		db.loadGamesFiltered(system, gamesDbFilter, listGames);
+		LOG_DEBUG("%d sqlite db loaded %d(ms)", listGames.size(), SDL_GetTicks() - time);
+		time = SDL_GetTicks();
+		//Load the filters
+		db.loadFiltersBySystem(system, gamesDbFilter, gameDataFields.years, gameDataFields.manufacturers, gameDataFields.systems);
+		//Reselect the filters
+		reselectDbFilters();
+		LOG_DEBUG("Filters loaded %d(ms)", SDL_GetTicks() - time);
+		time = SDL_GetTicks();
+		//Show the filtered roms
+		applyDbFilter(emu);
+		LOG_DEBUG("%d Filtered list loaded %d(ms)", filteredGames.size(), SDL_GetTicks() - time);
+		db.close();
+	}
+
+	//set the list indexes
+	resetIndexPos();
+}
+
+void ListMenu::applyDbFilter(const ConfigEmu &emu){
+	filteredGames.clear();
+
+	if (listGames.empty()) 
+		return;
+
+	std::string romDir = dirutil::getPathPrefix(emu.rom_directory, CfgLoader::configMain[cfg::roms_path].valueStr);
+	romDir = dirutil::getPathPrefix(listDir.getRelativePath(), romDir) + Constant::getFileSep();
+	filteredGames.reserve(listGames.size());
+
+	for (auto it = listGames.cbegin(); it != listGames.cend(); ++it) {
+		const bool isChild = dirutil::isDirectChildOf(it->get()->longFileName, romDir);
+		if (!emu.use_rom_file || (!emu.menu_directory_recursive && isChild) || (emu.menu_directory_recursive && it->get()->fileType != FT_DIR)){
+			filteredGames.push_back(it->get());
+			//LOG_DEBUG("File added: %s", it->get()->longFileName.c_str());
+		}
+	}
+}
+
+void ListMenu::reselectDbFilters(){
+	gameDataFields.posManufacturer = -1;
+	for (std::size_t i=0; i < gameDataFields.manufacturers.size() && gameDataFields.posManufacturer == -1; i++){
+		if (gameDataFields.manufacturers[i] == gamesDbFilter.manufacturer){
+			gameDataFields.posManufacturer = i;
+		}
+	}
+
+	gameDataFields.posSystem = -1;
+	for (std::size_t i=0; i < gameDataFields.systems.size() && gameDataFields.posSystem == -1; i++){
+		if (gameDataFields.systems[i] == gamesDbFilter.sourcefile){
+			gameDataFields.posSystem = i;
+		}
+	}
+
+	gameDataFields.posYear = -1;
+	for (std::size_t i=0; i < gameDataFields.years.size() && gameDataFields.posYear == -1; i++){
+		if (gameDataFields.years[i] == Constant::TipoToStr(gamesDbFilter.year)){
+			gameDataFields.posYear = i;
+		}
+	}
 }
 
 // Define the comparison function
@@ -575,7 +692,7 @@ bool ListMenu::compareUniquePtrsFast(const std::unique_ptr<GameFile>& a,
         return a->fileType < b->fileType;
     }
     
-    // 2. Si son del mismo tipo (ej. ambos son directorios), ordenamos alfabéticamente
+    // 2. Si son del mismo tipo (ej. ambos son directorios), ordenamos alfabeticamente
     return a->sortKey < b->sortKey;
 }
 
@@ -724,17 +841,30 @@ void ListMenu::filesToList(vector<unique_ptr<FileProps>> &files, ConfigEmu emu) 
 	// Caché local para evitar llamar a cbegin()/cend() repetidamente en el bucle
 	const auto endIt = files.cend(); 
 
+	string mapfilepath = dir.getPathPrefix(emu.assets + Constant::getFileSep() + emu.map_file);
+
+	RomDatabase *db = NULL;
+	if (emu.use_rom_file){
+		//Si este emulador esta configurado para mostrar los roms de una base de datos, la creamos
+		//Los datos se cargaran luego al recorrer el filesystem al llamar a ListMenu::filesToList
+		db = new RomDatabase;
+		if (db->open(mapfilepath)) {
+			LOG_DEBUG("Base de datos creada correctamente");
+			db->beginTransaction();
+		}
+	}
+
 	for (auto it = files.cbegin(); it != endIt; ++it) {
 		const auto& file = *it;
 		
 		if (file->filename.empty())
 			continue;
 
-		GameFile* gFile = new GameFile();
+		std::unique_ptr<GameFile> gFile(new GameFile());
 		gFile->systemid = system;
     
 		// Intercambio instantáneo de memoria en 0ms
-		if (emu.menu_directory_recursive){
+		if (emu.menu_directory_recursive || emu.use_rom_file){
 			gFile->longFileName = !file->dir.empty() ? file->dir + Constant::getFileSep() + file->filename : file->filename; 
 		} else {
 			gFile->longFileName.swap(file->filename); 
@@ -743,18 +873,15 @@ void ListMenu::filesToList(vector<unique_ptr<FileProps>> &files, ConfigEmu emu) 
 		// 1. Calculamos el nombre sin extensión una sola vez
 		const string fileNameNoExt = dir.getFileNameNoExt(gFile->longFileName);
     
-		// Variable local para el control de MAME en esta iteración concreta
-		bool gFileFoundInMame = false;
-
 		if (hasMameData) {
 			// 2. Búsqueda en el árbol del mapa (std::map)
 			auto itMame = mameDatabase.find(fileNameNoExt); 
 			if (itMame != mameDatabase.end()) {
 				const GameData& data = itMame->second; // Referencia directa para evitar escribir 'itMame->second'
-            
-				gFile->gameData = &data; 
+				
+				gFile->gameData = data; 
 				gFile->gameTitle = data.description; // Copia el título real de MAME
-				gFileFoundInMame = true;
+				gFile->hasGameData = true;
 
 				uniqueManufacturers.insert(data.manufacturer); // const char* directo, 0 allocs
 				uniqueYears.insert(data.year);
@@ -762,7 +889,7 @@ void ListMenu::filesToList(vector<unique_ptr<FileProps>> &files, ConfigEmu emu) 
 			}
 		}
     
-		if (!gFileFoundInMame) {
+		if (!gFile->hasGameData) {
 			gFile->gameTitle = fileNameNoExt;
 		}
 
@@ -776,7 +903,12 @@ void ListMenu::filesToList(vector<unique_ptr<FileProps>> &files, ConfigEmu emu) 
 		// precalculo de clave para ordenar
 		gFile->sortKey = gFile->gameTitle;
 		Constant::lowerCase(&gFile->sortKey); 
-		listGames.emplace_back(gFile);
+		
+		if (db != NULL) {
+			gFile->gameData.setSourcefile(extractSystem(gFile->gameData.sourcefile).c_str());
+			db->insertGame(*gFile);
+		}
+		listGames.emplace_back(std::move(gFile));
 	}
 
 	LOG_DEBUG("%d Files added %d(ms)", listGames.size(), SDL_GetTicks() - time);
@@ -809,8 +941,12 @@ void ListMenu::filesToList(vector<unique_ptr<FileProps>> &files, ConfigEmu emu) 
 		gameDataFields.years.emplace_back(Constant::TipoToStr(*it));
 	}
 
-	sortFilters();
-	applyFilter();
+	if (emu.use_rom_file){
+		applyDbFilter(emu);
+	} else {
+		sortFilters();
+		applyFilter(emu);
+	}
 	resetIndexPos();
 
 	/*for (auto it = gameDataFields.systems.cbegin(); it != gameDataFields.systems.cend(); ++it) {
@@ -821,6 +957,15 @@ void ListMenu::filesToList(vector<unique_ptr<FileProps>> &files, ConfigEmu emu) 
 
 	LOG_DEBUG("Files sorted and filter reset %d", SDL_GetTicks() - time);
 	time = SDL_GetTicks();
+
+	if (db != NULL){
+		// Eliminar de la BD las que ya no están en scannedGames (y sus game_data)
+		db->syncRemovedGames(system, listGames);
+		// Cerrando transacciones y recursos
+		db->commitTransaction(); // Escribe todo de golpe al disco
+		db->close();
+		delete db;
+	}
 }
 
 void ListMenu::zippedToList(int system) {

@@ -85,6 +85,7 @@ class TextArea : public Object{
 		int timesWaitingEnd;
         bool waiting;
         float pixelDesp;
+		SDL_Color color;
 
     private:
         std::string filepath;     

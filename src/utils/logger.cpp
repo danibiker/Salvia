@@ -28,6 +28,13 @@ Logger::Logger(const char* filename) {
 	strcpy_s(logFilepath, len + 1, filename);
 }
 
+void Logger::vwrite(Level level, const char* fmt, va_list args) {
+    // Ejemplo usando vsnprintf o vfprintf
+    char buffer[1024];
+    vsnprintf(buffer, sizeof(buffer), fmt, args);
+    write(level, "%s", buffer); 
+}
+
 void Logger::write(int level, const char* fmt, ...) {
 	#ifndef DEBUG_LOG
 		return;

@@ -76,6 +76,7 @@ struct ListStatus{
 	int posSystem;
 	int posYear;
 	bool onlyParents;
+	bool onlyFavorites;
 	//Es el nombre del zip abierto
 	char zipname[260];
 	//Es el path seleccionado dentro del zip
@@ -92,7 +93,7 @@ struct ListStatus{
 	// Constructor con parametros de entrada
     ListStatus(int _emuLoaded, int _iniPos, int _endPos, int _curPos, int _maxLines, 
                int _layout, bool _animateBkg, int _posManufacturer, int _posSystem, 
-               int _posYear, bool _onlyParents)
+               int _posYear, bool _onlyParents, bool _onlyFavorites)
         : emuLoaded(_emuLoaded),
           iniPos(_iniPos),
           endPos(_endPos),
@@ -103,14 +104,65 @@ struct ListStatus{
           posManufacturer(_posManufacturer),
           posSystem(_posSystem),
           posYear(_posYear),
-          onlyParents(_onlyParents)
+          onlyParents(_onlyParents),
+		  onlyFavorites(_onlyFavorites)
     {
         // Los arrays de char se siguen inicializando vac�os autom�ticamente
         std::memset(relativePath, 0, sizeof(relativePath));
         std::memset(zippedPath, 0, sizeof(zippedPath));
         std::memset(zipname, 0, sizeof(zipname));
-    }    
-	
+    }   
+
+	int recoverMenuPos(){
+		FILE* infile;
+		string filepath = Constant::getAppDir() + Constant::getFileSep() + MENUTMP;
+		int ret = 0;
+
+		infile = fopen(filepath.c_str(), "rb");
+		if (infile == NULL) {
+			LOG_DEBUG("Error openning file: %s", filepath.c_str());
+			return 1;
+		}
+
+		// Cambiado sizeof(this) por sizeof(ListStatus)
+		if (fread(this, sizeof(struct ListStatus), 1, infile) > 0){
+			LOG_DEBUG("emupos: %d; inipos: %d; endpos: %d; curpos: %d; maxlines: %d; layout: %d; animateBkg: %d", this->emuLoaded,  
+				this->iniPos, this->endPos, this->curPos, this->maxLines, this->layout, this->animateBkg);
+		} else {
+			ret = 1;
+		}
+
+		fclose(infile);
+		return ret;
+	}
+
+	/**
+	 * 
+	 */
+	int saveMenuPos(){
+		FILE* outfile;
+		string filepath = Constant::getAppDir() + Constant::getFileSep() + MENUTMP;
+		int ret = 0;
+		// open file for writing
+		outfile = fopen(filepath.c_str(), "wb");
+		if (outfile == NULL) {
+			LOG_ERROR("Error Writing to File: %s", filepath.c_str());
+			return 1;
+		}
+
+		int flag = 0;
+		flag = fwrite(this, sizeof(struct ListStatus), 1, outfile);
+
+		if (flag) {
+			LOG_DEBUG("Contents of the structure written successfully");
+		} else {
+			LOG_ERROR("Error Writing to File: %s", filepath.c_str());
+			ret = 1;
+		}
+		fclose(outfile);
+		return ret;
+	}
+
 };
 
 struct t_scale_props{
@@ -172,6 +224,7 @@ private:
 	int lastManufacturer;
 	int lastSystem;
 	bool lastOnlyParents;
+	bool lastOnlyFavorites;
 
 public:
     std::vector<std::string> years;
@@ -182,12 +235,16 @@ public:
 	int posManufacturer;
 	int posSystem;
 	bool onlyParents;
+	bool onlyFavorites;
 	
 
 	GameDataFields(){
 		clear();
 		//By default, show only the parent roms
 		onlyParents = true;
+		onlyFavorites = false;
+		lastOnlyFavorites = onlyFavorites;
+		lastOnlyParents = onlyParents;
 	}
 
 	void clear(){
@@ -204,7 +261,8 @@ public:
 		lastYear = -1;
 		lastManufacturer = -1;
 		lastSystem = -1;
-		lastOnlyParents = onlyParents;
+		lastOnlyParents = true;
+		lastOnlyFavorites = false;
 	}
 	
 	//We call here usually when we don't have data. So if there is nothing selected,
@@ -214,11 +272,12 @@ public:
 	}
 
 	bool filterChanged(){
-		if (posYear != lastYear || posManufacturer != lastManufacturer || posSystem != lastSystem || onlyParents != lastOnlyParents){
+		if (posYear != lastYear || posManufacturer != lastManufacturer || posSystem != lastSystem || onlyParents != lastOnlyParents || onlyFavorites != lastOnlyFavorites){
 			lastYear = posYear;
 			lastManufacturer = posManufacturer;
 			lastSystem = posSystem;
 			lastOnlyParents = onlyParents;
+			lastOnlyFavorites = onlyFavorites;
 			return true;
 		} 
 		return false;
@@ -239,6 +298,10 @@ public:
 	bool filterParent(const bool &parent) {
 		return !onlyParents || parent;
 	}
+
+	bool filterFavorite(const bool &favorite) {
+		return !onlyFavorites || favorite;
+	}
 };
 
 struct GameData {
@@ -256,6 +319,7 @@ struct GameData {
 		sourcefile[0] = '\0';
 		manufacturer[0] = '\0';
 		description[0] = '\0';
+		year = 0;
 	}
 
 	// --- Metodos SET seguros ---
@@ -310,15 +374,22 @@ public:
 	// Superficie para cachear textos
 	SDL_Surface *cache;
 	//Detalle del juego
-	const GameData *gameData;
+	GameData gameData;
+	bool hasGameData;
 	//Indica si es un directorio
 	FILE_TYPE fileType;
+	bool isFavorite;        // true si esta marcado como favorito
+    uint32_t playTimeSec;   // Tiempo total jugado en segundos
+	uint32_t startPlaying;
 
 	GameFile() : 
         systemid(0), 
         cache(NULL), 
-        gameData(NULL), 
-        fileType(FT_CARTRIDGE) 
+        hasGameData(false), 
+        fileType(FT_CARTRIDGE),
+		isFavorite(false),
+        playTimeSec(0),
+		startPlaying(0)
     {
     }
 
@@ -365,13 +436,10 @@ class ConfigMain{
 		bool alsaReset;
 		int background_music;
 		std::string mp3_file;
-		
-		
 		int scaleMode;
 		int aspectRatio;
 		int syncMode;
-		bool sonidoMode;
-	
+		bool sonidoMode;	
 };
 
 struct t_joy_inputs{
@@ -1295,15 +1363,19 @@ public:
 		extractedFile.clear();
 	}
 
-	void cd(std::string newDir){
-		pathInZip.push_back(newDir);
+	void cd(const std::string &newDir){
+		std::string cleanDir = Constant::Trim(newDir);
+		if (!cleanDir.empty())
+			pathInZip.push_back(cleanDir);
 	}
 
 	bool cdBack(){
 		if (!pathInZip.empty()) {
 			pathInZip.pop_back();
+			return true;
 		}
-		return !pathInZip.empty();
+		file.clear();
+		return false;
 	}
 
 	std::string getInternalDir(){
@@ -1327,7 +1399,7 @@ public:
 	std::vector<std::string> relativePath;
 	// Directory where the file is
 	std::string dir;
-	// Name of the selected file. It can be a directory or a regula file
+	// Name of the selected file. It can be a directory or a regular file
 	std::string file;
 
 	void clear(){
@@ -1344,19 +1416,23 @@ public:
 		return tmpPath;
 	}
 
-	void addRelativePath(std::string dir){
-		relativePath.push_back(dir);
+	void addRelativePath(const std::string &dir){
+		std::string cleanDir = Constant::Trim(dir);
+		if (!cleanDir.empty())
+			relativePath.push_back(cleanDir);
 	}
 
-	void setRelativePath(std::string dir){
+	void setRelativePath(const std::string &dir){
 		relativePath = Constant::split(dir, Constant::getFileSep());
 	}
 
 	bool cdBack(){
 		if (!relativePath.empty()) {
 			relativePath.pop_back();
+			return true;
 		}
-		return !relativePath.empty();
+		file.clear();
+		return false;
 	}
 };
 

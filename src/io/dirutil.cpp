@@ -425,6 +425,15 @@ string dirutil::getFolder(string file) {
 #endif
 }
 
+string dirutil::getLastFolderOrFilename(string file){
+	size_t found = file.find_last_of("/\\");
+	if (found != string::npos) {
+		if (found < file.length() - 1)
+			return file.substr(found + 1);
+	}
+	return file;
+}
+
 /**
  * Obtiene el nombre del fichero (con extension) de una ruta completa
  */
@@ -769,4 +778,21 @@ uint32_t dirutil::computeCrcFromFile(const std::string& path, bool* ok){
 	if (!leido) return 0;
 	if (ok) *ok = true;
 	return (uint32_t)c;
+}
+
+
+// Devuelve true si 'filePath' esta directamente dentro de 'dirPath' (sin entrar en subcarpetas)
+bool dirutil::isDirectChildOf(const std::string& filePath, const std::string& dirPath) {
+	if (filePath.length() <= dirPath.length()) {
+		return false;
+	}
+
+	// 1. Comprobar que empieza por la ruta del directorio (insensible a mayusculas en Windows/Xbox)
+	if (_strnicmp(filePath.c_str(), dirPath.c_str(), dirPath.length()) != 0) {
+		return false;
+	}
+
+	// 2. Comprobar que el resto de la ruta NO contiene otra barra '\' o '/' (es decir, no es una subcarpeta)
+	size_t nextSlash = filePath.find_first_of("\\/", dirPath.length());
+	return (nextSlash == std::string::npos);
 }

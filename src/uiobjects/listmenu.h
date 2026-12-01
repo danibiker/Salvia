@@ -10,6 +10,7 @@
 #include <io/fileprops.h>
 #include <image/icons.h>
 #include <menus/mameparser.h>
+#include <db/romdatabase.h>
 
 using namespace std;
 
@@ -28,6 +29,7 @@ class ListMenu : public Object{
 		// El diccionario principal para mame: <nombre_zip, datos>
 		std::unordered_map<std::string, GameData> mameDatabase;
 		void loadMameDatabase(ConfigEmu& emu);
+
 		SDL_Surface *selecAlphaRec;
 		void drawIconListElem(SDL_Surface *video_page, GameFile *game, SDL_Rect& dstRectIcon);
 		void drawNavBar(SDL_Surface *video_page, const SDL_Color& txtColor, TTF_Font *fontMenu, const int& face_h);
@@ -35,6 +37,7 @@ class ListMenu : public Object{
 		SDL_Surface *navPath;
 		int face_h_big;
 		int face_h_small;
+		vector<unique_ptr<GameFile>> listGames;
 
 		static void appendSegment(std::string& path, const std::string& seg) {
 			if (seg.empty()) return;
@@ -60,9 +63,13 @@ class ListMenu : public Object{
         bool updateAssets;
         int lastSel;
         float pixelShift;
-        vector<unique_ptr<GameFile>> listGames;
+
+		//To filter games from sqlite
+		GameDbFilter gamesDbFilter;
+
 		// Vista filtrada (punteros no propietarios)
 		vector<GameFile*> filteredGames;
+
 		t_zipped_file_paths listZipped;
 		t_dir_file_paths listDir;
 		void zippedToList(int system);
@@ -76,7 +83,7 @@ class ListMenu : public Object{
         int getScreenNumLines();
         void setLayout(int layout, int screenw, int screenh);
         void draw(SDL_Surface *video_page, bool haveFocus = true);
-        void mapFileToList(string filepath);
+        void mapFileToList(const ConfigEmu &emu);
         static bool compareUniquePtrs(const std::unique_ptr<GameFile>& a,
                                 const std::unique_ptr<GameFile>& b);
 		static bool compareUniquePtrsFast(const std::unique_ptr<GameFile>&,
@@ -84,11 +91,23 @@ class ListMenu : public Object{
 
 		static int getCartForSystem(int systemid);
         void filesToList(vector<unique_ptr<FileProps>> &files, ConfigEmu emu);
-		void checkFilter();
-		void applyFilter();
+		void checkFilter(const ConfigEmu *emu);
+		void updateDbFilters();
+		void applyFilter(const ConfigEmu &emu);
 		void resetFilter();
 		void sortFilters();
 
+		/** Genera las roms filtradas en filteredGames para que se puedan
+		* Mostrar en el listado*/
+		void applyDbFilter(const ConfigEmu &emu);
+
+		/** Da valor a los indices de los filtros seleccionados despues de que se haya seleccionado alguno
+		* y recargado sus valores */
+		void reselectDbFilters();
+
+		/**Updates the db property favorite*/
+		bool switchDbFavorite(const ConfigEmu &, const std::string &);
+		bool updateGameTime(const ConfigEmu &, const std::string &);
 
         void resetIndexPos();
         /* Coloca el cursor en newPos y recoloca la ventana visible en un solo

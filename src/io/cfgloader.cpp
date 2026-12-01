@@ -37,10 +37,8 @@ CfgLoader::CfgLoader(){
 	initMainConfig();
 	loadMainConfig();
 	loadCoreParams();
-
 	// Se cargan los textos una vez que hemos cargado la configuracion y ya tenemos idioma asignado
 	checkSystemLang();
-	
 	findAllBgMusic();
 	findAllSoundfonts();
 }
@@ -892,15 +890,20 @@ bool CfgLoader::deleteCoreParams(){
 }
 
 void CfgLoader::loadCoreParams(){
-	if (!coreSystemOpt().empty()){
-		//We recover the menu status to set the emuCfgPos and to store the cfg::lastOptSel
-		struct ListStatus statusMenu;
-		if (recoverGameMenuPos(statusMenu) == 0){
-			configMain[cfg::lastOptSel].setPropValue(statusMenu.emuLoaded);
-		}
-	}
-	applyCoreParamsFile(getCoreCfgPath());
 
+	struct ListStatus menuBeforeExit;
+	int retMenu = menuBeforeExit.recoverMenuPos();
+    if (retMenu == 0){
+		//Setting the emulator previously selected        
+        this->emuCfgPos = menuBeforeExit.emuLoaded;
+	}
+	
+	if (!this->coreSystemOpt().empty()){
+		//We recover the menu status to set the emuCfgPos and to store the cfg::lastOptSel
+		this->configMain[cfg::lastOptSel].setPropValue(this->emuCfgPos);
+	}
+
+	applyCoreParamsFile(getCoreCfgPath());
 	// We do this only one time at the core initialization. It was previously in the emulator loop like 
 	// the aspect ratio or filters options, which have specific hotkeys attached and menu options. I found that at that level,
 	// it can be a bit confusing for the user to select the synchronization mode in combination with the core overrides.
@@ -1088,34 +1091,6 @@ std::string CfgLoader::coreSystemOpt(){
 		}
 	}
 	return "";
-}
-
-/**
- * 
- */
-int CfgLoader::recoverGameMenuPos(struct ListStatus &read_struct){
-    FILE* infile;
-    string filepath = Constant::getAppDir() + Constant::getFileSep() + MENUTMP;
-    int ret = 0;
-
-    // Open person.dat for reading
-    infile = fopen(filepath.c_str(), "rb");
-    if (infile == NULL) {
-        cerr << "Error openning file: " << filepath << endl;
-        return 1;
-    }
-
-    if (fread(&read_struct, sizeof(read_struct), 1, infile) > 0){
-        LOG_DEBUG("emupos: %d; inipos: %d; endpos: %d; curpos: %d; maxlines: %d; layout: %d; animateBkg: %d", read_struct.emuLoaded,  
-			read_struct.iniPos, read_struct.endPos, read_struct.curPos, read_struct.maxLines, read_struct.layout, read_struct.animateBkg);
-        //Setting the emulator selected        
-        emuCfgPos = read_struct.emuLoaded;
-    } else {
-        ret = 1;
-    }
-
-    fclose(infile);
-    return ret;
 }
 
 void CfgLoader::findAllBgMusic(){

@@ -15,7 +15,10 @@
 #include <gfx/gfx_utils.h>
 
 #include <utils/logger.h>
+#include <utils/langmanager.h>
 #include <font/fonts.h>
+#include "rhash/md5.h" // To generate a filename hash
+
 
 static const int video_bpp = 16;
 
@@ -97,6 +100,7 @@ typedef enum {
 	clMenuBars,
 	clTxtNavBar,
 	clDarkGray,
+	clLightGray,
 	clSwitchEnabled,
 	clSwitchDisabled,
 	clPaleBlue,
@@ -348,6 +352,7 @@ typedef enum {
 		ico_updater,
 		ico_menu_check,
 		ico_menu_error,
+		ico_favorite,
 		ico_input_dpad_u,
 		ico_input_dpad_d,
 		ico_input_dpad_l,
@@ -848,6 +853,18 @@ class Constant{
 			return std::string(buffer);
 		}
 
+		static std::string formatPlayTimeHours(uint32_t totalSeconds) {
+			float hours = totalSeconds / (float)3600;
+			uint32_t minutes = (totalSeconds % 3600) / 60;
+			char buffer[32];
+			if (totalSeconds >= 3600){
+				sprintf(buffer, "%.1f %s", hours, LanguageManager::instance()->get("const.hours").c_str());
+			} else {
+				sprintf(buffer, "%d %s", minutes, LanguageManager::instance()->get("const.minutes").c_str());
+			}
+			return std::string(buffer);
+		}
+
 		static void setup_and_run_thread(HANDLE hThread, int core, bool autoClose = true) {
 			#ifdef _XBOX
 			// Forzar la ejecucion en el nucleo especificado
@@ -990,6 +1007,26 @@ class Constant{
 			}
     
 			return resultado;
+		}
+
+		static std::string GetMD5(const std::string& input)
+		{
+			md5_state_t state;
+			md5_byte_t  digest[16];   // 128 bits = 16 bytes
+
+			md5_init(&state);
+			md5_append(&state,
+					   reinterpret_cast<const md5_byte_t*>(input.c_str()),
+					   (int)input.size());
+			md5_finish(&state, digest);
+
+			// Convertir los 16 bytes a cadena hexadecimal (32 caracteres)
+			char hex[33];
+			for (int i = 0; i < 16; ++i)
+				sprintf_s(hex + i*2, 3, "%02x", digest[i]);   // sprintf_s para VS2010
+			hex[32] = '\0';
+
+			return std::string(hex);
 		}
 
         static void setExecMethod(int var){EXEC_METHOD = var;}

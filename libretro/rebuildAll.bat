@@ -18,7 +18,7 @@ if /i "%~1"=="-d" (
     set CONFIG=Debug
 )
 
-if /i "%~1"=="-e" (
+if /i "%~1"=="-c" (
     set "SINGLE_COMPILE=%~2"
     shift
 )

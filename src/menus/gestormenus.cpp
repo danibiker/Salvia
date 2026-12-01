@@ -88,6 +88,10 @@ GestorMenus::GestorMenus(int screenw, int screenh){
 	menuLangsIdx = 0;
 	selecAlphaRec = NULL;
 	hBiosDownThread = NULL;
+
+	menuGameFilter = NULL;
+	menuUpdaterBios = NULL;
+	menuUpdaterSbi = NULL;
 }
 
 GestorMenus::~GestorMenus() {
@@ -1169,6 +1173,7 @@ void GestorMenus::iniciarFiltros(GameDataFields& gameDataFieldsFilter){
 	menuGameFilter->opciones.push_back(new OpcionListaRef(LanguageManager::instance()->get("menu.filter.manufacturer"), &gameDataFieldsFilter.manufacturers, &gameDataFieldsFilter.posManufacturer));
 	menuGameFilter->opciones.push_back(new OpcionListaRef(LanguageManager::instance()->get("menu.filter.year"), &gameDataFieldsFilter.years, &gameDataFieldsFilter.posYear));
 	menuGameFilter->opciones.push_back(new OpcionBool(LanguageManager::instance()->get("menu.filter.parents"), &gameDataFieldsFilter.onlyParents));
+	menuGameFilter->opciones.push_back(new OpcionBool(LanguageManager::instance()->get("menu.filter.favorite"), &gameDataFieldsFilter.onlyFavorites));
 }
 
 void GestorMenus::poblarMenuCoreOverrides(Menu *menu, CfgLoader *refConfig){

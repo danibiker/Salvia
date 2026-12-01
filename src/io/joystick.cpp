@@ -1418,7 +1418,7 @@ void Joystick::setInfoButtons(){
 	//Dando valor a la ayuda de los botones que se muestra en el menu
 	const int num_port_buttons = sizeof(FRONTEND_BTN_VAL) / sizeof(FRONTEND_BTN_VAL[0]);
 	//Son las posiciones de los botones que nos interesan en FRONTEND_BTN_VAL y FRONTEND_BTN_TXT
-	const int buttonsToShowInfo[] = {4, 5, 7, 8, 9, 6};
+	const int buttonsToShowInfo[] = {4, 5, 7, 8, 9, 6, 10};
 	const bool mergeNextArr[] = {false, false, true, false, false, false};
 	const int num_port_buttons_info = sizeof(buttonsToShowInfo) / sizeof(buttonsToShowInfo[0]);
 

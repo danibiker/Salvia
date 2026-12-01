@@ -21,7 +21,7 @@
  * la 360 son botones SDL (10 y 11) y en Windows las dos mitades del eje 2. Por eso
  * se leen con getAnyTap, que mira las tres tablas del mapper. */
 static int FRONTEND_BTN_VAL[] = {JOY_BUTTON_UP, JOY_BUTTON_DOWN, JOY_BUTTON_LEFT, JOY_BUTTON_RIGHT, JOY_BUTTON_A, JOY_BUTTON_B, JOY_BUTTON_Y,
-	JOY_BUTTON_L, JOY_BUTTON_R, JOY_BUTTON_L3, JOY_AXIS_L2, JOY_AXIS_R2};
+	JOY_BUTTON_L, JOY_BUTTON_R, JOY_BUTTON_L3, JOY_BUTTON_R3, JOY_AXIS_L2, JOY_AXIS_R2};
 
 /* Botones del mando que salen en el menu, EN ORDEN LOGICO (el mismo del enum
  * joystickButtons). Su posicion i NO es el indice SDL: para eso esta

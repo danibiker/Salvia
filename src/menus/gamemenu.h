@@ -48,6 +48,7 @@ static const string BOX2D = "box2d";
 static const string SNAPTIT = "snaptit";
 static const string SNAPFS = "snapFs";
 static const string SYNOPSIS = "synopsis";
+static const string PLAYTIME = "playtime";
 static const string YEAR = "year";
 static const string MANUFACTURER = "manufacturer";
 static const string SYSTEM = "system";
@@ -132,17 +133,15 @@ class GameMenu : public Engine{
 		void createMenuImages(ListMenu &);
         void loadEmuCfg(ListMenu &);
         void refreshScreen(ListMenu &);
-		void processFrontendEvents(HOTKEYS_LIST);
+		void processFrontendEvents(HOTKEYS_LIST, ListMenu &);
 		void processFrontendEventsAfter();
-		void processHotkeys(HOTKEYS_LIST);
+		void processHotkeys(HOTKEYS_LIST, ListMenu &);
 		bool emuCanLaunchGame();
         vector<string> launchProgram(const std::string& fullPathRom);
 		FILE_STATUS listableZip(ListMenu &listMenu, FILE_NAVIGATION nav);
 		FILE_STATUS listableDir(ListMenu &listMenu, FILE_NAVIGATION nav);
 		string getSelectedRomFile(const ListMenu &listMenu);
 		FILE_STATUS extractFileFromZip(const std::string& internalPath, const std::string& extractionPath, ZipBrowser& zb, ListMenu &listMenu);
-		std::string GetMD5(const std::string& input);
-        int saveGameMenuPos(ListMenu &);
         void showMessage(string);
 		bool updateFps();
 		CfgLoader * getCfgLoader();
@@ -267,7 +266,7 @@ class GameMenu : public Engine{
 		void drawTitle(ListMenu &listMenu, TTF_Font *fontBig);
 		void drawStatusBar(ListMenu &listMenu);
 		void drawSelectedGameAssets(ListMenu &listMenu, GameFile *game);
-		
-		string getAssetsDir(ConfigEmu *emu);
+		string getAssetsDir(const ConfigEmu &emu);
 		std::string reduceWords(const std::string &sentence1, const std::string &sentence2);
+		void loadResources(ListMenu &menuData);
 };

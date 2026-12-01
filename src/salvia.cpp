@@ -402,27 +402,6 @@ static void unescape_newlines(std::string& str) {
     }
 }
 
-/* En la Xbox 360 OutputDebugStringA acaba en la salida de depuracion del kernel,
- * que vuelve a interpretar el texto como formato de printf (ver Logger::write).
- * Un '%' del mensaje (las lineas [PERF] de yabasanshiro llevan "busy=3%" o
- * "msh2 41%") lee argumentos que no existen y el kernel falla (0x8010DF60),
- * fuera de nuestro __try. Se duplica cada '%' para que salga tal cual. */
-static void retro_log_output(const char *text)
-{
-#ifdef _XBOX
-	char safe[RETRO_LOG_BUFFER_SIZE * 2];
-	int i, j = 0;
-	for (i = 0; text[i] != '\0' && j < (int)sizeof(safe) - 2; i++) {
-		if (text[i] == '%')
-			safe[j++] = '%';
-		safe[j++] = text[i];
-	}
-	safe[j] = '\0';
-	text = safe;
-#endif
-	OutputDebugStringA(text);
-}
-
 void retro_log_printf(enum retro_log_level level, const char *fmt, ...) {
 	if (fmt == NULL)
 		return;
@@ -442,12 +421,7 @@ void retro_log_printf(enum retro_log_level level, const char *fmt, ...) {
 	va_end(args);
 
 	//Log the output of the core
-#ifdef DEBUG_LOG
-	retro_log_output(buffer);
-#else
-	if (level == RETRO_LOG_ERROR)
-		retro_log_output(buffer);
-#endif
+	LOG_DEBUG(buffer);
 
 	//This code is intended to detect loading process for fbanext and mame
 	if (progress_loader.total_rom_files > 0 && gameMenu != NULL && !gameMenu->romLoaded
@@ -466,12 +440,23 @@ void initializeMenus(ListMenu &menuData, GameMenu &gameMenu, CfgLoader &cfgLoade
     struct ListStatus menuBeforeExit;
 	dirutil dir;
 
-    int retMenu = cfgLoader.recoverGameMenuPos(menuBeforeExit);
+    int retMenu = menuBeforeExit.recoverMenuPos();
     if (retMenu == 0){
-        if (menuBeforeExit.layout != menuData.layout){
+		if (menuBeforeExit.layout != menuData.layout){
             menuData.setLayout(menuBeforeExit.layout, gameMenu.overlay->w, gameMenu.overlay->h);
         }
-        menuData.animateBkg = menuBeforeExit.animateBkg;
+		
+		menuData.animateBkg = menuBeforeExit.animateBkg;
+
+		//Setting the frontend's filter if it was set
+		menuData.gameDataFields.onlyParents = menuBeforeExit.onlyParents;
+		menuData.gameDataFields.onlyFavorites = menuBeforeExit.onlyFavorites;
+		menuData.gameDataFields.posManufacturer = menuBeforeExit.posManufacturer;
+		menuData.gameDataFields.posSystem = menuBeforeExit.posSystem;
+		menuData.gameDataFields.posYear = menuBeforeExit.posYear;
+
+		//Update the sqlite filters
+		menuData.updateDbFilters();
     }
 
 	if (retMenu == 0 && menuBeforeExit.zipname[0] != '\0' && menuBeforeExit.zippedPath[0] != '\0'){
@@ -480,9 +465,7 @@ void initializeMenus(ListMenu &menuData, GameMenu &gameMenu, CfgLoader &cfgLoade
 		menuData.listZipped.setInternalDir(menuBeforeExit.zippedPath);
 		menuData.listZipped.dir = dir.getFolder(menuBeforeExit.zipname);
 		menuData.listZipped.file = dir.getFileName(menuBeforeExit.zipname);
-		FILE_STATUS fs = gameMenu.listableZip(menuData, FS_ZIP_CD);
-		//Load the background and the title
-		gameMenu.loadBgImageAndTitleEmu();
+		gameMenu.listableZip(menuData, FS_ZIP_CD);
 	} else {
 		if (menuBeforeExit.relativePath[0] != '\0'){
 			menuData.listDir.setRelativePath(menuBeforeExit.relativePath);
@@ -490,16 +473,24 @@ void initializeMenus(ListMenu &menuData, GameMenu &gameMenu, CfgLoader &cfgLoade
 		gameMenu.loadEmuCfg(menuData);
 	}
 
+	LOG_DEBUG("maxLines: %d-%d, iniPos: %d-%d, endPos: %d-%d, curPos: %d-%d, listSize: %d", menuData.maxLines, menuBeforeExit.maxLines, menuBeforeExit.iniPos, menuBeforeExit.iniPos, 
+		menuBeforeExit.endPos, menuBeforeExit.endPos, menuBeforeExit.curPos, menuBeforeExit.curPos, menuData.listSize);
+
     if (retMenu == 0 && menuData.maxLines == menuBeforeExit.maxLines 
 		&& menuBeforeExit.iniPos >= 0 && menuBeforeExit.iniPos < menuData.listSize
 		&& menuBeforeExit.endPos > 0 && menuBeforeExit.endPos <= menuData.listSize
 		&& menuBeforeExit.curPos > 0 && menuBeforeExit.curPos < menuData.listSize){
-		//Setting the filter if it was set
-		menuData.gameDataFields.onlyParents = menuBeforeExit.onlyParents;
-		menuData.gameDataFields.posManufacturer = menuBeforeExit.posManufacturer;
-		menuData.gameDataFields.posSystem = menuBeforeExit.posSystem;
-		menuData.gameDataFields.posYear = menuBeforeExit.posYear;
-		menuData.checkFilter();
+
+		bool shouldReckeck = menuData.gameDataFields.onlyParents != menuBeforeExit.onlyParents
+			|| menuData.gameDataFields.onlyFavorites != menuBeforeExit.onlyFavorites
+			|| menuData.gameDataFields.posManufacturer != menuBeforeExit.posManufacturer
+			|| menuData.gameDataFields.posSystem != menuBeforeExit.posSystem
+			|| menuData.gameDataFields.posYear != menuBeforeExit.posYear;
+		
+		if (shouldReckeck){
+			menuData.checkFilter(cfgLoader.getCfgEmu());
+		}
+
 		//Seting the menu to the proper position and the selected element
 		menuData.iniPos = menuBeforeExit.iniPos;
         menuData.endPos = menuBeforeExit.endPos;
@@ -508,7 +499,11 @@ void initializeMenus(ListMenu &menuData, GameMenu &gameMenu, CfgLoader &cfgLoade
 		//Algun dato no es correcto segun el tamanyo de la lista
 		menuData.resetIndexPos();
 	}
+
+	//Se crean las imagenes de los boxart
     gameMenu.createMenuImages(menuData);
+	//Se inician los menus de los filtros
+	gameMenu.configMenus->iniciarFiltros(menuData.gameDataFields);
 }
 
 /* Prepara el audio para el juego que se acaba de cargar.
@@ -2986,7 +2981,7 @@ void processFrontendEvents(){
 	if (hotkey != HK_MAX || gameMenu->statesSram.saveContext.action_postponed.cycles == 0)
 		SDL_XBOX_SyncOverlay();
 #endif
-	gameMenu->processFrontendEvents(hotkey);
+	gameMenu->processFrontendEvents(hotkey, *listMenu);
 }
 
 void closeResources() {

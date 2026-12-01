@@ -239,6 +239,22 @@ void restoreHistory(ListMenu &listMenu){
 	}
 }
 
+int saveMenuStatus(ListMenu &listMenu){
+	struct ListStatus status(gameMenu->getCfgLoader()->emuCfgPos, listMenu.iniPos, listMenu.endPos, 
+	listMenu.curPos, listMenu.maxLines, listMenu.layout, listMenu.animateBkg, 
+	listMenu.gameDataFields.posManufacturer, listMenu.gameDataFields.posSystem, 
+	listMenu.gameDataFields.posYear, listMenu.gameDataFields.onlyParents, listMenu.gameDataFields.onlyFavorites);
+
+	//Guardando los datos si se ha seleccionado un fichero zip
+	strcpy_s(status.zipname, sizeof(status.zipname), (listMenu.listZipped.dir + Constant::getFileSep() + listMenu.listZipped.file).c_str());
+	strcpy_s(status.zippedPath, sizeof(status.zippedPath), listMenu.listZipped.getInternalDir().c_str());
+	//Guardando los datos cuando se selecciona un directorio relativo al directorio de roms del emulador
+	strcpy_s(status.relativePath, sizeof(status.relativePath), listMenu.listDir.getRelativePath().c_str());
+
+	//Saving the position
+	return status.saveMenuPos();
+}
+
 int procesarAccionesMenu(ListMenu &listMenu){
 	//Avanzamos uno a uno por el menu
 	if (gameMenu->joystick->inputs.getAnyTap(0, JOY_BUTTON_UP)){
@@ -278,6 +294,7 @@ int procesarAccionesMenu(ListMenu &listMenu){
 			//o un fichero comprimido
 			listMenu.setLayout(LAYBOXES, gameMenu->overlay->w, gameMenu->overlay->h);
 		}
+		//Cambiamos el tamanyo del listado para poder mostrar la ruta relativa de directorios
 		restoreHistory(listMenu);
 	}
 
@@ -288,16 +305,22 @@ int procesarAccionesMenu(ListMenu &listMenu){
 			return 1;
 		}
 
-		//Saving the position
-		gameMenu->saveGameMenuPos(listMenu);
+		saveMenuStatus(listMenu);
+
 		//Save the actual positions to the history to be able to step back and highlight the proper menu
 		MenuStatus ms = {listMenu.iniPos, listMenu.endPos, listMenu.curPos, 0, 0, 0, NULL};
 
 		std::string romToLaunch;
 		bool deleteTmpDir = true;
-		auto& game = listMenu.filteredGames.at(listMenu.curPos);
+		GameFile *game = NULL;
 		ConfigEmu* emu = gameMenu->getCfgLoader()->getCfgEmu();
-		
+
+		if (listMenu.curPos >= 0 && listMenu.curPos < (int)listMenu.filteredGames.size()){
+			game = listMenu.filteredGames.at(listMenu.curPos);
+		} else {
+			return 1;
+		}
+
 		//Call to listableZip to load a zip with games inside. The name of the file 
 		//should start with the character "@"
 		FILE_STATUS fs = gameMenu->listableZip(listMenu, FS_ZIP_CD);
@@ -319,20 +342,21 @@ int procesarAccionesMenu(ListMenu &listMenu){
 			//It's not a zip file. Try to list if it's a directory
 			FILE_STATUS fs = gameMenu->listableDir(listMenu, FS_DIR_CD);
 			if (fs == FS_DIR_ISFILE){
-				if (!emu->menu_directory_recursive){
-					romToLaunch = listMenu.listDir.dir;
-					std::string relativePath = listMenu.listDir.getRelativePath();
-					if (!relativePath.empty()){
-						romToLaunch.append(relativePath + Constant::getFileSep());
-					}
+				if (emu->menu_directory_recursive){
+					romToLaunch = listMenu.listDir.file;
+				} else {
+					romToLaunch = dirutil::getPathPrefix(listMenu.listDir.getRelativePath(), listMenu.listDir.dir);
+					romToLaunch = dirutil::getPathPrefix(listMenu.listDir.file, romToLaunch);
 				}
-				romToLaunch.append(listMenu.listDir.file);
 			} else {
 				//Navigating the directory
 				historyNavigation.push_back(ms);
 				return 1;
 			}
 		}
+
+		//Update the startPlaying counter
+		game->startPlaying = SDL_GetTicks();
 
 		//Launch the game with the proper emulator if the actual is not correct
 		gameMenu->launchProgram(romToLaunch);
@@ -364,6 +388,13 @@ int procesarAccionesMenu(ListMenu &listMenu){
 	//Mostramos el filtro de juegos
 	if (gameMenu->joystick->inputs.getBtnTap(0, JOY_BUTTON_L3)){
 		gameMenu->setEmuStatus(EMU_MENU_FILTER);
+	}
+
+	//Marcamos el juego como favorito
+	if (gameMenu->joystick->inputs.getBtnTap(0, JOY_BUTTON_R3) 
+		 && listMenu.curPos >= 0 && (std::size_t)listMenu.curPos < listMenu.filteredGames.size()){
+		auto& game = listMenu.filteredGames.at(listMenu.curPos);
+		game->isFavorite = listMenu.switchDbFavorite(*gameMenu->getCfgLoader()->getCfgEmu(), game->longFileName);
 	}
 
 	return 1;
@@ -424,6 +455,7 @@ int processInputs(GameMenu*& gameMenu, ListMenu &listMenu, bool generalConfig){
 				return 1;
 		} else if (gameMenu->getEmuStatus() == EMU_MENU_FILTER){
 			Menu *menuFilter = gameMenu->configMenus->menuGameFilter;
+			ConfigEmu *cfgEmu = gameMenu->getCfgLoader()->getCfgEmu();
 			
 			if (gameMenu->joystick->inputs.getBtnTap(0, JOY_BUTTON_B) || gameMenu->joystick->inputs.getBtnTap(0, JOY_BUTTON_L3)) {
 				//Boton L3 o B para cancelar
@@ -434,14 +466,14 @@ int processInputs(GameMenu*& gameMenu, ListMenu &listMenu, bool generalConfig){
 					OpcionBool* b = (OpcionBool*)menuFilter->opciones[menuFilter->seleccionado];
 					*b->valor = !*b->valor;
 				} 
-				listMenu.checkFilter();
+				listMenu.checkFilter(cfgEmu);
 			} else if (gameMenu->joystick->inputs.getBtnTap(0, JOY_BUTTON_X)) {
 				//Boton X para resetear el filtro
 				if (menuFilter->opciones[menuFilter->seleccionado]->tipo == OPC_LISTA_REF){
 					OpcionListaRef* l = (OpcionListaRef*)menuFilter->opciones[menuFilter->seleccionado];
 					*l->indice = -1;
 				}
-				listMenu.checkFilter();
+				listMenu.checkFilter(cfgEmu);
 			} else if (gameMenu->joystick->inputs.getAnyTap(0, JOY_BUTTON_RIGHT)) {
 				//Boton Derecho para cambiar las opciones de listas
 				if (menuFilter->opciones[menuFilter->seleccionado]->tipo == OPC_LISTA_REF){
@@ -449,10 +481,10 @@ int processInputs(GameMenu*& gameMenu, ListMenu &listMenu, bool generalConfig){
 					auto items = *l->items;
 					if (items.empty() || *l->indice == (int)items.size() - 1){
 						*l->indice = -1;
-						listMenu.checkFilter();
+						listMenu.checkFilter(cfgEmu);
 					} else if (items.size() > 0){
 						*l->indice = (*l->indice + 1) % (int)items.size();
-						listMenu.checkFilter();
+						listMenu.checkFilter(cfgEmu);
 					}
 				}
 			} else if (gameMenu->joystick->inputs.getAnyTap(0, JOY_BUTTON_LEFT)) {
@@ -462,14 +494,14 @@ int processInputs(GameMenu*& gameMenu, ListMenu &listMenu, bool generalConfig){
 					auto items = *l->items;
 					if (items.empty() || *l->indice == 0){
 						*l->indice = -1;
-						listMenu.checkFilter();
+						listMenu.checkFilter(cfgEmu);
 					} else if (items.size() > 0){
 						if (*l->indice == -1){
 							*l->indice = items.size() - 1;
 						} else {
 							*l->indice = *l->indice - 1;
 						}
-						listMenu.checkFilter();
+						listMenu.checkFilter(cfgEmu);
 					}
 				}
 			} else if (gameMenu->joystick->inputs.getAnyTap(0, JOY_BUTTON_DOWN) && !menuFilter->opciones.empty()) {
@@ -544,6 +576,11 @@ int processInputs(GameMenu*& gameMenu, ListMenu &listMenu, bool generalConfig){
 				gameMenu->clearOverlay();
 				//Volvemos al juego
 				gameMenu->setEmuStatus(gameMenu->getLastStatus());
+				//Update the startPlaying counter
+				if (listMenu.curPos >= 0 && listMenu.curPos < (int)listMenu.filteredGames.size()){
+					auto& game = listMenu.filteredGames.at(listMenu.curPos);
+					game->startPlaying = SDL_GetTicks();
+				}
 			}
 			return 0;
 		}
