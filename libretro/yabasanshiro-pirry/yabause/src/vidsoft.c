@@ -41,6 +41,7 @@
 
 #include "yui.h"
 #include "threads.h"
+#include "yab_perf.h"
 
 #include <stdlib.h>
 #include <limits.h>
@@ -91,8 +92,8 @@ void VIDSoftVdp1SystemClipping(u8 * ram, Vdp1 * regs);
 void VIDSoftVdp1LocalCoordinate(u8 * ram, Vdp1 * regs);
 void VIDSoftVdp1ReadFrameBuffer(u32 type, u32 addr, void * out);
 void VIDSoftVdp1WriteFrameBuffer(u32 type, u32 addr, u32 val);
-void VIDSoftVdp1EraseWrite(){};
-void VIDSoftVdp1FrameChange(){};
+void VIDSoftVdp1EraseWrite(void);
+void VIDSoftVdp1FrameChange(void);
 int VIDSoftVdp2Reset(void);
 void VIDSoftVdp2DrawStart(void);
 void VIDSoftVdp2DrawEnd(void);
@@ -419,7 +420,9 @@ static INLINE int Vdp2FetchPixel(vdp2draw_struct *info, int x, int y, u32 *color
          if (!(*dot & 0x8000) && info->transparencyenable) return 0;
          else
          {
-            *color = COLSAT2YAB16(0, *dot);
+            /* [yabause] the colour in the Saturn order 0x00BBGGRR like the palette colours: the callers convert it with
+               COLSAT2YAB32. COLSAT2YAB16 here converted it twice on big-endian hosts (Xbox 360): green tint. */
+            *color = ((*dot & 0x1F) << 3) | ((*dot & 0x3E0) << 6) | ((*dot & 0x7C00) << 9);
             return 1;
          }
       case 4: // 32 BPP
@@ -427,7 +430,7 @@ static INLINE int Vdp2FetchPixel(vdp2draw_struct *info, int x, int y, u32 *color
          if (!(*dot & 0x80000000) && info->transparencyenable) return 0;
          else
          {
-            *color = COLSAT2YAB32(0, *dot);
+            *color = *dot & 0xFFFFFF;   /* [yabause] Saturn order, converted once by the callers (see 16 BPP) */
             return 1;
          }
       default:
@@ -1312,7 +1315,7 @@ static void FASTCALL Vdp2DrawRotationFP(vdp2draw_struct *info, vdp2rotationparam
          if (info->linescreen > 1)
          {
             lineColorAddr = (T1ReadWord(ram, lineAddr) & 0x780) | p->linescreen;
-            lineColor = Vdp2ColorRamGetColor(lineColorAddr, color_ram);
+            lineColor = Vdp2ColorRamGetColorSoft(lineColorAddr, color_ram);
             lineAddr += lineInc;
             TitanPutLineHLine(info->linescreen, j, COLSAT2YAB32(0x3F, lineColor));
          }
@@ -1521,7 +1524,7 @@ static void Vdp2DrawLineScreen(void)
       for (i = 0; i < vdp2height; i++)
       {
          color = T1ReadWord(Vdp2Ram, scrAddr) & 0x7FF;
-         dot = Vdp2ColorRamGetColor(color, Vdp2ColorRam);
+         dot = Vdp2ColorRamGetColorSoft(color, Vdp2ColorRam);
          scrAddr += 2;
 
          TitanPutLineHLine(1, i, COLSAT2YAB32(alpha, dot));
@@ -1531,7 +1534,7 @@ static void Vdp2DrawLineScreen(void)
    {
       /* single color, implemented but not tested... */
       color = T1ReadWord(Vdp2Ram, scrAddr) & 0x7FF;
-      dot = Vdp2ColorRamGetColor(color, Vdp2ColorRam);
+      dot = Vdp2ColorRamGetColorSoft(color, Vdp2ColorRam);
       for (i = 0; i < vdp2height; i++)
          TitanPutLineHLine(1, i, COLSAT2YAB32(alpha, dot));
    }
@@ -2386,7 +2389,8 @@ int VIDSoftVdp1Reset(void)
 
 //////////////////////////////////////////////////////////////////////////////
 
-void VIDSoftVdp1DrawStartBody(Vdp1* regs, u8 * back_framebuffer)
+/* Framebuffer geometry from TVMR/FBCR (also needed by the erase). */
+static void VIDSoftVdp1SetupFrameBuffer(Vdp1* regs)
 {
    if (regs->FBCR & 8)
       vdp1interlace = 2;
@@ -2416,8 +2420,16 @@ void VIDSoftVdp1DrawStartBody(Vdp1* regs, u8 * back_framebuffer)
       vdp1height = 256;
       vdp1pixelsize = 2;
    }
+}
 
-   VIDSoftVdp1EraseFrameBuffer(regs, back_framebuffer);
+/* The erase and the frame change are not done here: vdp2.cpp decides them
+   per field and calls VIDSoftVdp1EraseWrite / VIDSoftVdp1FrameChange, as for
+   the OpenGL renderer. Erasing here wiped what earlier calls had drawn when a
+   command list is processed over several Vdp1Draw calls. */
+void VIDSoftVdp1DrawStartBody(Vdp1* regs, u8 * back_framebuffer)
+{
+   (void)back_framebuffer;
+   VIDSoftVdp1SetupFrameBuffer(regs);
 
    //night warriors doesn't set clipping most frames and uses
    //the last part of the vdp1 framebuffer as scratch ram
@@ -2427,6 +2439,7 @@ void VIDSoftVdp1DrawStartBody(Vdp1* regs, u8 * back_framebuffer)
 
 void VIDSoftVdp1DrawStart()
 {
+   YPERF_PUSH(YPERF_V1);
    if (vidsoft_vdp1_thread_enabled)
    {
       VidsoftWaitForVdp1Thread();
@@ -2450,6 +2463,7 @@ void VIDSoftVdp1DrawStart()
       VIDSoftVdp1DrawStartBody(Vdp1Regs, vdp1backframebuffer);
       Vdp1DrawCommands(Vdp1Ram, Vdp1Regs, vdp1backframebuffer);
    }
+   YPERF_POP();
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -3720,7 +3734,7 @@ void VidsoftDrawSprite(Vdp2 * vdp2_regs, u8 * spr_window_mask, u8* vdp1_front_fr
                      continue;
                   }
 
-                  dot = Vdp2ColorRamGetColor(vdp1coloroffset + pixel,color_ram);
+                  dot = Vdp2ColorRamGetColorSoft(vdp1coloroffset + pixel,color_ram);
 
                   if (TestBothWindow(vdp2_regs->WCTLD >> 8, colorcalcwindow, i, i2) && (vdp2_regs->CCCTL & 0x40))
                   {
@@ -3809,7 +3823,7 @@ void VidsoftDrawSprite(Vdp2 * vdp2_regs, u8 * spr_window_mask, u8* vdp1_front_fr
                      continue;
                   }
 
-                  dot = Vdp2ColorRamGetColor(vdp1coloroffset + pixel, color_ram);
+                  dot = Vdp2ColorRamGetColorSoft(vdp1coloroffset + pixel, color_ram);
 
                   if (TestBothWindow(vdp2_regs->WCTLD >> 8, colorcalcwindow, i, i2) && (vdp2_regs->CCCTL & 0x40))
                   {
@@ -3872,9 +3886,11 @@ void VIDSoftVdp2DrawEnd(void)
       while (!vidsoft_thread_context.draw_finished[TITAN_SPRITE]){}
    }
 
+   YPERF_PUSH(YPERF_TITAN);
    TitanRender(dispbuffer);
+   YPERF_POP();
 
-   VIDSoftVdp1SwapFrameBuffer();
+   /* the VDP1 framebuffers are swapped by VIDSoftVdp1FrameChange */
 
    if (OSDUseBuffer())
       OSDDisplayMessages(dispbuffer, vdp2width, vdp2height);
@@ -3949,6 +3965,7 @@ void VIDSoftVdp2DrawScreens(void)
    int layer_priority[6] = { 0 };
    int num_threads_dispatched = 0;
 
+   YPERF_PUSH(YPERF_V2MISC);
    VIDSoftVdp2SetResolution(Vdp2Regs->TVMD);
    layer_priority[TITAN_NBG0] = Vdp2Regs->PRINA & 0x7;
    layer_priority[TITAN_NBG1] = ((Vdp2Regs->PRINA >> 8) & 0x7);
@@ -3986,7 +4003,9 @@ void VIDSoftVdp2DrawScreens(void)
    }
    else
    {
+      YPERF_PUSH(YPERF_V2SPR);
       VidsoftDrawSprite(Vdp2Regs, sprite_window_mask, vdp1frontframebuffer, Vdp2Ram, Vdp1Regs, Vdp2Lines, Vdp2ColorRam);
+      YPERF_POP();
    }
 
    if (vidsoft_num_layer_threads > 0)
@@ -3999,12 +4018,16 @@ void VIDSoftVdp2DrawScreens(void)
    }
    else
    {
+      YPERF_PUSH(YPERF_V2NBG);
       Vdp2DrawNBG0(Vdp2Lines, Vdp2Regs, Vdp2Ram, Vdp2ColorRam, cell_scroll_data);
       Vdp2DrawNBG1(Vdp2Lines, Vdp2Regs, Vdp2Ram, Vdp2ColorRam, cell_scroll_data);
       Vdp2DrawNBG2(Vdp2Lines, Vdp2Regs, Vdp2Ram, Vdp2ColorRam, cell_scroll_data);
       Vdp2DrawNBG3(Vdp2Lines, Vdp2Regs, Vdp2Ram, Vdp2ColorRam, cell_scroll_data);
+      YPERF_SWITCH(YPERF_V2RBG);
       Vdp2DrawRBG0(Vdp2Lines, Vdp2Regs, Vdp2Ram, Vdp2ColorRam, cell_scroll_data);
+      YPERF_POP();
    }
+   YPERF_POP();
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -4135,7 +4158,7 @@ void VIDSoftVdp1EraseFrameBuffer(Vdp1* regs, u8 * back_framebuffer)
    int i,i2;
    int w,h;
 
-   if (((regs->FBCR & 2) == 0) || Vdp1External.manualerase)
+   VIDSoftVdp1SetupFrameBuffer(regs);
    {
       h = (regs->EWRR & 0x1FF) + 1;
       if (h > vdp1height) h = vdp1height;
@@ -4166,8 +4189,29 @@ void VIDSoftVdp1EraseFrameBuffer(Vdp1* regs, u8 * back_framebuffer)
             }
          }
       }
-      Vdp1External.manualerase = 0;
    }
+}
+
+/* vdp2.cpp (VBlank-OUT): erase the displayed framebuffer; after the frame
+   change it becomes the draw buffer (same as YglEraseWriteVDP1). */
+void VIDSoftVdp1EraseWrite(void)
+{
+   YPERF_PUSH(YPERF_V1ERASE);
+   if (vidsoft_vdp1_thread_enabled)
+      VidsoftWaitForVdp1Thread();
+   VIDSoftVdp1EraseFrameBuffer(Vdp1Regs, vdp1frontframebuffer);
+   YPERF_POP();
+}
+
+/* vdp2.cpp (VBlank-OUT): swap the draw and display framebuffers. */
+void VIDSoftVdp1FrameChange(void)
+{
+   u8 *temp;
+   if (vidsoft_vdp1_thread_enabled)
+      VidsoftWaitForVdp1Thread();
+   temp = vdp1frontframebuffer;
+   vdp1frontframebuffer = vdp1backframebuffer;
+   vdp1backframebuffer = temp;
 }
 
 //////////////////////////////////////////////////////////////////////////////

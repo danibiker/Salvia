@@ -51,6 +51,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301  USA
 #include "scsp.h"
 #include "scu.h"
 #include "smpc.h"
+#include "yab_perf.h"
 #include "yui.h"
 
 #define CDB_HIRQ_CMOK      0x0001
@@ -105,6 +106,17 @@ ip_struct *cdip = NULL;
 extern CDInterface *CDCoreList[];
 
 //////////////////////////////////////////////////////////////////////////////
+
+/* Lectura de un sector de la imagen, medida como [PERF] cdio. */
+static int Cs2ReadSector(u32 fad, void *buffer)
+{
+  int ret;
+  YPERF_PUSH(YPERF_CDIO);
+  ret = Cs2Area->cdi->ReadSectorFAD(fad, buffer);
+  YPERF_POP();
+  YPERF_COUNT(YPERF_C_CDSECT, 1);
+  return ret;
+}
 
 static INLINE void doCDReport(u8 status)
 {
@@ -1007,7 +1019,14 @@ void Cs2Exec(u32 timing) {
          case CDB_STAT_PLAY:
          {
             partition_struct * playpartition;
-            int ret = Cs2ReadFilteredSector(Cs2Area->FAD, &playpartition);
+            int ret;
+            /* [yabause] The disc image is read ahead on a thread of its own (cdbase.c). While the
+               sector is still on its way from the device (from USB a seek can take 300 ms), the drive
+               stays on it for this period, as a real drive does while it seeks, instead of stopping
+               the whole emulation until the device answers. */
+            if (Cs2Area->cdi == &ISOCD && !ISOCDSectorReady(Cs2Area->FAD))
+               break;
+            ret = Cs2ReadFilteredSector(Cs2Area->FAD, &playpartition);
 
             switch (ret)
             {
@@ -1212,6 +1231,9 @@ void Cs2Execute(void) {
       break;
     case 0x04:
       CDLOG("cs2\t: Command: initializeCDSystem %04x %04x %04x %04x %04x\n", Cs2Area->reg.HIRQ, Cs2Area->reg.CR1, Cs2Area->reg.CR2, Cs2Area->reg.CR3, Cs2Area->reg.CR4);
+#ifdef CDDEBUG
+      CDLOG("cs2\t:   (MSH2 pc %08X pr %08X, line %d)\n", MSH2->regs.PC, MSH2->regs.PR, yabsys.LineCount);
+#endif
       Cs2InitializeCDSystem();
       break;
     case 0x05:
@@ -1760,13 +1782,16 @@ void Cs2PlayDisc(void) {
   u32 pdpmode;
 
   // Get all the arguments
+  u32 length;
+  int pdnopickup;
+  u32 current_fad;
   pdspos = ((Cs2Area->reg.CR1 & 0xFF) << 16) | Cs2Area->reg.CR2;
   pdepos = ((Cs2Area->reg.CR3 & 0xFF) << 16) | Cs2Area->reg.CR4;
   pdpmode = Cs2Area->reg.CR3 >> 8;
-  const int pdnopickup = (pdpmode != 0xFF) && (pdpmode & 0x80);   /* "no pickup change" */
+  pdnopickup = (pdpmode != 0xFF) && (pdpmode & 0x80);   /* "no pickup change" */
 
   //CDLOG("[CDB] Command: Play; Start = 0x%06x, End = 0x%06x, Mode = 0x%02x", pdspos, pdepos, pdpmode);
-   u32 current_fad = Cs2Area->FAD;
+   current_fad = Cs2Area->FAD;
   // Convert Start Position to playFAD
   if (pdspos == 0xFFFFFF || pdpmode == 0xFF) // This still isn't right
   {
@@ -1851,7 +1876,7 @@ void Cs2PlayDisc(void) {
 
   Cs2Area->_periodiccycles = 0;
 
-  u32 length = 0;
+  length = 0;
   // Calculate Seek time
   length = abs((int)current_fad - (int)Cs2Area->FAD);
   Cs2Area->_periodictiming = length; // seektime
@@ -2718,8 +2743,9 @@ void Cs2PutSectorData(void) {
          partition_struct *putpartition = &Cs2Area->partition[psdbufno];
          u32 i;
 
+         int startpos;
          putpartition->size = 0;
-         int startpos = putpartition->numblocks;
+         startpos = putpartition->numblocks;
          for (i = 0; i < psdsectnum; i++)
          {
             putpartition->block[putpartition->numblocks] = Cs2AllocateBlock(&putpartition->blocknum[putpartition->numblocks], Cs2Area->putsectsize);
@@ -2755,6 +2781,9 @@ void Cs2CopySectorData(void) {
   u32 dest = Cs2Area->reg.CR1 & 0xFF;
   u32 count = Cs2Area->reg.CR4 & 0xFF;
 
+  int i;
+  partition_struct *putpartition;
+  partition_struct *srcpartition;
   if (source >= 0x18 || dest >= 0x18) {
     Cs2Area->status = CDB_STAT_ERROR; // ToDo: check
     doCDReport(Cs2Area->status);
@@ -2762,8 +2791,8 @@ void Cs2CopySectorData(void) {
     return;
   }
 
-  partition_struct *putpartition = &Cs2Area->partition[dest];
-  partition_struct *srcpartition = &Cs2Area->partition[source];
+  putpartition = &Cs2Area->partition[dest];
+  srcpartition = &Cs2Area->partition[source];
   if (offset == 0xFFFF) {
     offset = srcpartition->numblocks - 1;
   }
@@ -2772,10 +2801,12 @@ void Cs2CopySectorData(void) {
     count = srcpartition->numblocks - offset;
   }
 
-  for (int i = 0; i < count; i++) {
+  for (i = 0; i < count; i++) {
+    u8 *dest_ptr;
+    u8 *src_ptr;
     putpartition->block[putpartition->numblocks] = Cs2AllocateBlock(&putpartition->blocknum[putpartition->numblocks],2352);
-    u8 *dest_ptr =  putpartition->block[putpartition->numblocks]->data;
-    u8 *src_ptr = srcpartition->block[offset+i]->data;
+    dest_ptr = putpartition->block[putpartition->numblocks]->data;
+    src_ptr = srcpartition->block[offset+i]->data;
     memcpy(dest_ptr, src_ptr, sizeof(u8) * 2352);
     putpartition->numblocks++;
     putpartition->size += 2352;
@@ -2796,6 +2827,9 @@ void Cs2MoveSectorData(void) {
   u32 dest = Cs2Area->reg.CR1 & 0xFF;
   u32 count = Cs2Area->reg.CR4 & 0xFF;
 
+  int i;
+  partition_struct *putpartition;
+  partition_struct *srcpartition;
   if (source >= 0x18 || dest >= 0x18) {
     Cs2Area->status = CDB_STAT_ERROR; // ToDo: check
     doCDReport(Cs2Area->status);
@@ -2803,8 +2837,8 @@ void Cs2MoveSectorData(void) {
     return;
   }
 
-  partition_struct *putpartition = &Cs2Area->partition[dest];
-  partition_struct *srcpartition = &Cs2Area->partition[source];
+  putpartition = &Cs2Area->partition[dest];
+  srcpartition = &Cs2Area->partition[source];
   if (offset == 0xFFFF) {
     offset = srcpartition->numblocks - 1;
   }
@@ -2813,7 +2847,7 @@ void Cs2MoveSectorData(void) {
     count = srcpartition->numblocks - offset;
   }
 
-  for (int i = 0; i < count; i++) {
+  for (i = 0; i < count; i++) {
     putpartition->block[putpartition->numblocks] = srcpartition->block[offset + i];
     srcpartition->numblocks--;
     srcpartition->size -= 2352;
@@ -3955,7 +3989,7 @@ partition_struct * Cs2ReadUnFilteredSector(u32 rufsFAD) {
         return NULL;
 
      // read a sector using cd interface function
-     if (!Cs2Area->cdi->ReadSectorFAD(rufsFAD, Cs2Area->workblock.data))
+     if (!Cs2ReadSector(rufsFAD, Cs2Area->workblock.data))
         return NULL;
 
      // convert raw sector to type specified in getsectsize
@@ -4036,7 +4070,7 @@ int Cs2ReadFilteredSector(u32 rfsFAD, partition_struct **partition) {
   if (Cs2Area->outconcddev != NULL && !Cs2Area->isbufferfull)
   {     
      // read a sector using cd interface function to workblock.data
-     if (!Cs2Area->cdi->ReadSectorFAD(rfsFAD, Cs2Area->workblock.data))
+     if (!Cs2ReadSector(rfsFAD, Cs2Area->workblock.data))
      {
         *partition = NULL;
         return -2;
@@ -4078,7 +4112,7 @@ int Cs2ReadFilteredSector(u32 rfsFAD, partition_struct **partition) {
   }
   else{
     // read a sector using cd interface function to workblock.data
-    if (!Cs2Area->cdi->ReadSectorFAD(rfsFAD, Cs2Area->workblock.data))
+    if (!Cs2ReadSector(rfsFAD, Cs2Area->workblock.data))
     {
       *partition = NULL;
       return -2;
@@ -4128,12 +4162,12 @@ u8 Cs2GetIP(int autoregion) {
       // Make sure we're dealing with a saturn game
       if (memcmp(buf, "SEGA SEGASATURN", 15) == 0)
       {
+         char tmp[11];
          memcpy(cdip->system, buf, 16);
          cdip->system[16]='\0';
          memcpy(cdip->company, buf+0x10, 16);
          cdip->company[16]='\0';
 
-         char tmp[11];
          memcpy(tmp, buf+0x20, 0x0A);
          tmp[10]='\0';
          sscanf(tmp, "%s", cdip->itemnum);
@@ -4322,11 +4356,12 @@ int Cs2SaveState(FILE * fp) {
    // Write partition data
    for (i = 0; i < MAX_SELECTORS; i++)
    {
+      u32 index;
       ywrite(&check, (void *)&Cs2Area->partition[i].size, 4, 1, fp);
       ywrite(&check, (void *)Cs2Area->partition[i].blocknum, 1, MAX_BLOCKS, fp);
       ywrite(&check, (void *)&Cs2Area->partition[i].numblocks, 1, 1, fp);
 
-      u32 index = 0;
+      index = 0;
       for (i2 = 0; i2 < MAX_BLOCKS; i2++)
       {
         if (Cs2Area->partition[i].block[i2] == NULL)
@@ -4476,11 +4511,12 @@ int Cs2LoadState(FILE * fp, int version, int size) {
    // Read partition data
    for (i = 0; i < MAX_SELECTORS; i++)
    {
+      u32 index;
       yread(&check, (void *)&Cs2Area->partition[i].size, 4, 1, fp);
       yread(&check, (void *)Cs2Area->partition[i].blocknum, 1, MAX_BLOCKS, fp);
       yread(&check, (void *)&Cs2Area->partition[i].numblocks, 1, 1, fp);
 
-      u32 index=0;
+      index = 0;
       for (i2 = 0; i2 < MAX_BLOCKS; i2++)
       {
         yread(&check, (void *)&index, 4, 1, fp);

@@ -192,7 +192,7 @@ typedef struct
       u32 H:16; // 0xFFFFFF40
       u32 L:16; // 0xFFFFFF42
     } part;
-    u16 all;
+    u32 all;
   } BARA;
 
   union {
@@ -200,7 +200,7 @@ typedef struct
       u32 H:16; // 0xFFFFFF44
       u32 L:16; // 0xFFFFFF46
     } part;
-    u16 all;
+    u32 all;
   } BAMRA;
 #else
   union {
@@ -208,7 +208,7 @@ typedef struct
       u32 L:16; // 0xFFFFFF42
       u32 H:16; // 0xFFFFFF40
     } part;
-    u16 all;
+    u32 all;
   } BARA;
 
   union {
@@ -216,7 +216,7 @@ typedef struct
       u32 L:16; // 0xFFFFFF46
       u32 H:16; // 0xFFFFFF44
     } part;
-    u16 all;
+    u32 all;
   } BAMRA;
 #endif
    u32 BBRA;   // 0xFFFFFF48
@@ -226,7 +226,7 @@ typedef struct
       u32 H:16; // 0xFFFFFF60
       u32 L:16; // 0xFFFFFF62
     } part;
-    u16 all;
+    u32 all;
   } BARB;
 
   union {
@@ -234,7 +234,7 @@ typedef struct
       u32 H:16; // 0xFFFFFF64
       u32 L:16; // 0xFFFFFF66
     } part;
-    u16 all;
+    u32 all;
   } BAMRB;
 #else
   union {
@@ -242,7 +242,7 @@ typedef struct
       u32 L:16; // 0xFFFFFF62
       u32 H:16; // 0xFFFFFF60
     } part;
-    u16 all;
+    u32 all;
   } BARB;
 
   union {
@@ -250,7 +250,7 @@ typedef struct
       u32 L:16; // 0xFFFFFF66
       u32 H:16; // 0xFFFFFF64
     } part;
-    u16 all;
+    u32 all;
   } BAMRB;
 #endif
    u32 BBRB;   // 0xFFFFFF68
@@ -260,7 +260,7 @@ typedef struct
       u32 H:16; // 0xFFFFFF70
       u32 L:16; // 0xFFFFFF72
     } part;
-    u16 all;
+    u32 all;
   } BDRB;
 
   union {
@@ -268,7 +268,7 @@ typedef struct
       u32 H:16; // 0xFFFFFF74
       u32 L:16; // 0xFFFFFF76
     } part;
-    u16 all;
+    u32 all;
   } BDMRB;
 #else
   union {
@@ -276,7 +276,7 @@ typedef struct
       u32 L:16; // 0xFFFFFF72
       u32 H:16; // 0xFFFFFF70
     } part;
-    u16 all;
+    u32 all;
   } BDRB;
 
   union {
@@ -284,7 +284,7 @@ typedef struct
       u32 L:16; // 0xFFFFFF76
       u32 H:16; // 0xFFFFFF74
     } part;
-    u16 all;
+    u32 all;
   } BDMRB;
 #endif
    u32 BRCR;   // 0xFFFFFF78

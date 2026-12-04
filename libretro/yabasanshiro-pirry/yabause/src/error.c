@@ -74,7 +74,7 @@ void YabSetError(int type, const void *extra)
 #endif
          sh = (SH2_struct *)extra;
          SH2GetRegisters(sh, &sh->regs);
-         sprintf(tempstr, "%s SH2 invalid opcode\n\n"
+         sprintf(tempstr, "%s SH2 invalid opcode PC=%08lX PR=%08lX SR=%08lX VBR=%08lX R15=%08lX\n\n"   /* [yabause] key registers first: the frontend log cuts long lines */
                           "R0 =  %08lX\tR12 =  %08lX\n"
                           "R1 =  %08lX\tR13 =  %08lX\n"
                           "R2 =  %08lX\tR14 =  %08lX\n"
@@ -87,6 +87,7 @@ void YabSetError(int type, const void *extra)
                           "R9 =  %08lX\tPR =   %08lX\n"
                           "R10 = %08lX\tPC =   %08lX\n"
                           "R11 = %08lX\n", sh->isslave ? "Slave" : "Master",
+                          (long)sh->regs.PC, (long)sh->regs.PR, (long)sh->regs.SR.all, (long)sh->regs.VBR, (long)sh->regs.R[15],
                           (long)sh->regs.R[0], (long)sh->regs.R[12],
                           (long)sh->regs.R[1], (long)sh->regs.R[13],
                           (long)sh->regs.R[2], (long)sh->regs.R[14],
@@ -99,6 +100,11 @@ void YabSetError(int type, const void *extra)
                           (long)sh->regs.R[9], (long)sh->regs.PR,
                           (long)sh->regs.R[10], (long)sh->regs.PC,
                           (long)sh->regs.R[11]);
+         {   /* [yabause] one line: the frontend log keeps only the first line of a message */
+            char *q;
+            for (q = tempstr; *q; q++)
+               if (*q == '\n' && q[1] != '\0') *q = ' ';
+         }
          LOG(tempstr);
          YuiErrorMsg(tempstr);
          break;

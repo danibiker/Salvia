@@ -53,16 +53,13 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301  USA
 #include "vidsoft.h"
 #include "threads.h"
 #include "sh2core.h"
-#include <atomic>
-#include <condition_variable>
-#include <chrono>
+#include "yab_atomic.h"   /* std::atomic, also on Visual Studio 2010 */
+#include "yab_pthread.h"  /* pthreads, or a small replacement on VS2010/XDK */
+#include "yab_perf.h"
 extern "C" { extern volatile int g_ptmr_this_frame; }   /* vdp2.cpp */
 
 
 using std::atomic;
-using std::condition_variable;
-using std::mutex;
-namespace chrono = std::chrono;
 
 extern "C" {
 u8 * Vdp1Ram;
@@ -94,11 +91,14 @@ the snapshot copies only the marked ones. Deliberately not hooked into
 Vdp1MarkVramWrite(), whose bookkeeping depends on g_texcache_persist. */
 #define V1SNAP_PAGES 128            /* 0x80000 / 4096 */
 static u8  v1_snap_dirty[V1SNAP_PAGES];
-static int v1_snap_all = 1;        /* first snapshot: copy everything */
+static int v1_snap_all = 1;        /* first snapshot: copy everything */
+/* [yabause] pages written since the last upload of VDP1 RAM to the GPU (VDP1 textures decoded on the GPU,
+   YglUploadVdp1Tables): same marking as the snapshot, cleared by the renderer */
+extern "C" { u8 g_v1gpu_dirty[V1SNAP_PAGES]; int g_v1gpu_all = 1; }
 
 /* Mark everything as changed after reset and savestate load, since Vdp1Ram is
 overwritten there without going through the write functions. */
-extern "C" void Vdp1RamSnapAllNew(void) { v1_snap_all = 1; }
+extern "C" void Vdp1RamSnapAllNew(void) { v1_snap_all = 1; g_v1gpu_all = 1; }
 
 /* Shared by both drawing paths: the VBlank-OUT path (vdp2.cpp) and the immediate
 draw path via PTMR=1 / VDPEV_DIRECT_DRAW (further down in this file). */
@@ -132,9 +132,18 @@ Vdp1 * Vdp1Regs;
 Vdp1External_struct Vdp1External = { 0 };
 }
 
-atomic<int> vdp1_clock{ 0 };
-condition_variable vdp1_clock_cv;
-mutex vdp1_clock_mtx;
+atomic<int> vdp1_clock(0);
+/* Serialises Vdp1DrawCommands. A pthread mutex instead of std::mutex, so that
+   this also builds where there is no <mutex> (Visual Studio 2010, Xbox 360). */
+static pthread_mutex_t vdp1_clock_mtx = PTHREAD_MUTEX_INITIALIZER;
+struct Vdp1ClockLock {
+  pthread_mutex_t *m_;
+  explicit Vdp1ClockLock(pthread_mutex_t *m) : m_(m) { pthread_mutex_lock(m_); }
+  ~Vdp1ClockLock() { pthread_mutex_unlock(m_); }
+private:
+  Vdp1ClockLock(const Vdp1ClockLock &);
+  Vdp1ClockLock &operator=(const Vdp1ClockLock &);
+};
 
 // Texture cache persistence; see the comment in vdp1.h.
 u32 v1_page_seq[128];
@@ -158,6 +167,23 @@ void Vdp1MarkVramWrite(u32 addr, u32 size) {
    if (pg1 != pg0) __atomic_store_n(&v1_page_seq[pg1], seq, __ATOMIC_RELEASE);
 }
 
+
+/* [yabause] After a contiguous SCU DMA block into VDP1 RAM (SucDmaExec, scu.c): the effect of
+   Vdp1RamWriteWord for the whole block, once per touched 4 KB page instead of once per word. */
+extern "C" void Vdp1RamBlockWritten(u32 addr, u32 bytes) {
+   if (bytes == 0) return;
+   addr &= 0x7FFFF;
+   vdp1_clock = 0;
+   u32 rest = bytes;
+   u32 a = addr;
+   while (rest > 0) {
+      u32 page_end = (a | 0xFFF) + 1;
+      u32 n = page_end - a; if (n > rest) n = rest;
+      v1_snap_dirty[a >> 12] = 1; g_v1gpu_dirty[a >> 12] = 1;
+      Vdp1MarkVramWrite(a, n);
+      rest -= n; a = (a + n) & 0x7FFFF;
+   }
+}
 void Vdp1TexStampFlush(void) {
    v1_flush_seq = ++v1_wseq;
 }
@@ -173,7 +199,9 @@ void Vdp1_onHblank() {
 #if defined(YAB_ASYNC_RENDERING)
     vdp1_clock_cv.notify_one();
 #else
+    YPERF_PUSH(YPERF_V1);
     Vdp1DrawCommands(Vdp1Ram, Vdp1Regs, NULL);
+    YPERF_POP();
 #endif
   }
 #else
@@ -209,7 +237,7 @@ extern "C" void FASTCALL Vdp1RamWriteByte(u32 addr, u8 val) {
    addr &= 0x7FFFF;
    T1WriteByte(Vdp1Ram, addr, val);
    vdp1_clock = 0;
-   v1_snap_dirty[addr >> 12] = 1;
+   v1_snap_dirty[addr >> 12] = 1; g_v1gpu_dirty[addr >> 12] = 1;
    Vdp1MarkVramWrite(addr, 1);
 }
 
@@ -218,7 +246,8 @@ extern "C" void FASTCALL Vdp1RamWriteWord(u32 addr, u16 val) {
    addr &= 0x7FFFF;
    T1WriteWord(Vdp1Ram, addr, val);
    vdp1_clock = 0;
-   v1_snap_dirty[addr >> 12] = 1; v1_snap_dirty[((addr + 1) & 0x7FFFF) >> 12] = 1;
+   v1_snap_dirty[addr >> 12] = 1; v1_snap_dirty[((addr + 1) & 0x7FFFF) >> 12] = 1;
+   g_v1gpu_dirty[addr >> 12] = 1; g_v1gpu_dirty[((addr + 1) & 0x7FFFF) >> 12] = 1;
    Vdp1MarkVramWrite(addr, 2);
 }
 
@@ -229,7 +258,8 @@ extern "C" void FASTCALL Vdp1RamWriteLong(u32 addr, u32 val) {
    //LOG("Vdp1RamWriteLong @ %08X", CurrentSH2->regs.PC);
    T1WriteLong(Vdp1Ram, addr, val);
    vdp1_clock = 0;
-   v1_snap_dirty[addr >> 12] = 1; v1_snap_dirty[((addr + 3) & 0x7FFFF) >> 12] = 1;
+   v1_snap_dirty[addr >> 12] = 1; v1_snap_dirty[((addr + 3) & 0x7FFFF) >> 12] = 1;
+   g_v1gpu_dirty[addr >> 12] = 1; g_v1gpu_dirty[((addr + 3) & 0x7FFFF) >> 12] = 1;
    Vdp1MarkVramWrite(addr, 4);
 }
 
@@ -641,9 +671,24 @@ extern "C" void FASTCALL Vdp1WriteLong(u32 addr, UNUSED u32 val) {
 
 //////////////////////////////////////////////////////////////////////////////
 
+#if YAB_V1DUMP
+/* [yabause] one VDP1 command for the L3+R3 dump (vidogl.c): its words as read from VDP1 RAM */
+static void Vdp1DumpCommand(u8 *ram, Vdp1 *regs, u16 command, int n)
+{
+   u16 w[15];
+   int i;
+   for (i = 0; i < 15; i++)
+      w[i] = T1ReadWord(ram, regs->addr + i * 2);
+   yab_v1dump("C%04d @%05X ctrl=%04X link=%04X pmod=%04X colr=%04X srca=%04X size=%04X(%dx%d) A=%d,%d B=%d,%d "
+              "C=%d,%d D=%d,%d grda=%04X local=%d,%d%s\n", n, (unsigned)regs->addr, w[0], w[1], w[2], w[3], w[4], w[5],
+              ((w[5] >> 8) & 0x3F) * 8, w[5] & 0xFF, (s16)w[6], (s16)w[7], (s16)w[8], (s16)w[9], (s16)w[10],
+              (s16)w[11], (s16)w[12], (s16)w[13], w[14], regs->localX, regs->localY, (command & 0x4000) ? " SKIP" : "");
+}
+#endif
+
 extern "C" void Vdp1DrawCommands(u8 * ram, Vdp1 * regs, u8* back_framebuffer)
 {
-  std::unique_lock<std::mutex> lk(vdp1_clock_mtx);
+  Vdp1ClockLock lk(&vdp1_clock_mtx);
   LOG("VDP1: DrawCommands - %08X\n", regs->addr);
   regs->COPR = regs->addr >> 3;
   if (regs->addr > 0x7FFFF) {
@@ -664,6 +709,7 @@ extern "C" void Vdp1DrawCommands(u8 * ram, Vdp1 * regs, u8* back_framebuffer)
 
    while (!(command & 0x8000) && command_count < 4096) { // fix me
       regs->COPR = regs->addr >> 3;
+      YPERF_COUNT(YPERF_C_V1CMD, 1);
       u32 to = 0;
 #if 0
 #if defined(YAB_ASYNC_RENDERING)
@@ -688,35 +734,50 @@ extern "C" void Vdp1DrawCommands(u8 * ram, Vdp1 * regs, u8* back_framebuffer)
             command |= 0x4000;
       }
 
+#if YAB_V1DUMP
+      if (g_v1dump_on) Vdp1DumpCommand(ram, regs, command, command_count);
+#endif
       // First, process the command
       if (!(command & 0x4000)) { // if (!skip)
          switch (command & 0x000F) {
          case 0: // normal sprite draw
             g_v1_drawn++;
+            YPERF_PUSH(YPERF_V1SPR);
             VIDCore->Vdp1NormalSpriteDraw(ram, regs, back_framebuffer);
+            YPERF_POP();
             break;
          case 1: // scaled sprite draw
             g_v1_drawn++;
+            YPERF_PUSH(YPERF_V1SPR);
             VIDCore->Vdp1ScaledSpriteDraw(ram, regs, back_framebuffer);
+            YPERF_POP();
             break;
          case 2: // distorted sprite draw
          case 3: /* this one should be invalid, but some games
                  (Hardcore 4x4 for instance) use it instead of 2 */
             g_v1_drawn++;
+            YPERF_PUSH(YPERF_V1DIST);
             VIDCore->Vdp1DistortedSpriteDraw(ram, regs, back_framebuffer);
+            YPERF_POP();
             break;
          case 4: // polygon draw
             g_v1_drawn++;
+            YPERF_PUSH(YPERF_V1POLY);
             VIDCore->Vdp1PolygonDraw(ram, regs, back_framebuffer);
+            YPERF_POP();
             break;
          case 5: // polyline draw
          case 7: // undocumented mirror
             g_v1_drawn++;
+            YPERF_PUSH(YPERF_V1LINE);
             VIDCore->Vdp1PolylineDraw(ram, regs, back_framebuffer);
+            YPERF_POP();
             break;
          case 6: // line draw
             g_v1_drawn++;
+            YPERF_PUSH(YPERF_V1LINE);
             VIDCore->Vdp1LineDraw(ram, regs, back_framebuffer);
+            YPERF_POP();
             break;
          case 8: // user clipping coordinates
          case 11: // undocumented mirror

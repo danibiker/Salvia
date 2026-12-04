@@ -508,6 +508,8 @@ int ListMenu::getCartForSystem(int systemid){
 			return cart_mcd;
 		case 21:
 			return cart_gg;
+		case 22:
+			return cart_saturn;
 		case 25:
 			return cart_neogeo_pocket;
 		case 26:

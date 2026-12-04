@@ -138,8 +138,8 @@ void DebugChangeOutput(Debug * d, DebugOutType t, char * s) {
 	}
 }
 
-#ifdef _WINDOWS
-#include <Windows.h>
+#if defined(_WINDOWS) && !defined(_XBOX)
+#include <windows.h>
 #endif
 
 //////////////////////////////////////////////////////////////////////////////

@@ -1,0 +1,299 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|Win32">
+      <Configuration>Debug</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|Xbox 360">
+      <Configuration>Debug</Configuration>
+      <Platform>Xbox 360</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|Win32">
+      <Configuration>Release</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|Xbox 360">
+      <Configuration>Release</Configuration>
+      <Platform>Xbox 360</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\..\src\osdcore.c" />
+    <ClCompile Include="..\..\src\bios.c" />
+    <ClCompile Include="..\..\src\cdbase.c" />
+    <ClCompile Include="..\..\src\cheat.c" />
+    <ClCompile Include="..\..\src\coffelf.c" />
+    <ClCompile Include="..\..\src\cs0.c" />
+    <ClCompile Include="..\..\src\cs1.c" />
+    <ClCompile Include="..\..\src\cs2.c" />
+    <ClCompile Include="..\..\src\debug.c" />
+    <ClCompile Include="..\..\src\error.c" />
+    <ClCompile Include="..\..\src\gameinfo.c" />
+    <ClCompile Include="..\..\src\japmodem.c" />
+    <ClCompile Include="..\..\src\memory.c" />
+    <ClCompile Include="..\..\src\movie.c" />
+    <ClCompile Include="..\..\src\netlink.c" />
+    <ClCompile Include="..\..\src\peripheral.c" />
+    <ClCompile Include="..\..\src\profile.c" />
+    <ClCompile Include="..\..\src\scspdsp.c" />
+    <ClCompile Include="..\..\src\scu.c">
+      <AssemblerOutput Condition="'$(Configuration)|$(Platform)'=='Release|Xbox 360'">AssemblyAndSourceCode</AssemblerOutput>
+    </ClCompile>
+    <ClCompile Include="..\..\src\scsp.c" />
+    <ClCompile Include="..\..\src\sh2cache.c" />
+    <ClCompile Include="..\..\src\sh2core.c" />
+    <ClCompile Include="..\..\src\sh2d.c" />
+    <ClCompile Include="..\..\src\sh2iasm.c" />
+    <ClCompile Include="..\..\src\sh2idle.c" />
+    <ClCompile Include="..\..\src\sh2int.c" />
+    <ClCompile Include="..\..\src\smpc.c" />
+    <ClCompile Include="..\..\src\m68kcore.c" />
+    <ClCompile Include="..\..\src\m68kd.c" />
+    <ClCompile Include="..\..\src\snddummy.c" />
+    <ClCompile Include="..\..\src\vidshared.c" />
+    <ClCompile Include="..\..\src\vidsoft.c" />
+    <ClCompile Include="..\..\src\titan\titan.c" />
+    <ClCompile Include="..\..\src\yabause.c" />
+    <ClCompile Include="..\..\src\thr-rthreads.c" />
+    <ClCompile Include="..\..\src\sh2drc.c" />
+    <ClCompile Include="..\..\src\sh2_drc\compiler.c">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="..\..\src\sh2_drc\cmn.c">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="..\..\src\sh2_drc\sh2drc_pico.c">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="..\..\src\yab_perf.c" />
+    <ClCompile Include="..\..\src\ygl_master\vidogl.c" />
+    <ClCompile Include="..\..\src\ygl_master\ygles.c" />
+    <ClCompile Include="..\..\src\ygl_master\yglshaderes.c" />
+    <ClCompile Include="..\..\src\ygl_master\yglcache.c" />
+    <ClCompile Include="..\..\src\ygl_master\glsub_d3d9.cpp" />
+    <ClCompile Include="..\..\src\m68kmusashi.c" />
+    <ClCompile Include="..\..\src\musashi\m68kcpu.c" />
+    <ClCompile Include="..\..\src\musashi\m68kops.c" />
+    <ClCompile Include="..\..\src\musashi\m68kopnz.c" />
+    <ClCompile Include="..\..\src\musashi\m68kopac.c" />
+    <ClCompile Include="..\..\src\musashi\m68kopdm.c" />
+    <ClCompile Include="..\..\src\vdp1.cpp" />
+    <ClCompile Include="..\..\src\vdp2.cpp" />
+    <ClCompile Include="..\..\src\libretro\libretro.c" />
+    <ClCompile Include="..\..\src\libretro\libretro-common\compat\compat_posix_string.c" />
+    <ClCompile Include="..\..\src\libretro\libretro-common\compat\compat_strl.c" />
+    <ClCompile Include="..\..\src\libretro\libretro-common\compat\compat_snprintf.c" />
+    <ClCompile Include="..\..\src\libretro\libretro-common\compat\compat_strcasestr.c" />
+    <ClCompile Include="..\..\src\libretro\libretro-common\compat\fopen_utf8.c" />
+    <ClCompile Include="..\..\src\libretro\libretro-common\encodings\encoding_utf.c" />
+    <ClCompile Include="..\..\src\libretro\libretro-common\file\file_path.c" />
+    <ClCompile Include="..\..\src\libretro\libretro-common\string\stdstring.c" />
+    <ClCompile Include="..\..\src\libretro\libretro-common\vfs\vfs_implementation.c">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|Xbox 360'">true</ExcludedFromBuild>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Release|Xbox 360'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="..\..\src\libretro\libretro-common\rthreads\rthreads.c" />
+    <ClCompile Include="..\..\src\libretro\vs2010\yab_vs2010_port.c" />
+    <ClCompile Include="..\..\src\Counter.cpp" />
+    <ClCompile Include="..\..\src\libretro\libretro_stubs.c" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\..\src\core.h" />
+    <ClInclude Include="..\..\src\yab_atomic.h" />
+    <ClInclude Include="..\..\src\yab_pthread.h" />
+    <ClInclude Include="..\..\src\yab_perf.h" />
+    <ClInclude Include="..\..\src\ygl_master\ygl.h" />
+    <ClInclude Include="..\..\src\ygl_master\vidogl.h" />
+    <ClInclude Include="..\..\src\ygl_master\glsub.h" />
+    <ClInclude Include="..\..\src\ygl_master\yglshaderes_hlsl.h" />
+    <ClInclude Include="..\..\src\sh2drc.h" />
+    <ClInclude Include="..\..\src\sh2_drc\sh2drc_glue.h" />
+    <ClInclude Include="..\..\src\threads.h" />
+    <ClInclude Include="..\..\src\yabause.h" />
+    <ClInclude Include="..\..\src\memory.h" />
+    <ClInclude Include="..\..\src\sh2core.h" />
+    <ClInclude Include="..\..\src\sh2int.h" />
+    <ClInclude Include="..\..\src\scu.h" />
+    <ClInclude Include="..\..\src\scsp.h" />
+    <ClInclude Include="..\..\src\scspdsp.h" />
+    <ClInclude Include="..\..\src\cs2.h" />
+    <ClInclude Include="..\..\src\cdbase.h" />
+    <ClInclude Include="..\..\src\vdp1.h" />
+    <ClInclude Include="..\..\src\vdp2.h" />
+    <ClInclude Include="..\..\src\vidsoft.h" />
+    <ClInclude Include="..\..\src\vidshared.h" />
+    <ClInclude Include="..\..\src\titan\titan.h" />
+    <ClInclude Include="..\..\src\smpc.h" />
+    <ClInclude Include="..\..\src\bios.h" />
+    <ClInclude Include="..\..\src\peripheral.h" />
+    <ClInclude Include="..\..\src\libretro\vs2010\yab_vs2010_compat.h" />
+    <ClInclude Include="..\..\src\libretro\vs2010\include\inttypes.h" />
+    <ClInclude Include="..\..\src\libretro\vs2010\xbox\windows.h" />
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{76AD5D30-6EA6-4DF4-AA19-E04DAB6C5210}</ProjectGuid>
+    <Keyword>Win32Proj</Keyword>
+    <RootNamespace>yabasanshiro</RootNamespace>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <CharacterSet>MultiByte</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Xbox 360'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <CharacterSet>MultiByte</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>MultiByte</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Xbox 360'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <WholeProgramOptimization>false</WholeProgramOptimization>
+    <CharacterSet>MultiByte</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|Xbox 360'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|Xbox 360'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup>
+    <TargetName Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">yabasanshiro_libretro</TargetName>
+    <TargetName Condition="'$(Configuration)|$(Platform)'=='Debug|Xbox 360'">yabasanshiro_libretro</TargetName>
+    <TargetName Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">yabasanshiro_libretro</TargetName>
+    <TargetName Condition="'$(Configuration)|$(Platform)'=='Release|Xbox 360'">yabasanshiro_libretro</TargetName>
+    <OutDir Condition="'$(Configuration)|$(Platform)'=='Release|Xbox 360'">$(ProjectDir)$(Configuration)\$(Platform)\</OutDir>
+    <IntDir Condition="'$(Configuration)|$(Platform)'=='Release|Xbox 360'">$(Configuration)\$(Platform)\</IntDir>
+    <OutputFile Condition="'$(Configuration)|$(Platform)'=='Release|Xbox 360'">$(OutDir)$(TargetName)$(TargetExt)</OutputFile>
+    <OutDir Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">$(SolutionDir)$(Configuration)\$(Platform)\</OutDir>
+    <IntDir Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">$(Configuration)\$(Platform)\</IntDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+    <ClCompile>
+      <PrecompiledHeader>
+      </PrecompiledHeader>
+      <WarningLevel>Level2</WarningLevel>
+      <Optimization>Disabled</Optimization>
+      <MinimalRebuild>false</MinimalRebuild>
+      <PreprocessorDefinitions>WIN32;_WINDOWS;HAVE_WFOPEN;__LIBRETRO__;NO_CLI;HAVE_MUSASHI=1;IMPROVED_SAVESTATES;HAVE_STDINT_H=1;HAVE_C99_VARIADIC_MACROS=1;HAVE_FLOORF=1;YAB_SOFT_RENDER=1;YAB_YGL_RENDER;YAB_PERF_ENABLED=0;_CRT_SECURE_NO_WARNINGS;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\..\src;$(ProjectDir)..\..\src\libretro;$(ProjectDir)..\..\src\libretro\libretro-common\include;$(ProjectDir)..\..\src\musashi;$(ProjectDir)..\..\src\libretro\vs2010\include;$(DXSDK_DIR)Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <ForcedIncludeFiles>$(ProjectDir)..\..\src\libretro\vs2010\yab_vs2010_compat.h;%(ForcedIncludeFiles)</ForcedIncludeFiles>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <CompileAs>Default</CompileAs>
+      <DisableSpecificWarnings>4996;4244;4305;4146;4267;4800;4805;4068</DisableSpecificWarnings>
+      <StringPooling>true</StringPooling>
+      <BasicRuntimeChecks>Default</BasicRuntimeChecks>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <BufferSecurityCheck>false</BufferSecurityCheck>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <FloatingPointModel>Fast</FloatingPointModel>
+      <FloatingPointExceptions>false</FloatingPointExceptions>
+      <CreateHotpatchableImage>false</CreateHotpatchableImage>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+    </ClCompile>
+    <Lib>
+      <OutputFile>$(OutDir)$(TargetName)$(TargetExt)</OutputFile>
+    </Lib>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Xbox 360'">
+    <ClCompile>
+      <PrecompiledHeader>
+      </PrecompiledHeader>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <Optimization>Disabled</Optimization>
+      <MinimalRebuild>false</MinimalRebuild>
+      <PreprocessorDefinitions>WIN32;_XBOX;WORDS_BIGENDIAN;MSB_FIRST;SH2_PICODRC;DRC_SH2;__LIBRETRO__;NO_CLI;HAVE_MUSASHI=1;IMPROVED_SAVESTATES;HAVE_STDINT_H=1;HAVE_C99_VARIADIC_MACROS=1;HAVE_FLOORF=1;YAB_SOFT_RENDER=1;YAB_YGL_RENDER;YAB_PERF_ENABLED=1;_CRT_SECURE_NO_WARNINGS;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\..\src\libretro\vs2010\xbox;$(ProjectDir)..\..\src;$(ProjectDir)..\..\src\libretro;$(ProjectDir)..\..\src\libretro\libretro-common\include;$(ProjectDir)..\..\src\musashi;$(ProjectDir)..\..\src\libretro\vs2010\include;$(ProjectDir)..\..\src\sh2_drc;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <ForcedIncludeFiles>$(ProjectDir)..\..\src\libretro\vs2010\yab_vs2010_compat.h;%(ForcedIncludeFiles)</ForcedIncludeFiles>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <CompileAs>Default</CompileAs>
+      <DisableSpecificWarnings>4996;4244;4305;4146;4267;4800;4805;4068</DisableSpecificWarnings>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <BasicRuntimeChecks>Default</BasicRuntimeChecks>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+    </ClCompile>
+    <Lib>
+      <OutputFile>$(OutDir)$(TargetName)$(TargetExt)</OutputFile>
+    </Lib>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <ClCompile>
+      <PrecompiledHeader>
+      </PrecompiledHeader>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <Optimization>Full</Optimization>
+      <InlineFunctionExpansion>AnySuitable</InlineFunctionExpansion>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <StringPooling>true</StringPooling>
+      <PreprocessorDefinitions>NDEBUG;WIN32;_WINDOWS;HAVE_WFOPEN;__LIBRETRO__;NO_CLI;HAVE_MUSASHI=1;IMPROVED_SAVESTATES;HAVE_STDINT_H=1;HAVE_C99_VARIADIC_MACROS=1;HAVE_FLOORF=1;YAB_SOFT_RENDER=1;YAB_YGL_RENDER;YAB_PERF_ENABLED=0;_CRT_SECURE_NO_WARNINGS;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\..\src;$(ProjectDir)..\..\src\libretro;$(ProjectDir)..\..\src\libretro\libretro-common\include;$(ProjectDir)..\..\src\musashi;$(ProjectDir)..\..\src\libretro\vs2010\include;$(DXSDK_DIR)Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <ForcedIncludeFiles>$(ProjectDir)..\..\src\libretro\vs2010\yab_vs2010_compat.h;%(ForcedIncludeFiles)</ForcedIncludeFiles>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <CompileAs>Default</CompileAs>
+      <DisableSpecificWarnings>4996;4244;4305;4146;4267;4800;4805;4068</DisableSpecificWarnings>
+      <FavorSizeOrSpeed>Speed</FavorSizeOrSpeed>
+      <ExceptionHandling>false</ExceptionHandling>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <BufferSecurityCheck>false</BufferSecurityCheck>
+      <FloatingPointModel>Fast</FloatingPointModel>
+      <FloatingPointExceptions>false</FloatingPointExceptions>
+      <CreateHotpatchableImage>false</CreateHotpatchableImage>
+    </ClCompile>
+    <Lib>
+      <OutputFile>$(OutDir)$(TargetName)$(TargetExt)</OutputFile>
+    </Lib>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Xbox 360'">
+    <ClCompile>
+      <PrecompiledHeader>
+      </PrecompiledHeader>
+      <WarningLevel>TurnOffAllWarnings</WarningLevel>
+      <Optimization>Full</Optimization>
+      <InlineFunctionExpansion>AnySuitable</InlineFunctionExpansion>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <StringPooling>true</StringPooling>
+      <PreprocessorDefinitions>NDEBUG;WIN32;_XBOX;WORDS_BIGENDIAN;MSB_FIRST;SH2_PICODRC;DRC_SH2;__LIBRETRO__;NO_CLI;HAVE_MUSASHI=1;IMPROVED_SAVESTATES;HAVE_STDINT_H=1;HAVE_C99_VARIADIC_MACROS=1;HAVE_FLOORF=1;YAB_SOFT_RENDER=1;YAB_YGL_RENDER;YAB_PERF_ENABLED=0;_CRT_SECURE_NO_WARNINGS;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(ProjectDir)..\..\src\libretro\vs2010\xbox;$(ProjectDir)..\..\src;$(ProjectDir)..\..\src\libretro;$(ProjectDir)..\..\src\libretro\libretro-common\include;$(ProjectDir)..\..\src\musashi;$(ProjectDir)..\..\src\libretro\vs2010\include;$(ProjectDir)..\..\src\sh2_drc;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <ForcedIncludeFiles>$(ProjectDir)..\..\src\libretro\vs2010\yab_vs2010_compat.h;%(ForcedIncludeFiles)</ForcedIncludeFiles>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <CompileAs>Default</CompileAs>
+      <DisableSpecificWarnings>4996;4244;4305;4146;4267;4800;4805;4068</DisableSpecificWarnings>
+      <ExceptionHandling>false</ExceptionHandling>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <FavorSizeOrSpeed>Speed</FavorSizeOrSpeed>
+      <BufferSecurityCheck>false</BufferSecurityCheck>
+      <TrapIntegerDividesOptimization>true</TrapIntegerDividesOptimization>
+      <PreschedulingOptimization>true</PreschedulingOptimization>
+      <InlineAssemblyOptimization>true</InlineAssemblyOptimization>
+    </ClCompile>
+    <Lib>
+      <OutputFile>$(OutDir)$(TargetName)$(TargetExt)</OutputFile>
+    </Lib>
+  </ItemDefinitionGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+  </ImportGroup>
+</Project>

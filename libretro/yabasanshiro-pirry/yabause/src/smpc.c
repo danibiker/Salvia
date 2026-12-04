@@ -93,6 +93,7 @@ int SmpcSetClockSync(int clocksync, u32 basetime) {
   if (SmpcInternalVars == NULL) return -1;
   SmpcInternalVars->clocksync = clocksync;
   SmpcInternalVars->basetime = basetime ? basetime : time(NULL);
+  return 0;
 }
 
 //////////////////////////////////////////////////////////////////////////////

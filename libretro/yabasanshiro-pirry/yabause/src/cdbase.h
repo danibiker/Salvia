@@ -79,6 +79,9 @@ typedef struct
 extern CDInterface DummyCD;
 
 extern CDInterface ISOCD;
+/* [yabause] 0 while the read-ahead thread is still reading the sector of the disc image (cs2.c waits
+   for it without stopping the emulation) */
+int ISOCDSectorReady(u32 FAD);
 
 extern CDInterface ArchCD;
 

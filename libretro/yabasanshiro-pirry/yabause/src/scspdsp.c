@@ -38,6 +38,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301  USA
 
 #include "scsp.h"
 #include "scspdsp.h"
+#if defined(_MSC_VER) && defined(_XBOX)
+#include <ppcintrinsics.h>
+#endif
 
 
 //saturate 24 bit signed integer
@@ -54,12 +57,15 @@ static INLINE s32 saturate_24(s32 value)
 
 
 #define sign_x_to_s32(_bits, _value) (((int)((u32)(_value) << (32 - _bits))) >> (32 - _bits))
+#undef min
 #define min(a,b) (a<b)?a:b
 
 static INLINE unsigned clz(u32 v)
 {
 #if defined(__GNUC__) || defined(__clang__) || defined(__ICC) || defined(__INTEL_COMPILER)
   return __builtin_clz(v);
+#elif defined(_MSC_VER) && defined(_XBOX)
+  return _CountLeadingZeros(v);  /* PowerPC cntlzw */
 #elif defined(_MSC_VER)
   unsigned long idx;
 
@@ -158,14 +164,14 @@ struct dsp_reg {
   s32 inputs; s32 y_reg; u16 frc_reg; u16 adrs_reg; u32 shift_reg; s64 product;
   u32 read_value; u32 write_value; int read_pending; int write_pending; u32 io_addr;
 };
-static inline __attribute__((always_inline)) void dsp_reg_load(struct dsp_reg* r, const ScspDsp* dsp)
+static INLINE void dsp_reg_load(struct dsp_reg* r, const ScspDsp* dsp)
 {
   r->inputs = dsp->inputs; r->y_reg = dsp->y_reg; r->frc_reg = dsp->frc_reg; r->adrs_reg = dsp->adrs_reg;
   r->shift_reg = dsp->shift_reg; r->product = dsp->product; r->read_value = dsp->read_value;
   r->write_value = dsp->write_value; r->read_pending = dsp->read_pending; r->write_pending = dsp->write_pending;
   r->io_addr = dsp->io_addr;
 }
-static inline __attribute__((always_inline)) void dsp_reg_sichern(ScspDsp* dsp, const struct dsp_reg* r)
+static INLINE void dsp_reg_sichern(ScspDsp* dsp, const struct dsp_reg* r)
 {
   dsp->inputs = r->inputs; dsp->y_reg = r->y_reg; dsp->frc_reg = r->frc_reg; dsp->adrs_reg = r->adrs_reg;
   dsp->shift_reg = r->shift_reg; dsp->product = r->product; dsp->read_value = r->read_value;
@@ -173,7 +179,7 @@ static inline __attribute__((always_inline)) void dsp_reg_sichern(ScspDsp* dsp, 
   dsp->io_addr = r->io_addr;
 }
 
-static inline __attribute__((always_inline)) void dsp_step(ScspDsp* dsp, struct dsp_reg* r, u64 instr, u16* sound_ram_16,
+static INLINE void dsp_step(ScspDsp* dsp, struct dsp_reg* r, u64 instr, u16* sound_ram_16,
                                                               u32 mdec_ct, u32 ring_mask, u32 rbp12)
 {
   union ScspDspInstruction inst;
@@ -181,12 +187,21 @@ static inline __attribute__((always_inline)) void dsp_step(ScspDsp* dsp, struct 
   u32 SGAOutput;
   u16 y_in;
 
+  int INPUTS;
+  unsigned TEMPWriteAddr;
+  int TEMP;
+  unsigned TEMPReadAddr;
+  int X;
+  unsigned ira;
+  unsigned sh0;
+  unsigned sh1;
   inst.all = instr;
 
-  const unsigned TEMPWriteAddr = (inst.part.twa + mdec_ct) & 0x7F;
-  const unsigned TEMPReadAddr = (inst.part.tra + mdec_ct) & 0x7F;
-  const unsigned ira = inst.part.ira;
-  const unsigned sh0 = inst.part.shift0, sh1 = inst.part.shift1;
+  TEMPWriteAddr = (inst.part.twa + mdec_ct) & 0x7F;
+  TEMPReadAddr = (inst.part.tra + mdec_ct) & 0x7F;
+  ira = inst.part.ira;
+  sh0 = inst.part.shift0;
+  sh1 = inst.part.shift1;
 
   if (ira & 0x20) {
     if (ira & 0x10) {
@@ -199,9 +214,9 @@ static inline __attribute__((always_inline)) void dsp_step(ScspDsp* dsp, struct 
     r->inputs = dsp->mems[ira & 0x1F];
   }
 
-  const int INPUTS = sign_x_to_s32(24, r->inputs);
-  const int TEMP = sign_x_to_s32(24, dsp->temp[TEMPReadAddr]);
-  const int X = inst.part.xsel ? INPUTS : TEMP;
+  INPUTS = sign_x_to_s32(24, r->inputs);
+  TEMP = sign_x_to_s32(24, dsp->temp[TEMPReadAddr]);
+  X = inst.part.xsel ? INPUTS : TEMP;
 
   /* Y and SGA read y_reg/shift_reg before they are updated further below */
   switch (inst.part.ysel) {

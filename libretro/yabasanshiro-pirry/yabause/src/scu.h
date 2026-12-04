@@ -160,7 +160,7 @@ extern "C" {
     u32 ProgramRam[256];
     u32 MD[4][64];
 #ifdef WORDS_BIGENDIAN
-    union {
+    union scudsp_pcp {
       struct {
         u32 unused1 : 5;
         u32 PR : 1; // Pause cancel flag
@@ -181,7 +181,7 @@ extern "C" {
       u32 all;
     } ProgControlPort;
 #else
-    union {
+    union scudsp_pcp {
       struct {
         u32 P : 8;  // Program Ram Address
         u32 unused3 : 7;
@@ -216,7 +216,7 @@ extern "C" {
     u32 WA0;
 
 #ifdef WORDS_BIGENDIAN
-    union {
+    union scudsp_r64 {
       struct {
         s64 unused : 16;
         s64 H : 16;
@@ -252,7 +252,7 @@ extern "C" {
       s64 all;
     } MUL;
 #else
-    union {
+    union scudsp_r64 {
       struct {
         s64 L : 32;
         s64 H : 16;

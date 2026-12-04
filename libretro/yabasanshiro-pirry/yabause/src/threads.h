@@ -52,6 +52,7 @@ enum {
    YAB_THREAD_VIDSOFT_PRIORITY_3,
    YAB_THREAD_VIDSOFT_PRIORITY_4,
    YAB_THREAD_VIDSOFT_LAYER_SPRITE,
+   YAB_THREAD_CDREAD,   /* [yabause] cdbase.c: asynchronous read-ahead of the disc image */
    YAB_NUM_THREADS      // Total number of subthreads
 };
 
@@ -77,6 +78,10 @@ void YabThreadYield(void);
 
 // YabThreadSleep:  Put the current thread to sleep.
 void YabThreadSleep(void);
+
+// YabThreadSleepTimeout:  Like YabThreadSleep, but returns after us microseconds
+// at most. Returns 1 if woken by YabThreadWake, 0 on timeout.
+int YabThreadSleepTimeout(unsigned int us);
 
 // YabThreadSleep:  Put the specified thread to sleep.
 void YabThreadRemoteSleep(unsigned int id);

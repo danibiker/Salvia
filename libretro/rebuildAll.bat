@@ -215,9 +215,14 @@ set MS_OPTS_360=/t:Rebuild /p:Platform=%PLATFORM_XBOX% /v:q /nologo /clp:NoSumma
 	set PLAT[35]=Both
 	set  CFG[35]=%CONFIG%
 	
+	set NAME[36]=yabasanshiro
+	set  SLN[36]=yabasanshiro-pirry\yabause\vs2010\yabasanshiro\yabasanshiro.sln
+	set PLAT[36]=Both
+	set  CFG[36]=%CONFIG%
+	
 	if "%SINGLE_COMPILE%"=="" (
 		echo "Compilando todos los proyectos"
-		for /l %%i in (0,1,35) do (
+		for /l %%i in (0,1,36) do (
 			set "_n=!NAME[%%i]!"
 			set "_s=!SLN[%%i]!"
 			set "_p=!PLAT[%%i]!"

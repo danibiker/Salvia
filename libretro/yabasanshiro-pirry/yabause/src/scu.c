@@ -49,7 +49,34 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301  USA
 #include "memory.h"
 #include "sh2core.h"
 #include "yabause.h"
+#include "yab_atomic.h"
+#include "yab_perf.h"
+
+/* [yabause] yab_prof.h YAB_DIAG_ENABLED: the [SCU] diagnostics (ScuDiag) and the clock reads and counters behind
+   them; without it ScuExec reads no clock and counts nothing */
+#if YAB_DIAG_ENABLED
+#define SCU_DIAG_TICKS() YabauseGetTicks()
+#define SCU_DIAG(x) x
+#else
+#define SCU_DIAG_TICKS() 0
+#define SCU_DIAG(x)
+#endif
 #include <inttypes.h>
+
+#if defined(__GNUC__) || defined(__clang__)
+#define SCU_NOINLINE __attribute__((noinline))
+/* The pre-decoding DSP interpreter (scu_dsp_precomp.inc) uses computed gotos
+   with GCC and a switch with other compilers (MSVC). */
+#define SCU_DSP_PRECOMPILED 1
+#elif defined(_MSC_VER)
+#define SCU_NOINLINE __declspec(noinline)
+/* [yabause] scu_dsp_precomp.inc dispatches through a switch without GCC (Sonic R, Virtua Racing: the plain
+   interpreter cost 3-6 ms per frame on the Xbox 360) */
+#define SCU_DSP_PRECOMPILED 1
+#else
+#define SCU_NOINLINE
+#define SCU_DSP_PRECOMPILED 0
+#endif
 
 #ifdef OPTIMIZED_DMA
 # include "cs2.h"
@@ -66,6 +93,10 @@ static void ScuTestInterruptMask(void);
 static void ScuQueueInterrupt(u8 vector, u8 level, u16 mask, u32 statusbit);
 
 void step_dsp_dma(scudspregs_struct *sc);
+/* [yabause] diagnostics of the DSP (ScuDiag): cycles given to it, calls, single steps of the slow path, time
+   in its DMA (ticks) */
+static u32 dspd_cycles, dspd_calls, dspd_slow;
+static u64 dspd_tdma;
 
 //#define DSPLOG
 
@@ -800,6 +831,7 @@ void dsp_dma_write_d0bus(scudspregs_struct *sc, int sel, int add, int count){
           u32 Val = sc->MD[sel][sc->CT[sel] & 0x3F];
           Adr = (sc->WA0M << 2);
           T2WriteLong(HighWram, Adr & 0xFFFFC, Val);
+          if (WramWriteHook) WramWriteHook(0x06000000 | (Adr & 0xFFFFC), 4);
           sc->CT[sel]++;
           sc->CT[sel] &= 0x3F;
           sc->WA0M += 1;
@@ -812,6 +844,7 @@ void dsp_dma_write_d0bus(scudspregs_struct *sc, int sel, int add, int count){
           u32 Val = sc->MD[sel][sc->CT[sel] & 0x3F];
           Adr = (sc->WA0M << 2);
           T2WriteLong(HighWram, Adr & 0xFFFFC, Val);
+          if (WramWriteHook) WramWriteHook(0x06000000 | (Adr & 0xFFFFC), 4);
           sc->CT[sel]++;
           sc->CT[sel] &= 0x3F;
           sc->WA0M += (add >> 1);
@@ -855,15 +888,19 @@ void dsp_dma03(scudspregs_struct *sc, u32 inst)
   u32 i;
   int sel;
 
+  int index;
+  u32 mode;
+  u32 add;
+  u32 abus_check;
   sel = (inst >> 8) & 0x7;
-  int index = 0;
+  index = 0;
 
-  const u32 mode = (inst >> 15) & 0x7;
-  const u32 add = (1 << (mode & 0x2)) &~1;
+  mode = (inst >> 15) & 0x7;
+  add = (1 << (mode & 0x2)) &~1;
 
   //LOG("DSP DMA03 read addr=%08X cnt= %d add = %d\n", (sc->RA0M << 2), Counter, add);
 
-  u32 abus_check = ((sc->RA0M << 2) & 0x0FF00000);
+  abus_check = ((sc->RA0M << 2) & 0x0FF00000);
   if (abus_check >= 0x02000000 && abus_check < 0x05900000){
     for (i = 0; i < Counter; i++)
     {
@@ -983,7 +1020,7 @@ void dsp_dma08(scudspregs_struct *sc, u32 inst)
 }
 
 
-void step_dsp_dma(scudspregs_struct *sc) {
+static void step_dsp_dma_body(scudspregs_struct *sc) {
 
   sc->dsp_dma_wait--;
   if (sc->dsp_dma_wait > 0) return;
@@ -1043,6 +1080,18 @@ void step_dsp_dma(scudspregs_struct *sc) {
   sc->dsp_dma_instruction = 0;
   sc->dsp_dma_wait = 0;
 
+}
+
+/* [yabause] the DMA of the DSP, timed for the diagnostics (ScuDiag) */
+void step_dsp_dma(scudspregs_struct *sc) {
+  u64 t = SCU_DIAG_TICKS();
+  YPROF_DECL(dma_pt)
+  YPROF_T0(dma_pt);
+  step_dsp_dma_body(sc);
+  YPROF_T1(YP_T_DSPDMA, dma_pt);
+  YPROF_INC(YP_DSP_DMA);
+  SCU_DIAG(dspd_tdma += YabauseGetTicks() - t;)
+  (void)t;
 }
 
 
@@ -1132,8 +1181,21 @@ static void DmaIndRetry(scudmainfo_struct *d, int lv)
     ScuSendDMAIllegal();
 }
 
+/* [yabause] diagnostics (ScuDiag): per level, the starts of indirect DMA and the first two table entries of the
+   last start */
+static u32 scu_ind_starts[3], scu_ind_tab[3], scu_ind_ent[3][6];
+
 void ScuSetAddValue(scudmainfo_struct * dmainfo) {
   if (dmainfo->mode >= 0 && dmainfo->mode < 3) s_ind_retry[dmainfo->mode] = 0;   /* a new start drops a pending re-read */
+#if YAB_DIAG_ENABLED
+  if ((dmainfo->ModeAddressUpdate & 0x1000000) && dmainfo->mode >= 0 && dmainfo->mode < 3) {
+    int k;
+    scu_ind_starts[dmainfo->mode]++;
+    scu_ind_tab[dmainfo->mode] = dmainfo->WriteAddress;
+    for (k = 0; k < 6; k++)
+      scu_ind_ent[dmainfo->mode][k] = MappedMemoryReadLong(dmainfo->WriteAddress + k * 4, NULL);
+  }
+#endif
   if (dmainfo->AddValue & 0x100)
     dmainfo->ReadAdd = 4;
   else
@@ -1209,12 +1271,30 @@ void ScuSetAddValue(scudmainfo_struct * dmainfo) {
    directly, one word per time unit as in the generic loop, without two table lookups and an atomic stamp per
    word; the page stamps are set once per page afterwards (Vdp2RamBlockWritten). */
 extern void Vdp2RamBlockWritten(u32 addr, u32 bytes);
+extern void Vdp1RamBlockWritten(u32 addr, u32 bytes);
 extern u8 *Vdp2Ram;
+extern u8 *Vdp1Ram;
 
 void SucDmaExec(scudmainfo_struct * dma, int * time ) {
   //LOG("DoDMA src=%08X,dst=%08X,size=%d, ra:%d/wa:%d flame=%d:%d\n",
   //  dma->ReadAddress, dma->WriteAddress, dma->TransferNumber, dma->ReadAdd, dma->WriteAdd, yabsys.frame_count, yabsys.LineCount);
   u32 cycle = 0;
+  /* [yabause] Destination in the BIOS ROM (0x00000000-0x000FFFFF) and source in RAM or VRAM: nothing can be
+     written there and reading such a source has no side effect, so the transfer completes at once instead of
+     word by word (the addresses advance as the loops below would). Resident Evil (credits) starts an indirect
+     DMA 60 times a second whose table holds zeros: count 0 = 1 MB to address 0, 140 ms per frame on the Xbox 360.
+     A source on the A-bus (CD block data) is still read word by word: reading it consumes data. */
+  if ((dma->WriteAddress & 0x1FF00000) == 0 && dma->TransferNumber > 0) {
+    const u32 src = dma->ReadAddress & 0x1FFFFFFF;
+    if ((src & 0x1FF00000) == 0x00200000 || (src & 0x1E000000) == 0x06000000 ||
+        (src >= 0x05A00000 && src < 0x05FE0000)) {
+      if (dma->ReadAdd)
+        dma->ReadAddress += (u32)dma->TransferNumber;
+      dma->WriteAddress += ((u32)dma->TransferNumber >> 1) * dma->WriteAdd;
+      dma->TransferNumber = 0;
+      return;
+    }
+  }
   if (dma->ReadAdd == 0) {
     // DMA fill
     // Is it a constant source or a register whose value can change from
@@ -1231,6 +1311,7 @@ void SucDmaExec(scudmainfo_struct * dma, int * time ) {
       // PSP) crashes on such accesses.
       if (constant_source) {
         u32 val;
+        u32 start;
         if (dma->ReadAddress & 2) {  // Avoid misaligned access
           val = MappedMemoryReadWord( (dma->ReadAddress&0x0FFFFFFF) , NULL) << 16
             | MappedMemoryReadWord( (dma->ReadAddress&0x0FFFFFFF) + 2, NULL);
@@ -1239,7 +1320,7 @@ void SucDmaExec(scudmainfo_struct * dma, int * time ) {
           val = MappedMemoryReadLong((dma->ReadAddress & 0x0FFFFFFF), NULL);
         }
 
-        u32 start = dma->WriteAddress;
+        start = dma->WriteAddress;
         while ( *time > 0 ) {
           *time -= 1;
           if (!ScuDmaVdp1Reg(dma->WriteAddress)) MappedMemoryWriteWord(dma->WriteAddress, (u16)(val >> 16), &cycle);
@@ -1257,8 +1338,9 @@ void SucDmaExec(scudmainfo_struct * dma, int * time ) {
       else {
         u32 start = dma->WriteAddress;
         while ( *time > 0) {
+          u32 tmp;
           *time -= 1;
-          u32 tmp = MappedMemoryReadLong((dma->ReadAddress & 0x0FFFFFFF), &cycle);
+          tmp = MappedMemoryReadLong((dma->ReadAddress & 0x0FFFFFFF), &cycle);
           if (!ScuDmaVdp1Reg(dma->WriteAddress)) MappedMemoryWriteWord(dma->WriteAddress, (u16)(tmp >> 16), &cycle);
           dma->WriteAddress += dma->WriteAdd;
           if (!ScuDmaVdp1Reg(dma->WriteAddress)) MappedMemoryWriteWord(dma->WriteAddress, (u16)tmp, &cycle);
@@ -1292,8 +1374,9 @@ void SucDmaExec(scudmainfo_struct * dma, int * time ) {
       }
       else {
         while (*time > 0) {
+          u32 val;
           *time -= 1;
-          u32 val = MappedMemoryReadLong((dma->ReadAddress & 0x0FFFFFFF), &cycle);
+          val = MappedMemoryReadLong((dma->ReadAddress & 0x0FFFFFFF), &cycle);
           if (!ScuDmaVdp1Reg(dma->WriteAddress)) MappedMemoryWriteLong(dma->WriteAddress, val, &cycle);
           dma->ReadAddress += dma->ReadAdd;
           dma->WriteAddress += dma->WriteAdd;
@@ -1319,14 +1402,25 @@ void SucDmaExec(scudmainfo_struct * dma, int * time ) {
       u32 start = dma->WriteAddress;
       {
         const u32 d = dma->WriteAddress & 0x0FFFFFFF, s = dma->ReadAddress & 0x0FFFFFFF;
-        if (dma->WriteAdd == 2 && d >= 0x05E00000 && d < 0x05F00000 && s >= 0x06000000 && s < 0x06100000 && *time > 0) {
+        u8 *dst = NULL, *src = NULL;
+        u32 dend = 0, send = 0;
+        /* [yabause] also VDP1 RAM as destination and WRAM-L as source */
+        if (d >= 0x05E00000 && d < 0x05F00000) { dst = Vdp2Ram; dend = 0x05F00000; }
+        else if (d >= 0x05C00000 && d < 0x05C80000) { dst = Vdp1Ram; dend = 0x05C80000; }
+        if (s >= 0x06000000 && s < 0x06100000) { src = HighWram; send = 0x06100000; }
+        else if (s >= 0x00200000 && s < 0x00300000) { src = LowWram; send = 0x00300000; }
+        if (dma->WriteAdd == 2 && dst != NULL && src != NULL && *time > 0) {
           u32 words = ((u32)dma->TransferNumber + 1) >> 1;
+          u32 i;
           if (words > (u32)*time) words = (u32)*time;
-          if (words > (0x05F00000 - d) >> 1) words = (0x05F00000 - d) >> 1;
-          if (words > (0x06100000 - s) >> 1) words = (0x06100000 - s) >> 1;
-          for (u32 i = 0; i < words; i++)
-            T1WriteWord(Vdp2Ram, (d + 2 * i) & 0x7FFFF, T2ReadWord(HighWram, (s + 2 * i) & 0xFFFFF));
-          Vdp2RamBlockWritten(d & 0x7FFFF, words * 2);
+          if (words > (dend - d) >> 1) words = (dend - d) >> 1;
+          if (words > (send - s) >> 1) words = (send - s) >> 1;
+          for (i = 0; i < words; i++)
+            T1WriteWord(dst, (d + 2 * i) & 0x7FFFF, T2ReadWord(src, (s + 2 * i) & 0xFFFFF));
+          if (dst == Vdp2Ram)
+            Vdp2RamBlockWritten(d & 0x7FFFF, words * 2);
+          else
+            Vdp1RamBlockWritten(d & 0x7FFFF, words * 2);
           dma->WriteAddress += 2 * words;
           dma->ReadAddress += 2 * words;
           dma->TransferNumber -= (s32)(2 * words);
@@ -1338,8 +1432,9 @@ void SucDmaExec(scudmainfo_struct * dma, int * time ) {
         }
       }
       while (*time > 0) {
+        u16 tmp;
         *time -= 1;
-        u16 tmp = MappedMemoryReadWord((dma->ReadAddress & 0x0FFFFFFF), &cycle);
+        tmp = MappedMemoryReadWord((dma->ReadAddress & 0x0FFFFFFF), &cycle);
         if (!ScuDmaVdp1Reg(dma->WriteAddress)) MappedMemoryWriteWord(dma->WriteAddress, tmp, &cycle);
         dma->WriteAddress += dma->WriteAdd;
         dma->ReadAddress += 2;
@@ -1354,8 +1449,9 @@ void SucDmaExec(scudmainfo_struct * dma, int * time ) {
     else if (((dma->ReadAddress & 0x1FFFFFFF) >= 0x5A00000 && (dma->ReadAddress & 0x1FFFFFFF) < 0x5FF0000)) {
       u32 start = dma->WriteAddress;
       while ( *time > 0) {
+        u16 tmp;
         *time -= 1;
-        u16 tmp = MappedMemoryReadWord((dma->ReadAddress & 0x0FFFFFFF), &cycle);
+        tmp = MappedMemoryReadWord((dma->ReadAddress & 0x0FFFFFFF), &cycle);
         if (!ScuDmaVdp1Reg(dma->WriteAddress)) MappedMemoryWriteWord(dma->WriteAddress, tmp, &cycle);
         dma->WriteAddress += (dma->WriteAdd >> 1);
         dma->ReadAddress += 2;
@@ -1371,8 +1467,9 @@ void SucDmaExec(scudmainfo_struct * dma, int * time ) {
       u32 counter = 0;
       u32 start = dma->WriteAddress;
       while (*time > 0) {
+        u32 val;
         *time -= 1;
-        u32 val = MappedMemoryReadLong((dma->ReadAddress & 0x0FFFFFFF), &cycle);
+        val = MappedMemoryReadLong((dma->ReadAddress & 0x0FFFFFFF), &cycle);
         if (!ScuDmaVdp1Reg(dma->WriteAddress)) MappedMemoryWriteLong(dma->WriteAddress, val , &cycle);
         dma->ReadAddress += 4;
         dma->WriteAddress += dma->WriteAdd;
@@ -1411,7 +1508,7 @@ void SucDmaCheck(scudmainfo_struct * dma, int time) {
   if (dma->TransferNumber > 0) {
     if (dma->ModeAddressUpdate & 0x1000000) {
       while (atime > 0) {
-        SucDmaExec(dma, &atime);
+        { YPROF_DECL(scu_pt) YPROF_T0(scu_pt); SucDmaExec(dma, &atime); YPROF_T1(YP_T_SCUDMA, scu_pt); YPROF_INC(YP_SCUDMA); }
         if (dma->TransferNumber <= 0) {
           if (dma->ReadAddress & 0x80000000) {
             switch (dma->mode) {
@@ -1452,7 +1549,7 @@ void SucDmaCheck(scudmainfo_struct * dma, int time) {
 
     }
     else {
-      SucDmaExec(dma, &atime);
+      { YPROF_DECL(scu_pt) YPROF_T0(scu_pt); SucDmaExec(dma, &atime); YPROF_T1(YP_T_SCUDMA, scu_pt); YPROF_INC(YP_SCUDMA); }
       if (dma->TransferNumber <= 0) {
         DmaWriteBack(dma, 0);   /* before the end interrupt */
         switch (dma->mode) {
@@ -1497,19 +1594,114 @@ void ScuDmaProc(Scu * scu, int time) {
 }
 
 //////////////////////////////////////////////////////////////////////////////
-static void __attribute__((noinline)) ScuDspExecInner(u32 timing);
-static void __attribute__((noinline)) ScuDspExecPrecompiled(u32 timing);
+static SCU_NOINLINE void ScuDspExecInner(u32 timing);
+#if SCU_DSP_PRECOMPILED
+static SCU_NOINLINE void ScuDspExecPrecompiled(u32 timing);
+#endif
 /* Pre-decoding interpreter with a tag cache (16-byte entries, computed goto
    dispatch). The fast path is used only when T0 == 0 and dsp_dma_wait <= 0,
    otherwise exactly one iteration runs in the plain code. Bit-identical to
    ScuDspExecInner. */
 
 extern int g_sndreq_queued_mode; extern volatile int g_sndreq_pending;
+
+#if YAB_DIAG_ENABLED
+/* [yabause] Diagnostics: when ScuExec costs more than SCU_SLOW_MS per frame over a second, the log gets once
+   where the time went (sound request, timers, DMA, DSP) and the DMA of the slowest call (Resident Evil's title
+   screen: 140 ms per frame on the Xbox 360 only). At most SCU_SLOW_MAX lines. */
+void YuiMsg(const char *format, ...);   /* libretro.c */
+#define SCU_SLOW_MS 10
+#define SCU_SLOW_MAX 8
+static struct
+{
+   u64 t[4], worst;
+   u32 frame0, nsnd, worst_src[3], worst_dst[3], worst_n[3], worst_mode[3];
+   int nlog, ndsp;
+} scu_diag;
+
+static void ScuDiag(u64 t0, u64 t1, u64 t2, u64 t3, u64 t4, int snd)
+{
+   int k, fr_ndsp;
+   scu_diag.t[0] += t1 - t0;
+   scu_diag.t[1] += t2 - t1;
+   scu_diag.t[2] += t3 - t2;
+   scu_diag.t[3] += t4 - t3;
+   scu_diag.nsnd += snd;
+   if (t3 - t2 > scu_diag.worst)
+   {
+      scu_diag.worst = t3 - t2;
+      for (k = 0; k < 3; k++)
+      {
+         scudmainfo_struct *d = k == 0 ? &ScuRegs->dma0 : k == 1 ? &ScuRegs->dma1 : &ScuRegs->dma2;
+         scu_diag.worst_src[k] = d->ReadAddress;
+         scu_diag.worst_dst[k] = d->WriteAddress;
+         scu_diag.worst_n[k] = (u32)d->TransferNumber;
+         scu_diag.worst_mode[k] = d->ModeAddressUpdate;
+      }
+   }
+   if (yabsys.frame_count - scu_diag.frame0 < 60)
+      return;
+   if (yabsys.tickfreq && scu_diag.nlog < SCU_SLOW_MAX)
+   {
+      const double f = 1000.0 / (double)yabsys.tickfreq / (double)(yabsys.frame_count - scu_diag.frame0);
+      const double tot = (double)(scu_diag.t[0] + scu_diag.t[1] + scu_diag.t[2] + scu_diag.t[3]) * f;
+      if (tot > SCU_SLOW_MS)
+      {
+         scu_diag.nlog++;
+         YuiMsg("[SCU] slow: %.1f ms/frame: sound request %.1f (%u), timers %.1f, DMA %.1f, DSP %.1f; slowest DMA call "
+                "%.2f ms: dma0 %08X->%08X n=%u m=%08X, dma1 %08X->%08X n=%u m=%08X, dma2 %08X->%08X n=%u m=%08X\n",
+                tot, scu_diag.t[0] * f, scu_diag.nsnd, scu_diag.t[1] * f, scu_diag.t[2] * f, scu_diag.t[3] * f,
+                (double)scu_diag.worst * 1000.0 / (double)yabsys.tickfreq,
+                scu_diag.worst_src[0], scu_diag.worst_dst[0], scu_diag.worst_n[0], scu_diag.worst_mode[0],
+                scu_diag.worst_src[1], scu_diag.worst_dst[1], scu_diag.worst_n[1], scu_diag.worst_mode[1],
+                scu_diag.worst_src[2], scu_diag.worst_dst[2], scu_diag.worst_n[2], scu_diag.worst_mode[2]);
+         for (k = 0; k < 3; k++)
+            if (scu_ind_starts[k])
+               YuiMsg("[SCU] indirect DMA level %d: %u starts in %u frames, last table at %08X: "
+                      "%08X %08X %08X | %08X %08X %08X\n", k, scu_ind_starts[k],
+                      yabsys.frame_count - scu_diag.frame0, scu_ind_tab[k],
+                      scu_ind_ent[k][0], scu_ind_ent[k][1], scu_ind_ent[k][2],
+                      scu_ind_ent[k][3], scu_ind_ent[k][4], scu_ind_ent[k][5]);
+      }
+   }
+   if (yabsys.tickfreq && scu_diag.ndsp < SCU_SLOW_MAX)
+   {
+      /* [yabause] the DSP alone: which interpreter, how much it runs and where its time goes */
+      const u32 fr = yabsys.frame_count - scu_diag.frame0;
+      const double f = 1000.0 / (double)yabsys.tickfreq / (double)fr;
+      if (scu_diag.t[3] * f > 2.0)
+      {
+         scu_diag.ndsp++;
+         YuiMsg("[SCU] DSP: %.2f ms/frame (%s), %u cycles/frame in %u calls, %u single steps/frame, its DMA %.2f ms/frame\n",
+                scu_diag.t[3] * f,
+#if SCU_DSP_PRECOMPILED && defined(__GNUC__) && !defined(SCU_DSP_SWITCH)
+                "precompiled, goto",
+#elif SCU_DSP_PRECOMPILED
+                "precompiled, switch",
+#else
+                "plain interpreter",
+#endif
+                dspd_cycles / fr, dspd_calls / fr, dspd_slow / fr, (double)dspd_tdma * f);
+      }
+   }
+   dspd_cycles = dspd_calls = dspd_slow = 0;
+   dspd_tdma = 0;
+   scu_ind_starts[0] = scu_ind_starts[1] = scu_ind_starts[2] = 0;
+   k = scu_diag.nlog; fr_ndsp = scu_diag.ndsp;
+   memset(&scu_diag, 0, sizeof(scu_diag));
+   scu_diag.nlog = k; scu_diag.ndsp = fr_ndsp;
+   scu_diag.frame0 = yabsys.frame_count;
+}
+#endif /* YAB_DIAG_ENABLED */
+
 void ScuExec(u32 timing) {
-   int i;
+   int i, snd = 0;
+   u64 t0 = SCU_DIAG_TICKS(), t1, t2, t3;
    if (g_sndreq_queued_mode > 0 && __atomic_exchange_n(&g_sndreq_pending, 0, __ATOMIC_ACQ_REL)) {
       ScuSendSoundRequest();
+      snd = 1;
    }
+   t1 = SCU_DIAG_TICKS();
 
    if ( ScuRegs->T1MD & 0x1 ){
      if ((ScuRegs->T1MD & SCU_T1MD_MODE_BIT) == 0) {
@@ -1547,24 +1739,43 @@ void ScuExec(u32 timing) {
      //}
    }
 #else
+  t2 = SCU_DIAG_TICKS();
   ScuDmaProc(ScuRegs, (int)timing<<4);
 #endif
+   t3 = SCU_DIAG_TICKS();
 
    /* The SCU DSP interpreter lives in its own noinline function so that the
       hot head called for every SH2 slice (timers, DMA) stays small for the
       instruction cache; the DSP is idle in most titles. */
    if (ScuDsp->ProgControlPort.part.EX) {
+      YPROF_DECL(dsp_pt)
+      SCU_DIAG(dspd_cycles += timing;)
+      SCU_DIAG(dspd_calls++;)
+      YPERF_PUSH(YPERF_SCUDSP);
+      YPROF_INC(YP_DSP_CALL);
+      YPROF_ADD(YP_DSP_CYC, timing);
+      YPROF_T0(dsp_pt);
+#if SCU_DSP_PRECOMPILED
       if (ScuBP->numcodebreakpoints == 0)
          ScuDspExecPrecompiled(timing);
       else
+#endif
          ScuDspExecInner(timing);
+      YPROF_T1(YP_T_DSP, dsp_pt);
+      YPERF_POP();
    }
+#if YAB_DIAG_ENABLED
+   ScuDiag(t0, t1, t2, t3, YabauseGetTicks(), snd);
+#else
+   (void)t0; (void)t1; (void)t2; (void)t3; (void)snd;
+#endif
 }
 
 //////////////////////////////////////////////////////////////////////////////
 
-static void __attribute__((noinline)) ScuDspExecInner(u32 timing) {
+static SCU_NOINLINE void ScuDspExecInner(u32 timing) {
    int i;
+   s32 dsp_counter;
    (void)i; (void)timing;
 
 #ifdef DSPLOG
@@ -1579,7 +1790,7 @@ static void __attribute__((noinline)) ScuDspExecInner(u32 timing) {
        fprintf(slogp, "*********************************************\n");
      }
 #endif
-     s32 dsp_counter = (s32)timing;
+     dsp_counter = (s32)timing;
       while (dsp_counter > 0) {
          u32 instruction;
 
@@ -1979,6 +2190,7 @@ static void __attribute__((noinline)) ScuDspExecInner(u32 timing) {
                  case 0x0C: // DMA Commands
                  {
                    // Finish Previous DMA operation
+                   int Counter;
                    if (ScuDsp->dsp_dma_wait > 0) {
                      ScuDsp->dsp_dma_wait = 0;
                      step_dsp_dma(ScuDsp);
@@ -1987,7 +2199,7 @@ static void __attribute__((noinline)) ScuDspExecInner(u32 timing) {
                    ScuDsp->dsp_dma_instruction = instruction;
                    ScuDsp->ProgControlPort.part.T0 = 1;
 
-                   int Counter = 0;
+                   Counter = 0;
                    if ( ((instruction >> 10) & 0x1F) == 0x00 || 
                         ((instruction >> 10) & 0x1F) == 0x04  || 
                         ((instruction >> 11) & 0x0F) == 0x08 || 
@@ -2194,7 +2406,9 @@ static void __attribute__((noinline)) ScuDspExecInner(u32 timing) {
       }
 }
 
+#if SCU_DSP_PRECOMPILED
 #include "scu_dsp_precomp.inc"
+#endif
 
 //////////////////////////////////////////////////////////////////////////////
 
@@ -2953,9 +3167,11 @@ u32 FASTCALL ScuReadLong(u32 addr) {
       case 0x80: // DSP Program Control Port
       {
          u32 r = (ScuDsp->ProgControlPort.all & 0x00FD00FF);
+         YPROF_INC(YP_DSP_POLL);
          return r;
       }
       case 0x8C: // DSP Data Ram Data Port
+         YPROF_INC(YP_DSP_DAT);
          if (!ScuDsp->ProgControlPort.part.EX)
             {
                u32 rtn = ScuDsp->MD[(ScuDsp->DataRamReadAddress >> 6) & 3][ScuDsp->DataRamReadAddress & 0x3F];
@@ -3172,6 +3388,7 @@ void FASTCALL ScuWriteLong(u32 addr, u32 val) {
 
          // Execution is rquested
          if (val & 0x10000) {
+           YPROF_INC(YP_DSP_START);
            // clear internal values
            ScuDsp->jmpaddr = 0xffffffff;
          }
@@ -3183,6 +3400,7 @@ void FASTCALL ScuWriteLong(u32 addr, u32 val) {
 #endif
          break;
       case 0x84: // DSP Program Ram Data Port
+         YPROF_INC(YP_DSP_PRG);
          //LOG("scu: wrote %08X to DSP Program ram offset %02X", val, ScuDsp->PC);
          if (ScuDsp->ProgControlPort.part.EX) break;   /* program RAM is locked while the program runs */
          ScuDsp->ProgramRam[ScuDsp->PC] = val;
@@ -3195,6 +3413,7 @@ void FASTCALL ScuWriteLong(u32 addr, u32 val) {
          ScuDsp->DataRamReadAddress = val & 0xFF;
          break;
       case 0x8C: // DSP Data Ram Data Port
+         YPROF_INC(YP_DSP_DAT);
          //LOG("scu: wrote %08X to DSP Data Ram Data Port Page %d offset %02X", val, ScuDsp->DataRamPage, ScuDsp->DataRamReadAddress);
          if (!ScuDsp->ProgControlPort.part.EX) {
             ScuDsp->MD[(ScuDsp->DataRamReadAddress >> 6) & 3][ScuDsp->DataRamReadAddress & 0x3F] = val;
@@ -3445,10 +3664,10 @@ static INLINE void ScuChekIntrruptDMA(int id){
     ScuRegs->D0EN = 0;
   }
   if ((ScuRegs->D1EN & 0x100) && (ScuRegs->D1MD & 0x07) == id){
+    scudmainfo_struct dmainfo;
     if (ScuRegs->dma1.TransferNumber > 0) {
       ScuDmaProc(ScuRegs, 0x7FFFFFFF);
     }
-    scudmainfo_struct dmainfo;
     ScuRegs->dma1.mode = 1;
     ScuRegs->dma1.ReadAddress = ScuRegs->D1R;
     ScuRegs->dma1.WriteAddress = ScuRegs->D1W;
@@ -3822,12 +4041,13 @@ int ScuLoadState(FILE *fp, UNUSED int version, int size)
 
    // Read registers and internal variables
    if (version < 3) {
+     u32 ssize;
      yread(&check, (void *)ScuRegs, sizeof(Scu)-sizeof(scudmainfo_struct)*3, 1, fp);
      ScuRegs->dma0.TransferNumber = 0;
      ScuRegs->dma1.TransferNumber = 0;
      ScuRegs->dma2.TransferNumber = 0;
 
-     u32 ssize = sizeof(scudspregs_struct)
+     ssize = sizeof(scudspregs_struct)
        - sizeof(ScuDsp->dsp_dma_instruction)
        - sizeof(ScuDsp->dsp_dma_wait)
        - sizeof(ScuDsp->dsp_dma_size)
@@ -3845,9 +4065,10 @@ int ScuLoadState(FILE *fp, UNUSED int version, int size)
    }
    else if (version == 3) {
 
+     u32 ssize;
      yread(&check, (void *)ScuRegs, sizeof(Scu), 1, fp);
 
-     u32 ssize = sizeof(scudspregs_struct)
+     ssize = sizeof(scudspregs_struct)
        - sizeof(ScuDsp->dsp_dma_instruction)
        - sizeof(ScuDsp->dsp_dma_wait)
        - sizeof(ScuDsp->dsp_dma_size)

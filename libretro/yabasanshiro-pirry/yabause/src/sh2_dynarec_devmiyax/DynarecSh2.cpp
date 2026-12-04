@@ -67,11 +67,12 @@ extern "C" unsigned long long g_sync_cycles[2];   /* DynarecSh2CInterface.cpp */
 /* Idle-loop skips of the master, read once per second by vdp2.cpp for the
    adaptive mode below. Defined outside the anonymous namespace (external
    linkage); own cache line, the slave runs on another core. */
-alignas(64) unsigned int g_ls46_m = 0;
+/* C linkage: also defined by libretro_stubs.c in builds without this dynarec */
+extern "C" { alignas(64) unsigned int g_ls46_m = 0; }
 
 /* Adaptive first-slice rule (see Execute()), switched once per second in
    vdp2.cpp. Defined before `namespace {` for external linkage. */
-volatile int g_firstslice_adapt_on = 0;
+extern "C" { volatile int g_firstslice_adapt_on = 0; }
 
 
 

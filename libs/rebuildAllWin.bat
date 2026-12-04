@@ -71,6 +71,10 @@ tar -xf "%ZIP_NAME%"
 
 del "%ZIP_NAME%"
 
+git restore SDL-1.2.14
+git restore SDL_ttf-2.0.11
+
+
 echo.
 echo =======================================================
 echo [OK] TODAS LAS LIBRERIAS COMPLETADAS

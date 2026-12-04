@@ -769,6 +769,7 @@ static u16 *ReadBlockTable(u32 addr, u32 *tableaddr, int block, int blocksize, i
    int i=0;
    int allocsize = 32;
 
+   int index;
    tableaddr[0] = addr + (block * blocksize * 2) + 0x45;
    blocksread[0]=0;
 
@@ -777,7 +778,7 @@ static u16 *ReadBlockTable(u32 addr, u32 *tableaddr, int block, int blocksize, i
       return NULL;
 
    // Now read in the table
-   int index = 0;
+   index = 0;
    for(;;)
    {
        u16 block;
@@ -1111,7 +1112,8 @@ static void FASTCALL BiosBUPWrite(SH2_struct * sh)
      u32 before_addr = workaddr;
      u32 after_addr = sh->regs.R[6];
 
-     for (int i = 0; i < datasize; i++) {
+     int i;
+     for (i = 0; i < datasize; i++) {
        before[i] = MappedMemoryReadByte(before_addr, NULL);
        after[i] = MappedMemoryReadByte(after_addr, NULL);
 
@@ -1610,6 +1612,7 @@ static void FASTCALL BiosBUPSetDate(SH2_struct * sh)
 
 static void FASTCALL BiosHandleScuInterrupt(SH2_struct * sh, int vector)
 {
+   u32 old_pc;
    SH2GetRegisters(sh, &sh->regs);
 
    LOG("BiosHandleScuInterrupt");
@@ -1649,7 +1652,7 @@ static void FASTCALL BiosHandleScuInterrupt(SH2_struct * sh, int vector)
    sh->regs.PR = 0x00000480;
 
    // Now execute the interrupt
-   u32 old_pc = sh->regs.PC;
+   old_pc = sh->regs.PC;
    sh->regs.PC = MappedMemoryReadLongNocache(0x06000900+(vector << 2));
    //LOG("Interrupt from: %08X to %08X", old_pc, sh->regs.PC );
 
@@ -2010,6 +2013,10 @@ saveinfo_struct *BupGetSaveList(u32 device, int *numsaves)
       // Find a block with the start of a save
       if (((s8)MappedMemoryReadByte(addr + i + 1, NULL)) < 0)
       {
+         u32 yearremainder;
+         u32 div;
+         u32 date;
+         u32 yearoffset;
          workaddr = addr + i;
 
          // Copy over filename
@@ -2026,7 +2033,7 @@ saveinfo_struct *BupGetSaveList(u32 device, int *numsaves)
          save[savecount].language = MappedMemoryReadByte(workaddr+0x1F, NULL);
 
          // Copy over Date(fix me)
-         u32 date = (MappedMemoryReadByte(workaddr+0x35, NULL) << 24) |
+         date = (MappedMemoryReadByte(workaddr+0x35, NULL) << 24) |
                     (MappedMemoryReadByte(workaddr+0x37, NULL) << 16) |
                     (MappedMemoryReadByte(workaddr+0x39, NULL) << 8) |
                     MappedMemoryReadByte(workaddr+0x3B, NULL);
@@ -2035,14 +2042,13 @@ saveinfo_struct *BupGetSaveList(u32 device, int *numsaves)
         save[savecount].hour = (u8)((date % 0x5A0) / 0x3C);
         save[savecount].minute = (u8)(date % 0x3C);
            
-        u32 div = date / 0x5A0;
+        div = date / 0x5A0;
         if (div > 0xAB71)
           save[savecount].week = (u8)((div + 1) % 7);
         else
           save[savecount].week = (u8)((div + 2) % 7);
 
-        u32 yearremainder = div % 0x5B5;
-        u32 yearoffset;
+        yearremainder = div % 0x5B5;
         if (yearremainder > 0x16E)
         {
            yearoffset = (yearremainder - 1) / 0x16D;

@@ -329,7 +329,9 @@ extern "C" {
   typedef u32 pixel_t;
 #endif
 
-#ifdef _MSC_VER
+/* sprintf_s aborts on truncation; keep a snprintf that is already defined
+   (libretro-common compat/msvc.h provides a C99 one) */
+#if defined(_MSC_VER) && !defined(snprintf)
 #define snprintf sprintf_s
 #endif
 

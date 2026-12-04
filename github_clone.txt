@@ -33,6 +33,7 @@ git subtree add --prefix=libretro/blueMSX https://github.com/libretro/blueMSX-li
 git subtree add --prefix=libretro/mgba https://github.com/libretro/mgba master --squash
 git subtree add --prefix=libretro/stella2014 https://github.com/libretro/stella2014-libretro master --squash
 git subtree add --prefix=libretro/scummvm https://github.com/libretro/scummvm master --squash
+git subtree add --prefix=libretro/yabasanshiro-pirry https://github.com/pirrypirrypirry/yabasanshiro-pirry main --squash
 
 ###########################################################################################################
 # External libraries
@@ -76,6 +77,7 @@ git subtree pull --prefix=libretro/blueMSX https://github.com/libretro/blueMSX-l
 git subtree pull --prefix=libretro/mgba https://github.com/libretro/mgba master --squash
 git subtree pull --prefix=libretro/stella2014 https://github.com/libretro/stella2014-libretro master --squash
 git subtree pull --prefix=libretro/scummvm https://github.com/libretro/scummvm master --squash
+git subtree pull --prefix=libretro/yabasanshiro-pirry https://github.com/pirrypirrypirry/yabasanshiro-pirry main --squash
 
 ###########################################################################################################
 # Merging conflicts

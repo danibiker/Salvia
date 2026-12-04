@@ -157,11 +157,12 @@ void SH2HandleInterrupts(SH2_struct *context)
     {
       u32 oldpc = context->regs.PC;
       u32 persr = context->regs.SR.part.I;
+      u32 level;
       context->regs.R[15] -= 4;
       MappedMemoryWriteLong(context->regs.R[15], context->regs.SR.all, NULL);
       context->regs.R[15] -= 4;
       MappedMemoryWriteLong(context->regs.R[15], context->regs.PC, NULL);
-      u32 level = context->interrupts[context->NumberOfInterrupts - 1].level;
+      level = context->interrupts[context->NumberOfInterrupts - 1].level;
       if (level == 0x10) {
         context->regs.SR.part.I = 0xF;
       }
@@ -321,6 +322,13 @@ static void FASTCALL SH2undecoded(SH2_struct * sh)
    // Jump to Exception service routine
    sh->regs.PC = MappedMemoryReadLong(sh->regs.VBR+(vectnum<<2),NULL);
    sh->cycles++;
+}
+
+//////////////////////////////////////////////////////////////////////////////
+/* For the recompiler (sh2drc.c): HLE hooks of the BIOS are undefined opcodes */
+void SH2InterpreterUndecoded(SH2_struct *sh)
+{
+   SH2undecoded(sh);
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -1170,13 +1178,13 @@ static void FASTCALL SH2macl(SH2_struct * sh)
   u32 rcycle1 = 0;
   u32 rcycle2 = 0;
 
+  u64 a, b, sum;
   m1 = (s32)MappedMemoryReadLong(sh->regs.R[n],&rcycle1);
   sh->regs.R[n] += 4;
   m0 = (s32)MappedMemoryReadLong(sh->regs.R[m],&rcycle2);
   sh->regs.R[m] += 4;
 
 #if 1 // fast and better
-  u64 a, b, sum;
   a = sh->regs.MACL | ((u64)sh->regs.MACH << 32);
   b = (s64)m0 * m1;
   sum = a + b;
@@ -1288,13 +1296,15 @@ static void FASTCALL SH2macw(SH2_struct * sh)
   s32 m = INSTRUCTION_C(sh->instruction);
   s32 n = INSTRUCTION_B(sh->instruction);
 
+  s32 b;
+  u64 sum;
   m0 = (s32)MappedMemoryReadWord(sh->regs.R[m],&rcycle1);
   sh->regs.R[m] += 2;
   m1 = (s32)MappedMemoryReadWord(sh->regs.R[n],&rcycle2);
   sh->regs.R[n] += 2;
 
-  s32 b = (s32)m0 * m1;
-  u64 sum = (s64)(s32)sh->regs.MACL + b;
+  b = (s32)m0 * m1;
+  sum = (s64)(s32)sh->regs.MACL + b;
 
   if (sh->regs.SR.part.S == 1) {
     if (sum > 0x000000007FFFFFFFULL && sum < 0xFFFFFFFF80000000ULL)

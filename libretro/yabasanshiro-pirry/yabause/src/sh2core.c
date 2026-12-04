@@ -46,6 +46,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301  USA
 #include "debug.h"
 #include "memory.h"
 #include "yabause.h"
+#include "yab_perf.h"
 
 #if defined(SH2_DYNAREC)
 #include "sh2_dynarec/sh2_dynarec.h"
@@ -256,12 +257,15 @@ void FASTCALL SH2Exec(SH2_struct *context, u32 cycles)
 {
    CurrentSH2 = context;
 
-
+   YPERF_PUSH(context == MSH2 ? YPERF_MSH2 : YPERF_SSH2);
    SH2Core->Exec(context, cycles);
 
+   YPERF_SWITCH(YPERF_ONCHIP);
    FRTExec(cycles);
    WDTExec(cycles);
    DMAProc(cycles);
+   YPERF_POP();
+   YPERF_COUNT(YPERF_C_SH2EXEC, 1);
 
    //if (UNLIKELY(context->cycles < cycles))
    //   context->cycles = 0;
@@ -2114,6 +2118,7 @@ void FRTExec(u32 cycles)
    u32 frctemp;
    u32 mask;
 
+   int frc_overflow;
    frcold = frctemp = (u32)CurrentSH2->onchip.FRC.all;
    mask = (1 << CurrentSH2->frc.shift) - 1;
 
@@ -2126,7 +2131,7 @@ void FRTExec(u32 cycles)
       counter (as Ymir and Mednafen do). Otherwise, with OCRA=FFFF and CCLRA,
       no OVI is raised after the first overflow, and games that build a clock
       from (overflow count << 16 | FRC) see it jump back (DragonHeart). */
-   const int frc_overflow = (frctemp > 0xFFFF);
+   frc_overflow = (frctemp > 0xFFFF);
 
    // Check to see if there is or was a Output Compare A match
    if ((u32)((CurrentSH2->onchip.OCRA - frcold - 1) & 0xFFFF) < (frctemp - frcold))   /* also handles FRC wraparound */
@@ -2499,8 +2504,9 @@ void DMATransferCycles(Dmac * dmac, int cycles ){
             destInc *= 4;
             srcInc *= 4;
             while (dmac->copy_clock >= 0) {
+              u32 val;
               dmac->copy_clock -= eat;
-               u32 val = MappedMemoryReadLongNocache(*dmac->SAR);
+               val = MappedMemoryReadLongNocache(*dmac->SAR);
                //printf("CPU DMA src:%08X dst:%08X val:%08X\n", *SAR, *DAR, val);
 				       MappedMemoryWriteLongNocache(*dmac->DAR,val);
                *dmac->DAR += destInc;
@@ -2523,8 +2529,9 @@ void DMATransferCycles(Dmac * dmac, int cycles ){
            destInc *= 4;
            srcInc *= 4;
            while (dmac->copy_clock >= 0) {
+             u32 val;
              dmac->copy_clock -= (eat>>2);
-             u32 val = MappedMemoryReadLongNocache(*dmac->SAR);
+             val = MappedMemoryReadLongNocache(*dmac->SAR);
              //printf("CPU DMA src:%08X dst:%08X val:%08X\n", *SAR, *DAR, val);
              MappedMemoryWriteLongNocache(*dmac->DAR, val);
              *dmac->DAR += destInc;
@@ -2807,7 +2814,8 @@ void FASTCALL SSH2InputCaptureWriteWord(UNUSED u32 addr, UNUSED u16 data)
 
    /* Demand-driven catch-up with a re-entrancy guard, as in
       MSH2InputCaptureWriteWord. */
-   if (CurrentSH2->depth < 4 && SSH2->depth == 0 && CurrentSH2 != SSH2) {
+   /* [yabause] only a running slave: a stopped one (SSHOFF, clock change) would run from its reset state */
+   if (yabsys.IsSSH2Running && CurrentSH2->depth < 4 && SSH2->depth == 0 && CurrentSH2 != SSH2) {
       const int dyn = SyncDynamic();
       int syncCycle;
       if (dyn)

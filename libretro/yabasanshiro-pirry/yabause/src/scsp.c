@@ -172,10 +172,8 @@ static int g_scsp_main_mode = 0;
 
 #include "sh2core.h"
 
-#if defined(__GNUC__)
-#include <stdatomic.h>
-#else
-#endif
+#include "yab_atomic.h"
+#include "yab_perf.h"
 
 extern volatile u64 saved_m68k_cycles;
 extern YabEventQueue * q_scsp_frame_start;
@@ -1555,15 +1553,20 @@ void generate_sample(struct Scsp * s, int rbp, int rbl, s16 * out_l, s16* out_r,
       if (!debug_muted)
       {
          int disdl = get_sdl_shift(s->slots[last_step].regs.disdl);
+         s16 disdl_applied;
+         s16 mixs_input;
+         int pan_val_l;
+         int pan_val_r;
          if (g_scsp_dsp_off && s->slots[last_step].regs.disdl == 0 && s->slots[last_step].regs.imxl != 0)
             disdl = get_sdl_shift(s->slots[last_step].regs.imxl);   /* DSP-only slot: output dry */
 
-         s16 disdl_applied = (s->slots[last_step].state.output >> disdl);
+         disdl_applied = (s->slots[last_step].state.output >> disdl);
 
-         s16 mixs_input = s->slots[last_step].state.output >> 
+         mixs_input = s->slots[last_step].state.output >> 
             get_sdl_shift(s->slots[last_step].regs.imxl);
 
-         int pan_val_l = 0, pan_val_r = 0;
+         pan_val_l = 0;
+         pan_val_r = 0;
 
          get_panning(s->slots[last_step].regs.dipan, &pan_val_l, &pan_val_r);
 
@@ -1918,6 +1921,14 @@ static s32 scsp_lfo_step[32];                 // directly give the lfo counter s
 static s32 scsp_tl_table[256];                // table of values for total level attentuation
 
 static u8 scsp_reg[0x1000];
+/* scsp_isr, scsp_ccr and scsp_dcr keep each 16-bit register as a native u16
+   at index (addr ^ 2) (see also the save state code). A byte address is then
+   at (addr ^ 3) on little-endian hosts and at (addr ^ 2) on big-endian ones. */
+#ifdef WORDS_BIGENDIAN
+#define SCSP_REG_B(a) ((a) ^ 2)
+#else
+#define SCSP_REG_B(a) ((a) ^ 3)
+#endif
 
 static u8 *scsp_isr;
 static u8 *scsp_ccr;
@@ -2017,6 +2028,8 @@ void scsp_check_interrupt() {
   unsigned lvmasked[3];
   unsigned level = 0;
 
+  unsigned i;
+  static unsigned last_level = 0;   /* last level reported to the 68K */
   mask_test = scsp.scipd & scsp.scieb;
   if (mask_test &~0xFF)
     mask_test = (mask_test & 0xFF) | 0x80;
@@ -2025,7 +2038,7 @@ void scsp_check_interrupt() {
   lvmasked[1] = (scsp.scilv1 & mask_test) << 1;
   lvmasked[2] = (scsp.scilv2 & mask_test) << 2;
 
-  for (unsigned i = 0; i < 8; i++)
+  for (i = 0; i < 8; i++)
   {
     unsigned l = (lvmasked[0] & 0x1) | (lvmasked[1] & 0x2) | (lvmasked[2] & 0x4);
 
@@ -2036,7 +2049,6 @@ void scsp_check_interrupt() {
     lvmasked[1] >>= 1;
     lvmasked[2] >>= 1;
   }
-  static unsigned last_level = 0;   /* last level reported to the 68K */
   if (level != 0) {
     SCSPLOG("SCSP LV0=%08X, LV1=%08X, LV2=%08X, SCIPD = %08X, SCIEB = %08X\n",
       scsp.scilv0, scsp.scilv1, scsp.scilv2, scsp.scipd, scsp.scieb);
@@ -2089,12 +2101,16 @@ scsp_dma (void)
   if (scsp.dmfl & 0x20)
     {
       // dsp -> scsp_ram
+      int i;
+      u32 from;
+      u32 to;
+      u32 cnt;
       SCSPLOG ("scsp dma: scsp_ram(%08lx) <- reg(%08lx) * %08lx\n",
                scsp.dmea, scsp.drga, scsp.dmlen);
-      u32 from = scsp.dmea;
-      u32 to = scsp.drga;
-      u32 cnt = scsp.dmlen>>1;
-      for (int i = 0; i < cnt; i++) {
+      from = scsp.dmea;
+      to = scsp.drga;
+      cnt = scsp.dmlen>>1;
+      for (i = 0; i < cnt; i++) {
         u16 val = scsp_r_w(from);
         //if (scsp.dmfl & 0x40) val = 0;
         T2WriteWord(SoundRam, to & 0x7FFFF, val);
@@ -2106,12 +2122,16 @@ scsp_dma (void)
   else
     {
       // scsp_ram -> dsp
+      int i;
+      u32 from;
+      u32 to;
+      u32 cnt;
       SCSPLOG ("scsp dma: scsp_ram(%08lx) -> reg(%08lx) * %08lx\n",
                scsp.dmea, scsp.drga, scsp.dmlen);
-      u32 from = scsp.dmea;
-      u32 to = scsp.drga;
-      u32 cnt = scsp.dmlen>>1;
-      for (int i = 0; i < cnt; i++) {
+      from = scsp.dmea;
+      to = scsp.drga;
+      cnt = scsp.dmlen>>1;
+      for (i = 0; i < cnt; i++) {
         u16 val = T2ReadWord(SoundRam, from & 0x7FFFF); 
         //if (scsp.dmfl & 0x40) val = 0;
         scsp_w_w(to,val);
@@ -2120,7 +2140,7 @@ scsp_dma (void)
       }
     }
   scsp.dmfl &= ~0x10;
-  scsp_ccr[0x16 ^ 3] &= 0xE0;
+  scsp_ccr[SCSP_REG_B(0x16)] &= 0xE0;
 
   scsp_sound_interrupt (0x10);
   scsp_main_interrupt (0x10);
@@ -2289,7 +2309,7 @@ scsp_slot_set_b (u32 s, u32 a, u8 d)
 
   //SCSPLOG("slot %d : reg %.2X = %.2X\n", s, a & 0x1F, d);
 
-  scsp_isr[a ^ 3] = d;
+  scsp_isr[SCSP_REG_B(a)] = d;
 
   switch (a & 0x1F)
     {
@@ -2815,7 +2835,7 @@ scsp_slot_set_w (u32 s, s32 a, u16 d)
 static u8
 scsp_slot_get_b (u32 s, u32 a)
 {
-  u8 val = scsp_isr[a ^ 3];
+  u8 val = scsp_isr[SCSP_REG_B(a)];
 
   // Mask out keyonx
   if ((a & 0x1F) == 0x00) val &= 0xEF;
@@ -2847,7 +2867,7 @@ scsp_set_b (u32 a, u8 d)
       //SCSPLOG("scsp : reg %.2X = %.2X\n", a & 0x3F, d);
     }
 
-  scsp_ccr[a ^ 3] = d;
+  scsp_ccr[SCSP_REG_B(a)] = d;
 
   switch (a & 0x3F)
     {
@@ -3148,7 +3168,7 @@ scsp_get_b (u32 a)
   switch (a)
     {
     case 0x01: // VER/MVOL
-      scsp_ccr[a ^ 3] &= 0x0F;
+      scsp_ccr[SCSP_REG_B(a)] &= 0x0F;
       break;
 
     case 0x04: // Midi flags register
@@ -3185,7 +3205,7 @@ scsp_get_b (u32 a)
       return scsp.mcipd;
     }
 
-  return scsp_ccr[a ^ 3];
+  return scsp_ccr[SCSP_REG_B(a)];
 }
 
 static u16
@@ -3266,11 +3286,11 @@ scsp_get_w (u32 a)
   (slot->ecnt >> SCSP_ENV_LB)
 
 #define SCSP_GET_ENV \
-  slot->env = __builtin_expect(slot->sdir != 0, 0) ? SCSP_ENV_MASK : \
+  slot->env = UNLIKELY(slot->sdir != 0) ? SCSP_ENV_MASK : \
               scsp_env_table[SCSP_ENV_IDX] * slot->tl / 1024;
 
 #define SCSP_GET_ENV_LFO \
-  slot->env = __builtin_expect(slot->sdir != 0, 0) ? SCSP_ENV_MASK : \
+  slot->env = UNLIKELY(slot->sdir != 0) ? SCSP_ENV_MASK : \
               (scsp_env_table[SCSP_ENV_IDX] * slot->tl / 1024) - \
               (slot->lfoemw[(slot->lfocnt >> SCSP_LFO_LB) & SCSP_LFO_MASK] >> \
                slot->lfoems);
@@ -4152,6 +4172,10 @@ fmclassic_done: ;
       only the addition is skipped at 0. */
    if (cdda_out_left > 0)
    {
+      int cp_16l, cp_16r;
+      int cp_17l, cp_17r;
+      int cp_on;
+      int cd_dsp_f;
       if (len > cdda_out_left / 4)
          scsp_buf_len = cdda_out_left / 4;
       else
@@ -4160,11 +4184,13 @@ fmclassic_done: ;
       scsp_buf_pos = 0;
 
       /* fetch the level of slots 16/17 (EXTS L/R) once per block */
-      const int cp_16l = scsp.slot[16].efsll, cp_16r = scsp.slot[16].efslr;
-      const int cp_17l = scsp.slot[17].efsll, cp_17r = scsp.slot[17].efslr;
-      const int cp_on = !(cp_16l == 31 && cp_16r == 31 && cp_17l == 31 && cp_17r == 31);
+      cp_16l = scsp.slot[16].efsll;
+      cp_16r = scsp.slot[16].efslr;
+      cp_17l = scsp.slot[17].efsll;
+      cp_17r = scsp.slot[17].efslr;
+      cp_on = !(cp_16l == 31 && cp_16r == 31 && cp_17l == 31 && cp_17r == 31);
       /* Slots 16/17 muted: the game routes CD through the DSP (which the classic core lacks), so apply a fixed attenuation instead of raw. */
-      const int cd_dsp_f = (cp_16l == 31 && cp_16r == 31 && cp_17l == 31 && cp_17r == 31) ? CdDspFactor() : 256;
+      cd_dsp_f = (cp_16l == 31 && cp_16r == 31 && cp_17l == 31 && cp_17r == 31) ? CdDspFactor() : 256;
 
       /* May need to wrap around the buffer, so use nested loops */
       while (scsp_buf_pos < scsp_buf_len)
@@ -4419,7 +4445,7 @@ scsp_w_b (u32 a, u8 d)
   if (a < 0x400)
     {
       if (use_new_scsp){
-        scsp_isr[a ^ 3] = d;
+        scsp_isr[SCSP_REG_B(a)] = d;
         scsp_slot_write_byte(&new_scsp, a, d);
       }
       else{
@@ -4512,7 +4538,7 @@ scsp_w_b (u32 a, u8 d)
     {
       SCSPLOG("WARNING: scsp dsp internal w_w to %08lx w/ %04x\n", a, d);
       a &= 0x3ff;
-      scsp_dcr[a ^ 3] = d;
+      scsp_dcr[SCSP_REG_B(a)] = d;
       return;
     }
 
@@ -4649,7 +4675,12 @@ scsp_w_d (u32 a, u32 d)
   }else if (a < 0xee4)
     {
       a &= 0x3ff;
+#ifdef WORDS_BIGENDIAN
+      /* each u16 register lives at (addr ^ 2): swap the halves of the native u32 */
+      *(u32 *)&scsp_dcr[a] = (d << 16) | (d >> 16);
+#else
       *(u32 *)&scsp_dcr[a] = d;
+#endif
       return;
     }
 
@@ -5169,8 +5200,9 @@ scu_interrupt_handler (void)
 u8 FASTCALL
 SoundRamReadByte (u32 addr)
 {
+  u8 val;
   addr &= 0xFFFFF;
-  u8 val = 0;
+  val = 0;
 
   // If mem4b is set, mirror ram every 256k
   if (scsp.mem4b == 0)
@@ -5231,6 +5263,7 @@ void SyncSh2And68k(){
       pthread_mutex_unlock(&sync_mutex);
 #else
       sh2_read_req++;
+      YabThreadWake(YAB_THREAD_SCSP);   /* the sound thread sleeps in YabThreadSleepTimeout */
       YabThreadYield();
 #endif  
       mem_access_counter = 0;
@@ -5241,8 +5274,9 @@ void SyncSh2And68k(){
 u16 FASTCALL
 SoundRamReadWord (u32 addr)
 {
+  u16 val;
   addr &= 0xFFFFF;
-  u16 val = 0;
+  val = 0;
 
   if (scsp.mem4b == 0)
     addr &= 0x3FFFF;
@@ -5283,8 +5317,8 @@ SoundRamWriteWord (u32 addr, u16 val)
 u32 FASTCALL
 SoundRamReadLong (u32 addr)
 {
-  addr &= 0xFFFFF;
   u32 val;
+  addr &= 0xFFFFF;
 
   // If mem4b is set, mirror ram every 256k
   if (scsp.mem4b == 0)
@@ -5542,9 +5576,16 @@ static volatile int g_loadsnd_parked = 0;
 static int g_loadsnd_loaded = 0;         /* SoundLoadState ran since ScspLockThread: load, otherwise save */
 static int g_loadsnd_pause_active = 0;
 static u64 LoadSndNs(void) {
+#if defined(CLOCK_MONOTONIC)
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return (u64)ts.tv_sec * 1000000000ULL + (u64)ts.tv_nsec;
+#else
+  /* no clock_gettime (Visual Studio 2010, Xbox 360): use the emulator ticks */
+  const u64 t = YabauseGetTicks();
+  const u64 f = yabsys.tickfreq ? yabsys.tickfreq : 1;
+  return (t / f) * 1000000000ULL + ((t % f) * 1000000000ULL) / f;
+#endif
 }
 /* Sound thread: entered only if g_scsp_lock was set. */
 static void LoadSndPark(void) {
@@ -5590,8 +5631,9 @@ ScspReset (void)
 {
   /* handshake instead of a fixed 100 ms; pauses the output */
   u64 waited = 0;
+  int parked;
   LoadSndPauseStart();
-  const int parked = LoadSndBlock(&waited);
+  parked = LoadSndBlock(&waited);
   if (!parked) YabThreadUSleep(100000 - (unsigned)(waited / 1000));   /* timeout: sleep the rest of the old fixed time */
   scsp_reset();
   LoadSndPauseEnd(1);
@@ -5948,6 +5990,15 @@ void ScspExec(){
 #include <stdio.h>
 #include <string.h>
 #include <inttypes.h>
+
+/* [yabause] hardware thread of the sound thread. Xbox 360: 2 (core 1); the main thread (Salvia +
+   retro_run: emulation + renderer) stays where Salvia runs it (core 0); HW thread 3 is free for
+   later work (async CD reads, slave SH2); 4/5 are used by the system and Salvia's IO thread. */
+#if defined(_XBOX)
+#define SCSP_HW_THREAD 2
+#else
+#define SCSP_HW_THREAD 3
+#endif
 #define __STDC_FORMAT_MACROS
 
 
@@ -5979,17 +6030,20 @@ void ScspAsynMainCpuTime( void * p ){
   int framecnt = 188160 / frame_div; // 11289600/60
   int hzcheck = 0;
 
+u32 wait_clock;
+u64 pre_m68k_cycle;
+u64 m68k_inc;
 #if defined(ARCH_IS_LINUX)
   struct timespec tm;
   setpriority( PRIO_PROCESS, 0, -20);
 #endif
   /* initialize the producer fixes in the cpu mode too; the phase lock only affects ScspAsynMainRealtime */
 
-  YabThreadSetCurrentThreadAffinityMask( 0x03 );
+  YabThreadSetCurrentThreadAffinityMask(SCSP_HW_THREAD);
   before = YabaTicksNs();
-  u32 wait_clock = 0;
-  u64 pre_m68k_cycle = 0;
-  u64 m68k_inc = 0;
+  wait_clock = 0;
+  pre_m68k_cycle = 0;
+  m68k_inc = 0;
   
   framecnt = 188160; // 11289600/60
 
@@ -5997,17 +6051,27 @@ void ScspAsynMainCpuTime( void * p ){
   now = 0;
   before = 0;
   while (thread_running){
-    if (g_scsp_lock) LoadSndPark();   /* lock loop with park notification */
-    u64 m68k_done_counter = 0;
-    u64 m68k_integer_part = 0;
-    u64 m68k_cycle = 0;
+    u64 m68k_done_counter;
+    u64 m68k_integer_part;
+    u64 m68k_cycle;
+    if (g_scsp_lock) {   /* lock loop with park notification */
+      YPERF_T_BEGIN(YPERF_T_LOCK);
+      LoadSndPark();
+      YPERF_T_END(YPERF_T_LOCK);
+    }
+    m68k_done_counter = 0;
+    m68k_integer_part = 0;
+    m68k_cycle = 0;
+    YPERF_T_BEGIN(YPERF_T_PACE);
     do {
+      YPERF_COUNT(YPERF_C_SPIN, 1);
       m68k_integer_part = getM68KCounter() >> SCSP_FRACTIONAL_BITS;
       m68k_cycle = m68k_integer_part - pre_m68k_cycle;
       if (thread_running == 0) break;
       /* Yield the rest of the time slice instead of busy-waiting for the emulation thread to advance getM68KCounter(). */
       if (m68k_cycle == 0) YabThreadYield();
     } while (m68k_cycle == 0);
+    YPERF_T_END(YPERF_T_PACE);
 
     m68k_inc += m68k_cycle;
     pre_m68k_cycle = m68k_integer_part;
@@ -6016,13 +6080,17 @@ void ScspAsynMainCpuTime( void * p ){
     while (m68k_inc >= samplecnt) {
       m68k_inc = m68k_inc - samplecnt;
       //LOG("[SCSP] MM68KExec %d", samplecnt);
+      YPERF_T_BEGIN(YPERF_T_68K);
       MM68KExec(samplecnt);
+      YPERF_T_END(YPERF_T_68K);
+      YPERF_T_BEGIN(YPERF_T_GEN);
       if (use_new_scsp) {
         new_scsp_exec((samplecnt << 1));
       }
       else {
         scsp_update_timer(1);
       }
+      YPERF_T_END(YPERF_T_GEN);
       hzcheck++;
 
       frame += samplecnt;
@@ -6030,13 +6098,17 @@ void ScspAsynMainCpuTime( void * p ){
         frame = frame - framecnt;
         ScspInternalVars->scsptiming2 = 0;
         ScspInternalVars->scsptiming1 = scsplines;
+        YPERF_T_BEGIN(YPERF_T_OUT);
         ScspExecAsync();
+        YPERF_T_END(YPERF_T_OUT);
 
         YabAddEventQueue( q_scsp_finish , 0);
         pre_m68k_cycle = 0;
         m68k_inc = 0;
         //LOG("[SCSP] WAIT SH2");
+        YPERF_T_BEGIN(YPERF_T_PACE);
         YabWaitEventQueue(q_scsp_frame_start);
+        YPERF_T_END(YPERF_T_PACE);
         now = YabaTicksNs();
         //LOG(" SCSPTIME = %d/16666666 %d/735", (s32)(now - before), hzcheck);
         hzcheck = 0;
@@ -6061,6 +6133,7 @@ void ScspAsynMainRealtime(void * p) {
   int frame_count = 0;
   int i;
   int frame_div = SCSP_SYNCS_PER_FRAME;
+  u32 wait_clock;
   /* framecnt and the target period must follow the video format (NTSC: 188160 cycles = 735 samples, 16.667 ms; PAL:
      scspsoundlen = 44100/50 = 882). Otherwise PAL publishes more samples per second than the device consumes, the
      ring stays full and audio plays too fast. Derived from yabsys.IsPal and updated per frame, since the video format
@@ -6085,9 +6158,9 @@ void ScspAsynMainRealtime(void * p) {
   const u32 base_clock = (u32)((644.8412698 / ((double)samplecnt / (double)step)) * (1 << CLOCK_SYNC_SHIFT));
 
 
-  YabThreadSetCurrentThreadAffinityMask(0x03);
+  YabThreadSetCurrentThreadAffinityMask(SCSP_HW_THREAD);
   before = YabaTicksNs();
-  u32 wait_clock = 0;
+  wait_clock = 0;
 
   now = 0;
   before = 0;
@@ -6104,40 +6177,59 @@ void ScspAsynMainRealtime(void * p) {
         phase_primed = 0;
       }
     }
-    if (g_scsp_lock) LoadSndPark();   /* lock loop with park notification */
+    if (g_scsp_lock) {   /* lock loop with park notification */
+      YPERF_T_BEGIN(YPERF_T_LOCK);
+      LoadSndPark();
+      YPERF_T_END(YPERF_T_LOCK);
+    }
     // Run 1 sample(44100Hz)
+    YPERF_T_BEGIN(YPERF_T_68K);
     for (i = 0; i < samplecnt; i += step) {
       MM68KExec(step);
     }
+    YPERF_T_END(YPERF_T_68K);
 
     wait_clock = 0;
 
+    YPERF_T_BEGIN(YPERF_T_GEN);
     if (use_new_scsp) {
       new_scsp_exec((samplecnt << 1));
     }
     else {
       scsp_update_timer(1);
     }
+    YPERF_T_END(YPERF_T_GEN);
 
     // Sync 1/4 Frame(60Hz)
     frame += samplecnt;
     if (frame >= framecnt) {
+      s64 sleeptime;
+      s64 initsleeptime;
+      u64 initnow;
+      u64 initbefore;
+      u64 checktime;
+      u64 sleepchecktime;
       frame = frame - framecnt;
       frame_count++;
       if (frame_count >= frame_div) {
         ScspInternalVars->scsptiming2 = 0;
         ScspInternalVars->scsptiming1 = scsplines;
+        YPERF_T_BEGIN(YPERF_T_OUT);
         ScspExecAsync();
+        YPERF_T_END(YPERF_T_OUT);
         frame_count = 0;
       }
-      s64 sleeptime = 0;
-      s64 initsleeptime = 0;
-      u64 initnow = 0;
-      u64 initbefore = 0;
-      u64 checktime = 0;
-      u64 sleepchecktime = 0;
+      sleeptime = 0;
+      initsleeptime = 0;
+      initnow = 0;
+      initbefore = 0;
+      checktime = 0;
+      sleepchecktime = 0;
       sh2_read_req = 0;
+      /* pace: espera de ritmo; en Windows/Xbox es un bucle con Sleep(0) */
+      YPERF_T_BEGIN(YPERF_T_PACE);
       do {
+        YPERF_COUNT(YPERF_C_SPIN, 1);
         now = YabaTicksNs();
           /* Signed difference: with the phase lock "now" may lie before "before" (the thread is early). Treating that
              as a counter wrap would give a huge difftime and a permanently negative sleeptime, so the wait loop would
@@ -6202,7 +6294,10 @@ void ScspAsynMainRealtime(void * p) {
         pthread_mutex_unlock(&sync_mutex);
         }
 #else
-        if (sleeptime > 10000) YabThreadUSleep(0);
+        /* Windows/Xbox 360: sleep with a timeout like the Linux branch above; SyncSh2And68k wakes the
+           thread early (YabThreadWake). This used to spin on Sleep(0) (about 46000 turns per frame, a
+           whole core busy). A late wake-up (1 ms timer resolution) is absorbed by the phase lock below. */
+        if (sleeptime > 0) YabThreadSleepTimeout((unsigned int)((sleeptime + 999) / 1000));
         if (sh2_read_req != 0) {
           for (i = 0; i < samplecnt; i += step) {
             MM68KExec(step);
@@ -6218,6 +6313,7 @@ void ScspAsynMainRealtime(void * p) {
         }
 #endif
       } while (sleeptime > 0);
+      YPERF_T_END(YPERF_T_PACE);
 
       checktime = YabaTicksNs();
       //printf("vsynctime = %d(%d) %d(%d)\n", (s32)(checktime - before),16666666/frame_div,(s32)(checktime - initnow),(s32)initsleeptime);
@@ -6318,8 +6414,11 @@ void ScspExecAsync() {
      if (audiosize > scspsoundbufsize - outstart)
         audiosize = scspsoundbufsize - outstart;
 
+     YPERF_T_BEGIN(YPERF_T_CB);
      SNDCore->UpdateAudio(&scspchannel[0].data32[outstart],
         &scspchannel[1].data32[outstart], audiosize);
+     YPERF_T_END(YPERF_T_CB);
+     YPERF_COUNT(YPERF_C_SAMPLES, audiosize);
      scspsoundoutleft -= audiosize;
 
 #if 0
@@ -6852,6 +6951,7 @@ SoundLoadState (FILE *fp, int version, int size)
   u8 nextphase;
   IOCheck_struct check = { 0, 0 };
 
+  int state_new;
   g_loadsnd_loaded = 1;   /* ScspUnLockThread refills after a load */
   s_state_new_core_file = -1;   /* otherwise the core value of an earlier loaded state would remain */
 
@@ -6974,7 +7074,7 @@ SoundLoadState (FILE *fp, int version, int size)
   /* State saved in the classic core while the new core is active: the state carries only zeros for the new core.
      Reset it cleanly first (RELEASE, 0x3FF), then regenerate with KYONEX masked, finally key on the voices that
      were sounding in the classic core (below). The DSP program is loaded afterwards. */
-  int state_new = (use_new_scsp && s_state_new_core_file == 0);
+  state_new = (use_new_scsp && s_state_new_core_file == 0);
   if (state_new) {
     new_scsp_reset(&new_scsp);
   }

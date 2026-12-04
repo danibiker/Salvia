@@ -102,6 +102,10 @@ u8 *LowWram;
 u8 *BiosRom;
 u8 *BupRam;
 
+/* Called on every write to the work RAMs when set (SH2 recompiler: drops
+   translated code over the written bytes). */
+void (*WramWriteHook)(u32 addr, u32 len) = NULL;
+
 extern int tweak_backup_file_size;
 extern u32 tweak_backup_file_addr;
 
@@ -120,7 +124,7 @@ void YabFreeMap(void * p) {
   free(p);
 } 
 
-#elif defined(__GNUC__) && !defined(_WINDOWS)
+#elif defined(__GNUC__) && !defined(_WINDOWS) && !defined(_XBOX)
 
 #include <stdio.h>
 #include <sys/types.h>
@@ -224,8 +228,16 @@ void YabFreeMap(void * p) {
 }
 
 #else
-void * YabMemMap(char * filename) {
+/* No memory-mapped files (e.g. Xbox 360): YabauseInit falls back to a
+   backup RAM buffer that is saved on exit. */
+void * YabMemMap(char * filename, u32 size ) {
+  (void)filename;
+  (void)size;
   return NULL;
+}
+
+void YabFreeMap(void * p) {
+  (void)p;
 }
 #endif
 
@@ -377,6 +389,7 @@ static u32 FASTCALL HighWramMemoryReadLong(u32 addr)
 static void FASTCALL HighWramMemoryWriteByte(u32 addr, u8 val)
 {
    T2WriteByte(HighWram, addr & 0xFFFFF, val);
+   if (WramWriteHook) WramWriteHook(addr, 1);
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -384,6 +397,7 @@ static void FASTCALL HighWramMemoryWriteByte(u32 addr, u8 val)
 static void FASTCALL HighWramMemoryWriteWord(u32 addr, u16 val)
 {
    T2WriteWord(HighWram, addr & 0xFFFFF, val);
+   if (WramWriteHook) WramWriteHook(addr, 2);
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -391,6 +405,7 @@ static void FASTCALL HighWramMemoryWriteWord(u32 addr, u16 val)
 static void FASTCALL HighWramMemoryWriteLong(u32 addr, u32 val)
 {
    T2WriteLong(HighWram, addr & 0xFFFFF, val);
+   if (WramWriteHook) WramWriteHook(addr, 4);
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -422,6 +437,7 @@ static void FASTCALL LowWramMemoryWriteByte(u32 addr, u8 val)
 {
    LWWACHT(addr, 1, val, "c");
    T2WriteByte(LowWram, addr & 0xFFFFF, val);
+   if (WramWriteHook) WramWriteHook(addr, 1);
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -430,6 +446,7 @@ static void FASTCALL LowWramMemoryWriteWord(u32 addr, u16 val)
 {
    LWWACHT(addr, 2, val, "c");
    T2WriteWord(LowWram, addr & 0xFFFFF, val);
+   if (WramWriteHook) WramWriteHook(addr, 2);
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -438,6 +455,7 @@ static void FASTCALL LowWramMemoryWriteLong(u32 addr, u32 val)
 {
    LWWACHT(addr, 4, val, "c");
    T2WriteLong(LowWram, addr & 0xFFFFF, val);
+   if (WramWriteHook) WramWriteHook(addr, 4);
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -1348,8 +1366,9 @@ int CheckBackupFile(FILE *fp) {
 
 int ExtendBackupFile(FILE *fp, u32 size ) {
 
+  u32 acsize;
   fseek(fp, 0, SEEK_END);
-  u32 acsize = ftell(fp);
+  acsize = ftell(fp);
   if (acsize < size) {
     // Clear the rest
     u32 i;
@@ -1640,9 +1659,6 @@ int YabLoadState(const char *filename)
 
 int YabLoadStateStream(FILE *fp)
 {
-   /* collect the pending VBlank token before the state is overwritten,
-      otherwise the next join hangs (see vdp2.cpp) */
-   { extern void Vdp2DrainPendingVIN(void); Vdp2DrainPendingVIN(); }
    char id[3];
    u8 endian;
    int headerversion, version, size, chunksize, headersize;
@@ -1656,7 +1672,10 @@ int YabLoadStateStream(FILE *fp)
    int movieposition;
    int temp;
    u32 temp32;
-	int test_endian;
+   int test_endian;
+   /* collect the pending VBlank token before the state is overwritten,
+      otherwise the next join hangs (see vdp2.cpp) */
+   { extern void Vdp2DrainPendingVIN(void); Vdp2DrainPendingVIN(); }
 
   yabsys.frame_count = 0;
 

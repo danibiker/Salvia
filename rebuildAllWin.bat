@@ -17,7 +17,7 @@ Release_Opera3DO Release_Wonderswan Release_VirtualBoy Release_DosboxPure Releas
 Release_beetle_lynx Release_atari800 Release_c64frodo Release_c64frodoSC ^
 Release_beetle_ngp Release_x68k Release_mame Release_cannonball Release_uae ^
 Release_uae2021 Release_finalburn Release_mgba Release_bluemsx Release_stella2014 ^
-Release_scummvm Release_default
+Release_scummvm Release_yabasanshiro Release_default
 
 md DistroWin
 

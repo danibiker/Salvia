@@ -31,7 +31,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301  USA
 #include "debug.h"
 #include "yabause.h"
 
-#include <atomic>
+#include "yab_atomic.h"   /* std::atomic, also on Visual Studio 2010 */
 
 using std::atomic;
 

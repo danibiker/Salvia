@@ -50,6 +50,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301  USA
 #include <string.h>
 #include <stdlib.h>
 #include "yabause.h"
+#include "yab_perf.h"
 #include "cheat.h"
 #include "cs0.h"
 #include "cs2.h"
@@ -671,30 +672,48 @@ static void PartsAdaptField(void)
 }
 static unsigned int g_db_sec_dense = 0;   /* a field in the current second had >= threshold doorbells */
 static unsigned int g_db_ring = 0;        /* bit i = second -i was dense (10 bits) */
+
+static INLINE int YabPopCount(unsigned int v)
+{
+#if defined(__GNUC__) || defined(__clang__)
+   return __builtin_popcount(v);
+#else
+   int n = 0;
+   while (v) { v &= v - 1; n++; }
+   return n;
+#endif
+}
 static unsigned int g_db_sec_fields = 0;
 int g_perline_parts = 2;   /* SH2Exec slices per line in the per-line path */
 
 
 int YabauseEmulate(void) {
    int oneframeexec = 0;
+   u64 cpu_emutime;
+   u32 cyclesinc;
+   u32 usecinc;
+   u32 decilines_per_pass;
+   unsigned int m68kcycles;       // Integral M68k cycles per call
+   unsigned int m68kcenticycles;  // 1/100 M68k cycles per call
+   u32 m68k_cycles_per_deciline;
+   u32 scsp_cycles_per_deciline;
+   u32 sync_shift;
    yabsys.frame_count++;
    PlayRecorder_proc(yabsys.frame_count);
 
-   const u32 cyclesinc =
+   cyclesinc =
       yabsys.DecilineMode ? yabsys.DecilineStop : yabsys.DecilineStop * 10;
-   const u32 usecinc =
+   usecinc =
       yabsys.DecilineMode ? yabsys.DecilineUsec : yabsys.DecilineUsec * 10;
    /* In per-line mode (DecilineMode == 0) one pass of the loop below covers a whole
       line (10 decilines). Needed to scale the M68K cycle counter like the SH2. */
-   const u32 decilines_per_pass = yabsys.DecilineMode ? 1 : 10;
+   decilines_per_pass = yabsys.DecilineMode ? 1 : 10;
 
-   unsigned int m68kcycles;       // Integral M68k cycles per call
-   unsigned int m68kcenticycles;  // 1/100 M68k cycles per call
 
-   u32 m68k_cycles_per_deciline = 0;
-   u32 scsp_cycles_per_deciline = 0;
+   m68k_cycles_per_deciline = 0;
+   scsp_cycles_per_deciline = 0;
 
-   const u32 sync_shift = yabsys.sync_shift;
+   sync_shift = yabsys.sync_shift;
 
    if(use_new_scsp)
    {
@@ -751,16 +770,17 @@ int YabauseEmulate(void) {
    SSH2->pre_cycle = 0;
    SH2OnFrame(MSH2);
    SH2OnFrame(SSH2);
-   u64 cpu_emutime = 0;
+   cpu_emutime = 0;
    Vdp2UpdateHv(0,0);
    while (!oneframeexec)
    {
+      u32 sh2cycles;
+      YPROF_INC(YP_LOOP);
       PROFILE_START("Total Emulation");
 
       // Since we run the SCU with half the number of cycles we send
       // to SH2Exec(), we always compute an even number of cycles here
       // and leave any odd remainder in SH2CycleFrac.
-      u32 sh2cycles;
       yabsys.SH2CycleFrac += cyclesinc;
       sh2cycles = (yabsys.SH2CycleFrac >> (YABSYS_TIMING_BITS + 1)) << 1;
       yabsys.SH2CycleFrac &= ((YABSYS_TIMING_MASK << 1) | 1);
@@ -829,50 +849,50 @@ int YabauseEmulate(void) {
             if (yabsys.IsSSH2Running) SH2Exec(SSH2, part1);
          }
 
-         PROFILE_START("hblankin");
+         PROFILE_START("hblankin"); YPERF_PUSH(YPERF_HBL);
          Vdp2HBlankIN();
-         PROFILE_STOP("hblankin");
+         YPERF_POP(); PROFILE_STOP("hblankin");
 
          SH2Exec(MSH2, part2);
          if (yabsys.IsSSH2Running) SH2Exec(SSH2, part2);
 
-         PROFILE_START("hblankout");
+         PROFILE_START("hblankout"); YPERF_PUSH(YPERF_HBL);
          Vdp2HBlankOUT();
-         PROFILE_STOP("hblankout");
-         PROFILE_START("SCSP");
+         YPERF_POP(); PROFILE_STOP("hblankout");
+         PROFILE_START("SCSP"); YPERF_PUSH(YPERF_SCSP);
          ScspExec();
-         PROFILE_STOP("SCSP");
+         YPERF_POP(); PROFILE_STOP("SCSP");
          yabsys.DecilineCount = 0;
          line_boundary = 1;
        }
        else if (!yabsys.DecilineMode) {
          /* sync_shift != 0: sh2cycles was already executed in full above. */
-         PROFILE_START("hblankin");
+         PROFILE_START("hblankin"); YPERF_PUSH(YPERF_HBL);
          Vdp2HBlankIN();
-         PROFILE_STOP("hblankin");
-         PROFILE_START("hblankout");
+         YPERF_POP(); PROFILE_STOP("hblankin");
+         PROFILE_START("hblankout"); YPERF_PUSH(YPERF_HBL);
          Vdp2HBlankOUT();
-         PROFILE_STOP("hblankout");
-         PROFILE_START("SCSP");
+         YPERF_POP(); PROFILE_STOP("hblankout");
+         PROFILE_START("SCSP"); YPERF_PUSH(YPERF_SCSP);
          ScspExec();
-         PROFILE_STOP("SCSP");
+         YPERF_POP(); PROFILE_STOP("SCSP");
          yabsys.DecilineCount = 0;
          line_boundary = 1;
        }
        else if(yabsys.DecilineCount == 9) {
          // HBlankIN
-         PROFILE_START("hblankin");
+         PROFILE_START("hblankin"); YPERF_PUSH(YPERF_HBL);
          Vdp2HBlankIN();
-         PROFILE_STOP("hblankin");
+         YPERF_POP(); PROFILE_STOP("hblankin");
        }
        else if (yabsys.DecilineCount == 10) {
          // HBlankOUT
-         PROFILE_START("hblankout");
+         PROFILE_START("hblankout"); YPERF_PUSH(YPERF_HBL);
          Vdp2HBlankOUT();
-         PROFILE_STOP("hblankout");
-         PROFILE_START("SCSP");
+         YPERF_POP(); PROFILE_STOP("hblankout");
+         PROFILE_START("SCSP"); YPERF_PUSH(YPERF_SCSP);
          ScspExec();
-         PROFILE_STOP("SCSP");
+         YPERF_POP(); PROFILE_STOP("SCSP");
          yabsys.DecilineCount = 0;
          line_boundary = 1;
        }
@@ -885,14 +905,14 @@ int YabauseEmulate(void) {
 #if defined(ASYNC_SCSP)
             setM68kCounter((u64)(44100 * 256 / 60) << SCSP_FRACTIONAL_BITS);
 #endif
-            PROFILE_START("vblankin");
+            PROFILE_START("vblankin"); YPERF_PUSH(YPERF_VBLIN);
             // VBlankIN
             SmpcINTBACKEnd();
             Vdp2VBlankIN();
 #if defined(ASYNC_SCSP)
             SyncCPUtoSCSP();
 #endif
-            PROFILE_STOP("vblankin");
+            YPERF_POP(); PROFILE_STOP("vblankin");
             CheatDoPatches();
          }
          else if (yabsys.LineCount == yabsys.MaxLineCount)
@@ -906,23 +926,24 @@ int YabauseEmulate(void) {
                /* close the second: shift the ring, re-decide fine slicing */
                g_db_ring = ((g_db_ring << 1) | g_db_sec_dense) & 0x3FFu;
                g_db_sec_dense = 0;
-               g_db_fine_on = (__builtin_popcount(g_db_ring) >= DB_DENSITY_SHARE) ? 1u : 0u;
+               g_db_fine_on = (YabPopCount(g_db_ring) >= DB_DENSITY_SHARE) ? 1u : 0u;
                g_db_sec_fields = 0;
             }
             // VBlankOUT
-            PROFILE_START("VDP1/VDP2");
+            PROFILE_START("VDP1/VDP2"); YPERF_PUSH(YPERF_VBLOUT);
             Vdp2VBlankOUT();
             yabsys.LineCount = 0;
             oneframeexec = 1;
-            PROFILE_STOP("VDP1/VDP2");
+            YPERF_POP(); PROFILE_STOP("VDP1/VDP2");
 
          }
       }
       } /* end of line_boundary block */
 
-      PROFILE_START("SCU");
+      PROFILE_START("SCU"); YPERF_PUSH(YPERF_SCU);
       ScuExec(sh2cycles >> 1);
-      PROFILE_STOP("SCU");
+      YPERF_POP(); PROFILE_STOP("SCU");
+      /* M68KSync esta vacio con ASYNC_SCSP: sin sonda (ahorra 2 por pasada) */
       PROFILE_START("68K");
       M68KSync();  // Wait for the previous iteration to finish
       PROFILE_STOP("68K");
@@ -930,12 +951,12 @@ int YabauseEmulate(void) {
       yabsys.UsecFrac += usecinc;
       {
       const u32 us_ = yabsys.UsecFrac >> YABSYS_TIMING_BITS;
-      PROFILE_START("SMPC");
+      PROFILE_START("SMPC"); YPERF_PUSH(YPERF_SMPC);
       SmpcExec(us_);
       PROFILE_STOP("SMPC");
-      PROFILE_START("CDB");
+      PROFILE_START("CDB"); YPERF_SWITCH(YPERF_CDB);
       Cs2Exec(us_);
-      PROFILE_STOP("CDB");
+      YPERF_POP(); PROFILE_STOP("CDB");
       }
       yabsys.UsecFrac &= YABSYS_TIMING_MASK;
       
@@ -944,7 +965,7 @@ int YabauseEmulate(void) {
       {
          int cycles;
 
-         PROFILE_START("68K");
+         PROFILE_START("68K"); YPERF_PUSH(YPERF_SCSP);
          cycles = m68kcycles;
          saved_centicycles += m68kcenticycles;
          if (saved_centicycles >= 100) {
@@ -952,7 +973,7 @@ int YabauseEmulate(void) {
             saved_centicycles -= 100;
          }
          M68KExec(cycles);
-         PROFILE_STOP("68K");
+         YPERF_POP(); PROFILE_STOP("68K");
       }
       else
       {

@@ -411,6 +411,7 @@ typedef enum {cart_gba,
 			  cart_cd32,
 			  cart_n64,
 			  cart_scummvm,
+			  cart_saturn,
 			  max_carts};
 
 extern float aspectRatioValues[]; 

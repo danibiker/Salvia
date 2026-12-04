@@ -54,6 +54,16 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301  USA
 #include "cdbase.h"
 #include "error.h"
 #include "debug.h"
+#include "threads.h"
+#include "yabause.h"
+
+void YuiMsg(const char *format, ...);   /* libretro.c */
+#include "yab_prof.h"   /* [yabause] YAB_DIAG_ENABLED: the [CDREAD] diagnostics and their clock reads */
+#if YAB_DIAG_ENABLED
+#define ISO_DIAG_TICKS() YabauseGetTicks()
+#else
+#define ISO_DIAG_TICKS() 0
+#endif
 
 static int LoadCHD(const char *chd_filename, FILE *iso_file);
 static int ISOCDReadSectorFADFromCHD(u32 FAD, void *buffer);
@@ -99,6 +109,9 @@ FILE* idiocy_fopen_fd(const char* fname, const char * mode) {
 
 
 #ifndef HAVE_WFOPEN
+/* Own name, so it does not clash with a C library that declares _wfopen
+   (MSVC, the Xbox 360 XDK, mingw). */
+#define _wfopen yab_wfopen
 static char * wcsdupstr(const wchar_t * path)
 {
    char * mbs;
@@ -902,7 +915,7 @@ static int LoadBinCueMultiFile(const char *cuefilename, FILE *iso_file)
 
    trk[track_num-1].fad_end = trk[track_num-1].fad_start+(trk[track_num-1].file_size-trk[track_num-1].file_offset)/trk[track_num-1].sector_size;
 
-   for (int i = 0; i < track_num - 1; i++) {
+   for (i = 0; i < track_num - 1; i++) {
      trk[i].fad_end = trk[i + 1].fad_start - 1;
    }
 
@@ -1597,8 +1610,277 @@ static int ISOCDInit(const char * iso) {
 
 //////////////////////////////////////////////////////////////////////////////
 
+/* [yabause] Read-ahead in chunks of ISO_RA_SECTORS sectors, one fseek + fread each (fseek drops the
+   stdio buffer: a read per sector cost ~0.5 ms on the Xbox 360 from USB).
+
+   The chunks are read by a thread of their own (YAB_THREAD_CDREAD) ahead of time, so that the
+   emulation does not wait for the device (from USB a read could take tens of milliseconds and the
+   frame with it):
+   - when the emulation takes a sector from a chunk, the chunk that follows it is requested;
+   - a seek or play command (ISOCDReadAheadFAD, cs2.c) requests the chunk at its target; the seek
+     time of the emulated drive covers the read;
+   - a sector in no chunk is read at once on the emulation thread, as before (and the next chunk is
+     requested).
+   iso_file_mtx keeps the fseek + fread pairs of both threads apart (tracks may share a FILE);
+   iso_state_mtx protects the state of the chunks. The buffer of a ready chunk is only rewritten after
+   the emulation thread chose it again. */
+#define ISO_RA_SECTORS 32
+#define ISO_RA_CHUNKS 4
+enum { ISO_CH_FREE = 0, ISO_CH_QUEUED, ISO_CH_READY };
+static struct
+{
+   track_info_struct *track;
+   u32 fad, n, age;
+   int state;
+   u32 lock_t, read_t;   /* [yabause] diagnostics: last read of the thread, 1/10 ms */
+   u8 buf[ISO_RA_SECTORS * 2448];
+} iso_ch[ISO_RA_CHUNKS];
+
+/* [yabause] diagnostics: a read that keeps the emulation more than ISO_SLOW_MS is written to the log
+   (at most ISO_SLOW_MAX times) with where the time went */
+#define ISO_SLOW_MS 20
+#define ISO_SLOW_MAX 24
+static int iso_slow_n = 0;
+static u32 IsoT10(u64 a, u64 b)
+{
+   return yabsys.tickfreq ? (u32)((b - a) * 10000 / yabsys.tickfreq) : 0;
+}
+static u32 iso_ch_clock = 0;
+static YabMutex *iso_file_mtx = NULL, *iso_state_mtx = NULL;
+static YabEventQueue *iso_ar_queue = NULL;
+static int iso_ar_running = 0;
+
+#if defined(_XBOX)
+#define ISO_AR_HW_THREAD 3   /* core 1, beside the sound thread (scsp.c: 2); it mostly waits for the device */
+#endif
+
+static void *ISOCDReadThread(void *arg)
+{
+   (void)arg;
+#if defined(ISO_AR_HW_THREAD)
+   YabThreadSetCurrentThreadAffinityMask(ISO_AR_HW_THREAD);
+#endif
+   for (;;)
+   {
+      int k = YabWaitEventQueue(iso_ar_queue);
+      size_t got = 0;
+      track_info_struct *track;
+      u64 t0, t1, t2;
+      if (k < 0 || k >= ISO_RA_CHUNKS)
+         break;
+      track = iso_ch[k].track;   /* set before the request, not changed while QUEUED */
+      t0 = ISO_DIAG_TICKS();
+      YabThreadLock(iso_file_mtx);
+      t1 = ISO_DIAG_TICKS();
+      if (fseek(track->fp, track->file_offset + (iso_ch[k].fad - track->fad_start) * track->sector_size, SEEK_SET) == 0)
+         got = fread(iso_ch[k].buf, track->sector_size, iso_ch[k].n, track->fp);
+      YabThreadUnLock(iso_file_mtx);
+      t2 = ISO_DIAG_TICKS();
+      YabThreadLock(iso_state_mtx);
+      iso_ch[k].lock_t = IsoT10(t0, t1);
+      iso_ch[k].read_t = IsoT10(t1, t2);
+      iso_ch[k].n = (u32)got;
+      iso_ch[k].state = got ? ISO_CH_READY : ISO_CH_FREE;
+      YabThreadUnLock(iso_state_mtx);
+   }
+   return NULL;
+}
+
+/* at the first read of a disc; without the thread (it could not start) every chunk is read on the
+   emulation thread */
+static int iso_ar_started = 0;
+static void ISOCDReadThreadStart(void)
+{
+   if (iso_ar_started)
+      return;
+   iso_ar_started = 1;
+   memset(iso_ch, 0, sizeof(iso_ch));
+   if (!iso_file_mtx)
+      iso_file_mtx = YabThreadCreateMutex();
+   if (!iso_state_mtx)
+      iso_state_mtx = YabThreadCreateMutex();
+   if (!iso_ar_queue)
+      iso_ar_queue = YabThreadCreateQueue(ISO_RA_CHUNKS + 2);
+   if (iso_file_mtx && iso_state_mtx && iso_ar_queue)
+      iso_ar_running = (YabThreadStart(YAB_THREAD_CDREAD, ISOCDReadThread, NULL) == 0);
+}
+
+/* before the files are closed */
+static void ISOCDReadThreadStop(void)
+{
+   if (iso_ar_running)
+   {
+      YabAddEventQueue(iso_ar_queue, -1);
+      YabThreadWait(YAB_THREAD_CDREAD);
+      iso_ar_running = 0;
+   }
+   iso_ar_started = 0;
+   memset(iso_ch, 0, sizeof(iso_ch));
+}
+
+#define ISO_LOCK(m)   do { if (iso_ar_running) YabThreadLock(m); } while (0)
+#define ISO_UNLOCK(m) do { if (iso_ar_running) YabThreadUnLock(m); } while (0)
+
+/* chunk holding FAD of track, any state; -1 none. iso_state_mtx held. */
+static int ISOCDFindChunk(track_info_struct *track, u32 FAD)
+{
+   int k;
+   for (k = 0; k < ISO_RA_CHUNKS; k++)
+      if (iso_ch[k].state != ISO_CH_FREE && iso_ch[k].track == track &&
+          FAD >= iso_ch[k].fad && FAD < iso_ch[k].fad + iso_ch[k].n)
+         return k;
+   return -1;
+}
+
+/* a chunk to reuse: free, else the least recently used ready one other than 'keep'; -1 none.
+   iso_state_mtx held. */
+static int ISOCDVictim(int keep)
+{
+   int k, v = -1;
+   for (k = 0; k < ISO_RA_CHUNKS; k++)
+   {
+      if (iso_ch[k].state == ISO_CH_FREE)
+         return k;
+      if (k != keep && iso_ch[k].state == ISO_CH_READY && (v < 0 || iso_ch[k].age < iso_ch[v].age))
+         v = k;
+   }
+   return v;
+}
+
+/* request the chunk of track at FAD from the thread, unless a chunk holds it already */
+static void ISOCDRequest(track_info_struct *track, u32 FAD, int keep)
+{
+   int k;
+   if (!iso_ar_running || !track->fp || FAD < track->fad_start || FAD > track->fad_end)
+      return;
+   YabThreadLock(iso_state_mtx);
+   if (ISOCDFindChunk(track, FAD) < 0 && (k = ISOCDVictim(keep)) >= 0)
+   {
+      u32 n = ISO_RA_SECTORS;
+      if (FAD + n - 1 > track->fad_end)
+         n = track->fad_end - FAD + 1;
+      iso_ch[k].track = track;
+      iso_ch[k].fad = FAD;
+      iso_ch[k].n = n;
+      iso_ch[k].age = ++iso_ch_clock;
+      iso_ch[k].state = ISO_CH_QUEUED;
+      YabThreadUnLock(iso_state_mtx);
+      YabAddEventQueue(iso_ar_queue, k);
+      return;
+   }
+   YabThreadUnLock(iso_state_mtx);
+}
+
+/* [yabause] diagnostics of a slow read (see ISO_SLOW_MS): how it was served and where the time went */
+static void IsoSlow(u32 FAD, u64 ts, const char *how, int wk, u32 lock_t, u32 read_t)
+{
+#if YAB_DIAG_ENABLED
+   u32 tot = IsoT10(ts, YabauseGetTicks());
+   int k, q = 0;
+   if (tot < ISO_SLOW_MS * 10 || iso_slow_n >= ISO_SLOW_MAX)
+      return;
+   iso_slow_n++;
+   for (k = 0; k < ISO_RA_CHUNKS; k++)
+      q += iso_ch[k].state == ISO_CH_QUEUED;
+   if (wk >= 0)
+   {
+      lock_t = iso_ch[wk].lock_t;
+      read_t = iso_ch[wk].read_t;
+   }
+   YuiMsg("[CDREAD] slow sector FAD %u: %u.%u ms, %s; lock %u.%u ms, read %u.%u ms; thread %s, %d queued\n",
+          FAD, tot / 10, tot % 10, how, lock_t / 10, lock_t % 10, read_t / 10, read_t % 10,
+          iso_ar_running ? "on" : "off", q);
+#else
+   (void)FAD; (void)ts; (void)how; (void)wk; (void)lock_t; (void)read_t;
+#endif
+}
+
+static int ISOCDReadAhead(track_info_struct *track, u32 FAD, void *dst, size_t len, size_t at)
+{
+   int k, wk = -1;
+   u64 ts = ISO_DIAG_TICKS(), t1, t2;
+   if (!track->fp)
+      return 0;
+   if (FAD < track->fad_start || FAD > track->fad_end)
+   {
+      /* [yabause] sector outside the track (currentTrack keeps the last track when the FAD is in
+         none, Panzer Dragoon from a .bin): one sector as before the read-ahead; the count of the
+         read-ahead would wrap (fad_end - FAD + 1) and fread_s raises an invalid parameter */
+      int ok = 0;
+      ISO_LOCK(iso_file_mtx);
+      t1 = ISO_DIAG_TICKS();
+      if (fseek(track->fp, (long)(track->file_offset + ((s32)FAD - (s32)track->fad_start) * (s32)track->sector_size + (s32)at), SEEK_SET) == 0)
+         ok = fread(dst, len, 1, track->fp) == 1;
+      ISO_UNLOCK(iso_file_mtx);
+      t2 = ISO_DIAG_TICKS();
+      IsoSlow(FAD, ts, "outside its track, one sector read here", -1, IsoT10(ts, t1), IsoT10(t1, t2));
+      return ok;
+   }
+   ISOCDReadThreadStart();
+   for (;;)
+   {
+      ISO_LOCK(iso_state_mtx);
+      k = ISOCDFindChunk(track, FAD);
+      if (k < 0 || iso_ch[k].state == ISO_CH_READY)
+         break;
+      /* the thread is reading it: wait for it rather than read it twice */
+      ISO_UNLOCK(iso_state_mtx);
+      wk = k;
+      YabThreadUSleep(100);
+   }
+   if (k < 0)
+   {
+      /* not read ahead: read it now on this thread */
+      u32 n = ISO_RA_SECTORS;
+      size_t got = 0;
+      k = ISOCDVictim(-1);
+      ISO_UNLOCK(iso_state_mtx);
+      if (k < 0)
+      {
+         /* every chunk queued (rare): one sector */
+         int ok = 0;
+         ISO_LOCK(iso_file_mtx);
+         t1 = ISO_DIAG_TICKS();
+         if (fseek(track->fp, track->file_offset + (FAD - track->fad_start) * track->sector_size + at, SEEK_SET) == 0)
+            ok = fread(dst, len, 1, track->fp) == 1;
+         ISO_UNLOCK(iso_file_mtx);
+         t2 = ISO_DIAG_TICKS();
+         IsoSlow(FAD, ts, "all chunks queued, one sector read here", -1, IsoT10(ts, t1), IsoT10(t1, t2));
+         return ok;
+      }
+      if (FAD + n - 1 > track->fad_end)
+         n = track->fad_end - FAD + 1;
+      /* a FREE or READY chunk is not touched by the thread: fill it without iso_state_mtx */
+      iso_ch[k].state = ISO_CH_FREE;
+      ISO_LOCK(iso_file_mtx);
+      t1 = ISO_DIAG_TICKS();
+      if (fseek(track->fp, track->file_offset + (FAD - track->fad_start) * track->sector_size, SEEK_SET) == 0)
+         got = fread(iso_ch[k].buf, track->sector_size, n, track->fp);
+      ISO_UNLOCK(iso_file_mtx);
+      t2 = ISO_DIAG_TICKS();
+      IsoSlow(FAD, ts, wk >= 0 ? "waited, then chunk read here" : "not read ahead, chunk read here", -1,
+              IsoT10(ts, t1), IsoT10(t1, t2));
+      if (got == 0)
+         return 0;
+      ISO_LOCK(iso_state_mtx);
+      iso_ch[k].track = track;
+      iso_ch[k].fad = FAD;
+      iso_ch[k].n = (u32)got;
+      iso_ch[k].state = ISO_CH_READY;
+   }
+   else if (wk >= 0)
+      IsoSlow(FAD, ts, "waited for the thread", wk, 0, 0);
+   iso_ch[k].age = ++iso_ch_clock;
+   ISO_UNLOCK(iso_state_mtx);
+   memcpy(dst, iso_ch[k].buf + (FAD - iso_ch[k].fad) * track->sector_size + at, len);
+   /* the chunk after this one */
+   ISOCDRequest(track, iso_ch[k].fad + iso_ch[k].n, k);
+   return 1;
+}
+
 static void ISOCDDeInit(void) {
    int i, j, k;
+   ISOCDReadThreadStop();   /* [yabause] read-ahead thread and chunks, before the files are closed */
    if (disc.session)
    {
       for (i = 0; i < disc.session_num; i++)
@@ -1696,13 +1978,17 @@ static int ISOCDReadSectorFAD(u32 FAD, void *buffer) {
    }
    offset = currentTrack->file_offset + (FAD-currentTrack->fad_start) * currentTrack->sector_size;
    
-   fseek(currentTrack->fp, offset, SEEK_SET);
+   if (currentTrack->sector_size == 2448 && currentTrack->interleaved_sub)
+   {
+      ISO_LOCK(iso_file_mtx);   /* [yabause] up to the last fread below (read-ahead thread) */
+      fseek(currentTrack->fp, offset, SEEK_SET);   /* the other formats go through ISOCDReadAhead */
+   }
 
    if (currentTrack->sector_size == 2448)
    {
       if (!currentTrack->interleaved_sub)
       {
-         num_read = fread(buffer, 2448, 1, currentTrack->fp);
+         num_read = ISOCDReadAhead(currentTrack, FAD, buffer, 2448, 0);
       }
       else
       {
@@ -1725,6 +2011,7 @@ static int ISOCDReadSectorFAD(u32 FAD, void *buffer) {
          num_read = fread(subcode_buffer + 96, 96, 1, currentTrack->fp);
          fseek(currentTrack->fp, 2352, SEEK_CUR);
          num_read = fread(subcode_buffer + 192, 96, 1, currentTrack->fp);
+         ISO_UNLOCK(iso_file_mtx);
          for (i = 0; i < 96; i++)
             ((u8 *)buffer)[2352+i] = subcode_buffer[deint_offsets[i]];
       }
@@ -1732,25 +2019,89 @@ static int ISOCDReadSectorFAD(u32 FAD, void *buffer) {
    else if (currentTrack->sector_size == 2352)
    {
       // Generate subcodes here
-      num_read = fread(buffer, 2352, 1, currentTrack->fp);
+      num_read = ISOCDReadAhead(currentTrack, FAD, buffer, 2352, 0);
    }
    else if (currentTrack->sector_size == 2048)
    {
       memcpy(buffer, syncHdr, 12);
-      num_read = fread((char *)buffer + 0x10, 2048, 1, currentTrack->fp);
+      num_read = ISOCDReadAhead(currentTrack, FAD, (char *)buffer + 0x10, 2048, 0);
    }
 	return 1;
 }
 
 //////////////////////////////////////////////////////////////////////////////
 
-static void ISOCDReadAheadFAD(UNUSED u32 FAD)
+/* [yabause] Is the sector at FAD in memory (cs2.c, before a sector of a play)? 0 while the read-ahead
+   thread is reading it, or after asking the thread for it. 1 when it is read ahead, when the thread is
+   not used for it (no thread, CHD, interleaved subcode, outside the tracks), and after
+   ISO_READY_MAX_MS of waiting for one sector, so that a thread that does not answer cannot stop the
+   drive for ever (the sector is then read on the emulation thread). */
+#define ISO_READY_MAX_MS 2000
+int ISOCDSectorReady(u32 FAD)
 {
-	// No-op
+   static u32 wait_fad = 0xFFFFFFFF;
+   static u64 wait_t0 = 0;
+   track_info_struct *track = NULL;
+   int i, j, k, ready;
+   if (!iso_ar_running || IMG_CHD == imgtype || !disc.session)
+      return 1;
+   for (i = 0; i < disc.session_num && !track; i++)
+      for (j = 0; j < disc.session[i].track_num; j++)
+         if (FAD >= disc.session[i].track[j].fad_start && FAD <= disc.session[i].track[j].fad_end)
+         {
+            track = &disc.session[i].track[j];
+            break;
+         }
+   if (!track || !track->fp || (track->sector_size == 2448 && track->interleaved_sub))
+      return 1;
+   YabThreadLock(iso_state_mtx);
+   k = ISOCDFindChunk(track, FAD);
+   ready = k >= 0 && iso_ch[k].state == ISO_CH_READY;
+   YabThreadUnLock(iso_state_mtx);
+   if (ready)
+   {
+      wait_fad = 0xFFFFFFFF;
+      return 1;
+   }
+   if (k < 0)
+      ISOCDRequest(track, FAD, -1);
+   if (FAD != wait_fad)
+   {
+      wait_fad = FAD;
+      wait_t0 = YabauseGetTicks();
+      return 0;
+   }
+   if (IsoT10(wait_t0, YabauseGetTicks()) >= ISO_READY_MAX_MS * 10)
+   {
+      wait_fad = 0xFFFFFFFF;
+      return 1;
+   }
+   return 0;
+}
+
+/* [yabause] seek or play to FAD (cs2.c): the read-ahead thread reads its chunk during the seek */
+static void ISOCDReadAheadFAD(u32 FAD)
+{
+   int i, j;
+   if (IMG_CHD == imgtype || !disc.session)
+      return;
+   ISOCDReadThreadStart();
+   for (i = 0; i < disc.session_num; i++)
+      for (j = 0; j < disc.session[i].track_num; j++)
+      {
+         track_info_struct *track = &disc.session[i].track[j];
+         if (FAD >= track->fad_start && FAD <= track->fad_end)
+         {
+            if (!(track->sector_size == 2448 && track->interleaved_sub))
+               ISOCDRequest(track, FAD, -1);
+            return;
+         }
+      }
 }
 
 //////////////////////////////////////////////////////////////////////////////
 
+#ifdef HAVE_CHD
 #include "chd.h"
 
 #define CD_MAX_SECTOR_DATA      (2352)
@@ -2074,4 +2425,30 @@ static int ISOCDReadSectorFADFromCHD(u32 FAD, void *buffer) {
 
   return 1;
 }
+
+#else /* !HAVE_CHD */
+
+/* Built without libchdr (VS2010/XDK builds): CHD images are not supported. */
+int checkCHD(const char *filename)
+{
+  (void)filename;
+  return -1;
+}
+
+static int LoadCHD(const char *chd_filename, FILE *iso_file)
+{
+  (void)chd_filename;
+  (void)iso_file;
+  YabSetError(YAB_ERR_OTHER, "CHD images are not supported in this build");
+  return -1;
+}
+
+static int ISOCDReadSectorFADFromCHD(u32 FAD, void *buffer)
+{
+  (void)FAD;
+  (void)buffer;
+  return 0;
+}
+
+#endif /* HAVE_CHD */
 

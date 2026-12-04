@@ -60,9 +60,12 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301  USA
 #include "frameprofile.h"
 #include "vidogl.h"
 #include "vidsoft.h"
-#include <atomic>
-#include <pthread.h>
+#include "yab_atomic.h"   /* std::atomic, also on Visual Studio 2010 */
+#include "yab_pthread.h"  /* pthreads, or a small replacement on VS2010/XDK */
+#include "yab_perf.h"
+#if !defined(YAB_SOFT_RENDER)
 #include "vulkan/VIDVulkanCInterface.h"
+#endif
 
 u8 * Vdp2Ram;
 u8 * Vdp2ColorRam;
@@ -177,7 +180,8 @@ static int vdp1_manualerase_armed = 0;  // emulation thread: armed until the nex
 int g_vbe_armed = 0;              /* persists until the next swap field */
 
 /* Idle-loop skips of the master SH-2 (DynarecSh2.cpp), read once per second. */
-extern unsigned int g_ls46_m;
+extern "C" unsigned int g_ls46_m;
+extern "C" volatile int g_firstslice_adapt_on;   /* adaptive first-slice rule of the dynarec */
 
 /* Per-second difference of a free-running counter; a reset (now_val < *prev_val) clears the stored
    value. */
@@ -223,13 +227,13 @@ extern "C" void Vdp2AfterLoadState(void)
    pending, and the next join would wait for an event that never comes. */
 extern "C" void Vdp2DrainPendingVIN(void) { Vdp2JoinPendingVIN(); }
 
-int g_perline_requested = 0;
+extern "C" { int g_perline_requested = 0; }   /* [yabause] C linkage: libretro.c sets it (yabasanshiro_perline) */
 
 // Render dispatch / retire join (from 1.20.37): keeps the emulation thread from overwriting
 // Vdp1External flags for the next field while the render thread is still drawing the current one
 // (mixed frames).
-static std::atomic<int> vdp1_ev_dispatched{0};
-static std::atomic<int> vdp1_ev_retired{0};
+static std::atomic<int> vdp1_ev_dispatched(0);
+static std::atomic<int> vdp1_ev_retired(0);
 static pthread_mutex_t vdp1_join_mtx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t  vdp1_join_cv  = PTHREAD_COND_INITIALIZER;
 
@@ -339,8 +343,9 @@ void Vdp2TexStampFlush(void) {
   v2snap_all = 1;   /* VRAM replaced wholesale (reset, state load): copy everything at the next dispatch */
 }
 
+extern "C" int g_texcache_persist;   /* yglcache.c */
+
 static inline void Vdp2MarkVramWrite(u32 addr, u32 size) {
-  extern int g_texcache_persist;
   if (!g_texcache_persist) return;
   /* These stamps are written by the SH2 thread and read by the render thread (YglRangeClean,
      yglcache.c). On ARM64 (weak memory ordering) plain stores could let the renderer keep reading
@@ -781,7 +786,7 @@ void Vdp2Reset(void) {
 /* Render thread identification. VIDOGLVdp1ReadFrameBuffer (ygles.c) issues GL calls but is also
    reached from the SH2 thread via Vdp1FrameBufferReadWord (e.g. SCU DMA). No GL context is current
    there, so the call would fail and abort(). */
-static std::atomic<unsigned long> g_render_tid{0};
+static std::atomic<unsigned long> g_render_tid(0);
 extern "C" int YabIsRenderThread(void)
 {
   unsigned long r = g_render_tid.load(std::memory_order_relaxed);
@@ -1029,7 +1034,36 @@ void VDP2SetFrameLimit(int mode) {
   }
 }
 
+/* [yabause] With a frontend that paces the frames itself (libretro: vsync), the core must neither wait
+   nor take the frontend's time for its own. The interval between two frames then also holds what the
+   frontend does between two retro_run (presentation, vsync wait), which made auto-frameskip skip
+   frames that were fast enough (Sonic Jam: 60 fps but not smooth) and the limiter wait a second time
+   against the vsync. In this mode a frame is skipped only when the core itself needed more than a
+   frame for the previous one; g_frontend_ticks is the time spent outside retro_run (libretro.c). */
+extern "C" { int g_fs_paced = 0; u64 g_frontend_ticks = 0; }
+
 void frameSkipAndLimit() {
+  YPERF_PUSH(YPERF_LIMIT);
+  if (g_fs_paced)
+  {
+    static u64 last = 0, last_front = 0;
+    const u64 now = YabauseGetTicks();
+    if (last != 0 && FrameAdvanceVariable == 0)
+    {
+      const u64 front = g_frontend_ticks - last_front;
+      const u64 total = now - last;
+      const u64 busy = total > front ? total - front : 0;
+      if (autoframeskipenab && busy > yabsys.OneFrameTime)
+      {
+        skipnextframe = 1;
+        framestoskip = 1;
+      }
+    }
+    last = now;
+    last_front = g_frontend_ticks;
+    YPERF_POP();
+    return;
+  }
   if (FrameAdvanceVariable == 0 && enableFrameLimit )
   {
     const u32 fps = (yabsys.IsPal ? 50 : 60) << frameLimitShift ;
@@ -1073,6 +1107,7 @@ void frameSkipAndLimit() {
 
       s64 sleeptime = (targetTime - (onesecondticks + diffticks));
       u64 xcurticks = YabauseGetTicks();
+      YPERF_COUNT(YPERF_C_LIMWAIT, 1);
       if (sleeptime-1000 > 0) {
         YabNanosleep(sleeptime-1000);
       }
@@ -1091,7 +1126,7 @@ void frameSkipAndLimit() {
     onesecondticks += diffticks;
     lastticks = curticks;
   }
-
+  YPERF_POP();
 }
 
 
@@ -1531,7 +1566,7 @@ void Vdp2GetAccessPattern(const Vdp2 * regs, u8 ac[4][8]) {
 }
 
 /* g_emulated_bios (HLE BIOS active) is defined by the frontend main files. */
-extern int g_emulated_bios;
+extern "C" int g_emulated_bios;
 
 static void FPSDisplay(void)
 {
@@ -1620,7 +1655,6 @@ static void FPSDisplay(void)
            just completed ran without it, and saturation = idle skips/(526 x fields) (526 = 2 time slices per line x
            263 lines). It is enabled only if saturation < 20 % and fields < 55. */
         {
-          extern volatile int g_firstslice_adapt_on;
           static int k = 0;
           if (k == 0) g_firstslice_adapt_on = 0;
           else if (k == 1) {
@@ -1710,6 +1744,13 @@ void vdp2ReqRestore() {
 
 
 //////////////////////////////////////////////////////////////////////////////
+#if defined(YAB_YGL_RENDER)
+/* the GPU renderer of Yabause master (ygl_master/vidogl.h: VIDCORE_YGL) and
+   its VDP2 functions while frames are skipped */
+#define VDP2_VIDCORE_YGL 5
+static void (*s_ygl_vdp2[3])(void);
+#endif
+
 void vdp2VBlankOUT(void) {
   static VideoInterface_struct * saved = NULL;
   int isrender = 0;
@@ -1764,12 +1805,26 @@ void vdp2VBlankOUT(void) {
   if (skipnextframe && (!saved))
   {
     skipped_frame++;
+    YPROF_INC(YP_FSKIP);
     saved = VIDCore;
+#if defined(YAB_YGL_RENDER)
+    if (VIDCore->id == VDP2_VIDCORE_YGL) {
+      s_ygl_vdp2[0] = VIDCore->Vdp2DrawStart;
+      s_ygl_vdp2[1] = VIDCore->Vdp2DrawEnd;
+      s_ygl_vdp2[2] = VIDCore->Vdp2DrawScreens;
+    }
+#endif
     
     previous_skipped = 1;
     VIDCore->Vdp2DrawStart = VIDDummy.Vdp2DrawStart;
     VIDCore->Vdp2DrawEnd   = VIDDummy.Vdp2DrawEnd;
     VIDCore->Vdp2DrawScreens = VIDDummy.Vdp2DrawScreens;
+#if defined(YAB_YGL_RENDER)
+    /* the GPU renderer resets its texture atlas and its layers in
+       Vdp2DrawStart: it has to run in skipped frames too (VDP1 keeps drawing) */
+    if (VIDCore->id == VDP2_VIDCORE_YGL)
+      VIDCore->Vdp2DrawStart = s_ygl_vdp2[0];
+#endif
 
   }
   else if (saved && (!skipnextframe))
@@ -1779,6 +1834,7 @@ void vdp2VBlankOUT(void) {
     //VIDCore = saved;
     if( saved != NULL ){
 
+#if !defined(YAB_SOFT_RENDER)
       if (VIDCore->id == VIDCORE_VULKAN) {
 #if defined(HAVE_VULKAN)
         VIDCore->Vdp2DrawStart = VIDVulkanVdp2DrawStart;
@@ -1791,7 +1847,17 @@ void vdp2VBlankOUT(void) {
         VIDCore->Vdp2DrawEnd = VIDOGLVdp2DrawEnd;
         VIDCore->Vdp2DrawScreens = VIDOGLVdp2DrawScreens;
       }
-      else if (VIDCore->id == VIDCORE_SOFT ) {
+      else
+#endif /* !YAB_SOFT_RENDER: only the software renderer is built */
+#if defined(YAB_YGL_RENDER)
+      if (VIDCore->id == VDP2_VIDCORE_YGL) {
+        VIDCore->Vdp2DrawStart = s_ygl_vdp2[0];
+        VIDCore->Vdp2DrawEnd = s_ygl_vdp2[1];
+        VIDCore->Vdp2DrawScreens = s_ygl_vdp2[2];
+      }
+      else
+#endif
+      if (VIDCore->id == VIDCORE_SOFT ) {
         VIDCore->Vdp2DrawStart = VIDSoftVdp2DrawStart;
         VIDCore->Vdp2DrawEnd = VIDSoftVdp2DrawEnd;
         VIDCore->Vdp2DrawScreens = VIDSoftVdp2DrawScreens;

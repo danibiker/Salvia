@@ -378,6 +378,7 @@ extern "C" {
   extern u8 *HighWram;
   extern u8 *LowWram;
   extern u8 *BiosRom;
+  extern void (*WramWriteHook)(u32 addr, u32 len);
   extern u8 *BupRam;
   extern u8 BupRamWritten;
 
