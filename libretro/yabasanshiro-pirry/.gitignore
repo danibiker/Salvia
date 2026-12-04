@@ -1,0 +1,20 @@
+yabause/src/android/res/values/security.xml
+/.gradle/
+/local.properties
+.DS_Store
+*.iml
+build/
+/*build/
+**/*build/*
+*.a
+*.so
+*.swp
+yabause/*build*/*
+yabause/ax86_64/*
+yabause/src/qt/firebase_cpp_sdk/*
+yabause/src/android/.settings/*
+yabause/src/android/app/.settings/*
+
+# Local build directories and binaries
+build*/
+yaba-*
