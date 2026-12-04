@@ -406,11 +406,6 @@ void retro_log_printf(enum retro_log_level level, const char *fmt, ...) {
 	if (fmt == NULL)
 		return;
 
-#ifndef DEBUG_LOG
-	if (level != RETRO_LOG_ERROR && gameMenu != NULL && gameMenu->romLoaded)
-		return;
-#endif
-
 	char buffer[RETRO_LOG_BUFFER_SIZE];
 	va_list args;
 
@@ -420,9 +415,6 @@ void retro_log_printf(enum retro_log_level level, const char *fmt, ...) {
 	buffer[sizeof(buffer) - 1] = '\0';
 	va_end(args);
 
-	//Log the output of the core
-	LOG_DEBUG(buffer);
-
 	//This code is intended to detect loading process for fbanext and mame
 	if (progress_loader.total_rom_files > 0 && gameMenu != NULL && !gameMenu->romLoaded
 	    && gameMenu->overlay != NULL && strstr(buffer, "Opening ROM file:") != NULL) {
@@ -431,6 +423,14 @@ void retro_log_printf(enum retro_log_level level, const char *fmt, ...) {
 		progress = (float)progress_loader.current_rom_file / (float)progress_loader.total_rom_files;
 		gameMenu->drawLoadingProgressBar(gameMenu->overlay, (progress > 1.0f) ? 1.0f : progress);
 	}
+
+	#ifndef DEBUG_LOG
+	if (level != RETRO_LOG_ERROR && gameMenu != NULL && gameMenu->romLoaded)
+		return;
+	#endif		
+
+	//Log the output of the core
+	LOG_DEBUG("%s", buffer);   // the core text is not a format: a "%" in it (e.g. "35% msh2") crashed vsnprintf
 }
 
 /**

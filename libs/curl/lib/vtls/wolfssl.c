@@ -2259,16 +2259,17 @@ static CURLcode wssl_random(struct Curl_easy *data,
                             unsigned char *entropy, size_t length)
 {
   WC_RNG rng;
+  CURLcode result = CURLE_OK;
   (void)data;
-  if(wc_InitRng(&rng))
-    return CURLE_FAILED_INIT;
   if(length > UINT_MAX)
     return CURLE_FAILED_INIT;
+  if(wc_InitRng(&rng))
+    return CURLE_FAILED_INIT;
   if(wc_RNG_GenerateBlock(&rng, entropy, (unsigned)length))
-    return CURLE_FAILED_INIT;
-  if(wc_FreeRng(&rng))
-    return CURLE_FAILED_INIT;
-  return CURLE_OK;
+    result = CURLE_FAILED_INIT;
+  if(wc_FreeRng(&rng) && !result)
+    result = CURLE_FAILED_INIT;
+  return result;
 }
 
 static CURLcode wssl_sha256sum(const unsigned char *input,
