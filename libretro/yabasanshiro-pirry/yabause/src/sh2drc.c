@@ -351,6 +351,35 @@ static int IdleDelaySlot(u32 pc, u32 *R, int closing)
       R[idle_add_reg] += (u32)(s32)(s8)(ds & 0xFF);
       return 1;
    }
+   /* [yabause] a register operation in the delay slot (Crusader - No Remorse: AND #0x7F,R0 after its FTCSR
+      poll); nothing is written to memory, the turn comparison of IdleLoop covers the registers */
+   {
+      const int rn = (int)((ds >> 8) & 15), rm = (int)((ds >> 4) & 15);
+      switch (ds >> 12)
+      {
+      case 0x6:
+         switch (ds & 0xF)
+         {
+         case 0x3: R[rn] = R[rm]; return 1;
+         case 0xC: R[rn] = R[rm] & 0xFF; return 1;
+         case 0xD: R[rn] = R[rm] & 0xFFFF; return 1;
+         case 0xE: R[rn] = (u32)(s32)(s8)R[rm]; return 1;
+         case 0xF: R[rn] = (u32)(s32)(s16)R[rm]; return 1;
+         default: break;
+         }
+         break;
+      case 0xC:
+         if (rn == 0x9) { R[0] &= ds & 0xFF; return 1; }
+         if (rn == 0xA) { R[0] ^= ds & 0xFF; return 1; }
+         if (rn == 0xB) { R[0] |= ds & 0xFF; return 1; }
+         break;
+      case 0xE:
+         R[rn] = (u32)(s32)(s8)(ds & 0xFF);
+         return 1;
+      default:
+         break;
+      }
+   }
    return 0;
 }
 
@@ -378,7 +407,9 @@ static int IdleTurn(u32 pc0, u32 *R, u32 *sr, u32 gbr)
          return 0;
       case 0x2:
          if ((op & 0xF) == 8) t = (R[rn] & R[rm]) == 0;
-         else if ((op & 0xF) == 9) R[rn] &= R[rm];
+         else if ((op & 0xF) == 9) R[rn] &= R[rm];
+         else if ((op & 0xF) == 0xA) R[rn] ^= R[rm];   /* [yabause] XOR, OR (Crusader: the FRT wait builds FRC with OR) */
+         else if ((op & 0xF) == 0xB) R[rn] |= R[rm];
          else return 0;
          break;
       case 0x3:
@@ -388,13 +419,23 @@ static int IdleTurn(u32 pc0, u32 *R, u32 *sr, u32 gbr)
          case 2: t = R[rn] >= R[rm]; break;
          case 3: t = (s32)R[rn] >= (s32)R[rm]; break;
          case 6: t = R[rn] > R[rm]; break;
-         case 7: t = (s32)R[rn] > (s32)R[rm]; break;
+         case 7: t = (s32)R[rn] > (s32)R[rm]; break;
+         case 8: R[rn] -= R[rm]; continue;   /* [yabause] SUB, ADD (Crusader: elapsed FRT ticks) */
+         case 0xC: R[rn] += R[rm]; continue;
          default: return 0;
          }
          break;
       case 0x4:
          if ((op & 0xFF) == 0x11) t = (s32)R[rn] >= 0;
-         else if ((op & 0xFF) == 0x15) t = (s32)R[rn] > 0;
+         else if ((op & 0xFF) == 0x15) t = (s32)R[rn] > 0;
+         else if ((op & 0xFF) == 0x00) { t = R[rn] >> 31; R[rn] <<= 1; }   /* [yabause] SHLL, SHLR */
+         else if ((op & 0xFF) == 0x01) { t = R[rn] & 1; R[rn] >>= 1; }
+         else if ((op & 0xFF) == 0x08) { R[rn] <<= 2; continue; }    /* [yabause] SHLL2/8/16, SHLR2/8/16 */
+         else if ((op & 0xFF) == 0x18) { R[rn] <<= 8; continue; }
+         else if ((op & 0xFF) == 0x28) { R[rn] <<= 16; continue; }
+         else if ((op & 0xFF) == 0x09) { R[rn] >>= 2; continue; }
+         else if ((op & 0xFF) == 0x19) { R[rn] >>= 8; continue; }
+         else if ((op & 0xFF) == 0x29) { R[rn] >>= 16; continue; }
          else return 0;
          break;
       case 0x5:
@@ -473,7 +514,9 @@ static int IdleTurn(u32 pc0, u32 *R, u32 *sr, u32 gbr)
          case 0x6: if (!IdleRead(2, gbr + (op & 0xFF) * 4, &R[0])) return 0; continue;
          case 0x7: R[0] = (pc & ~3u) + 4 + (op & 0xFF) * 4; continue;   /* [yabause] MOVA @(disp,PC),R0 */
          case 0x8: t = (R[0] & (op & 0xFF)) == 0; break;
-         case 0x9: R[0] &= op & 0xFF; continue;
+         case 0x9: R[0] &= op & 0xFF; continue;
+         case 0xA: R[0] ^= op & 0xFF; continue;   /* [yabause] XOR, OR #imm,R0 */
+         case 0xB: R[0] |= op & 0xFF; continue;
          default: return 0;
          }
          break;
@@ -552,19 +595,32 @@ static int IdleLoop(SH2_struct *context, struct sh2drc_regs *r, int budget)
          rec_addr[i] = idle_rec_addr[i];
          rec_val[i] = idle_rec_val[i];
       }
-      memcpy(R3, R1, sizeof(R3));
-      R3[k] ^= 0x55AA55AAu;
-      sr3 = sr1;
-      idle_rec_n = 0;
-      if (!IdleTurn(pc, R3, &sr3, r->gbr) || idle_rec_n != n2 || ((sr3 ^ sr2) & 1) ||
-          R3[k] != (R1[k] ^ 0x55AA55AAu) + d)
-         return 0;
-      for (i = 0; i < n2; i++)
-         if (idle_rec_addr[i] != rec_addr[i] || idle_rec_val[i] != rec_val[i])
-            return 0;
-      R3[k] = R2[k];
-      if (memcmp(R2, R3, sizeof(R2)) != 0)
-         return 0;
+      {
+         /* [yabause] The counter must not decide the loop: every turn is repeated with counter
+            values that a test against zero, a small constant or a limit tells apart, and must
+            behave the same (T, reads, other registers). Night Warriors waits in a countdown
+            (TST R4,R4 / BF/S / ADD #-1,R4 at 060E4390): with one test value it passed as idle,
+            the skip ran the counter past zero and the master never left the loop. */
+         static const u32 tv[5] = { 0x55AA55AAu, 0u, 1u, 0xFFFFFFFFu, 0x80000000u };
+         int v;
+         for (v = 0; v < 5; v++)
+         {
+            const u32 in = (v == 0) ? (R1[k] ^ tv[0]) : tv[v];
+            memcpy(R3, R1, sizeof(R3));
+            R3[k] = in;
+            sr3 = sr1;
+            idle_rec_n = 0;
+            if (!IdleTurn(pc, R3, &sr3, r->gbr) || idle_rec_n != n2 || ((sr3 ^ sr2) & 1) ||
+                R3[k] != in + d)
+               return 0;
+            for (i = 0; i < n2; i++)
+               if (idle_rec_addr[i] != rec_addr[i] || idle_rec_val[i] != rec_val[i])
+                  return 0;
+            R3[k] = R2[k];
+            if (memcmp(R2, R3, sizeof(R2)) != 0)
+               return 0;
+         }
+      }
       save = R1[k];
       R1[k] = R2[k];
       i = memcmp(R1, R2, sizeof(R1));

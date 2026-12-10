@@ -1514,6 +1514,76 @@ int get_sdl_shift(int sdl)
 
 
 
+/* [yabause] With the DSP off (default, it is costly on the Xbox 360), sound that a game sends only
+   through the DSP was lost: CD audio read as EXTS and written to an EFREG (Die Hard Arcade had no music)
+   or voices sent to MIXS with no direct level (Burning Rangers: title music quiet and dull, only the
+   dry part of a few voices). The steps that carry an input (MIXS, EXTS) to an EFREG without going
+   through sound memory are found by running the program on a unit input for SCSP_DRY_SMP samples
+   (TEMP and the shifter carry over between samples, so filters with feedback count): every step whose
+   shifter or written value moves is kept. With the DSP off only those steps run (ScspDspRunSteps): the
+   dry part of the program with its real filters and volumes (Burning Rangers passes its music through a
+   second order IIR, Die Hard Arcade scales the CD with a coefficient), without the reverbs and echoes
+   held in sound memory. A coefficient of 0 counts as small but not 0, so a path muted at the time of
+   the analysis (a fade in) is kept; the analysis is redone only when the program changes. */
+#define SCSP_DRY_SMP 128
+static u8 scsp_dry_steps[128];
+static int scsp_dry_nsteps = 0;
+static int scsp_dry_ct = 0;
+static double ScspDspCoef(int c)
+{
+   int v = scsp_dsp.coef[c & 0x3F] & 0x1FFF;
+   if (v & 0x1000) v -= 0x2000;
+   return v ? v / 4096.0 : 1.0 / 4096.0;
+}
+static void ScspDryRoute(void)
+{
+   static double temp[128];
+   u8 active[128];
+   int want, i, k, n = scsp_dsp.last_step;
+   if (n > 128) n = 128;
+   for (i = 0; i < 128; i++) active[i] = 0;
+   for (want = 0x20; want <= 0x31; want++)   /* MIXS 0-15, EXTS 0-1 */
+   {
+      double sh = 0.0;
+      int smp, mdec, used = 0;
+      for (i = 0; i < n; i++)
+      {
+         const u64 m = scsp_dsp.mpro[i];
+         if (((m >> 47) & 1) && (int)((m >> 38) & 0x3F) == want) used = 1;   /* XSEL = 1, IRA */
+      }
+      if (!used) continue;
+      for (k = 0; k < 128; k++) temp[k] = 0.0;
+      for (smp = 0, mdec = 0; smp < SCSP_DRY_SMP; smp++, mdec = (mdec - 1) & 0x7F)
+         for (i = 0; i < n; i++)
+         {
+            const u64 m = scsp_dsp.mpro[i];
+            const int ira = (int)((m >> 38) & 0x3F);
+            const double inputs = (ira == want) ? 1.0 : 0.0;   /* other inputs and MEMS: 0 */
+            const double tv = temp[(((m >> 56) & 0x7F) + mdec) & 0x7F];
+            const double x = ((m >> 47) & 1) ? inputs : tv;
+            const double y = (((m >> 45) & 3) == 1) ? ScspDspCoef((int)((m >> 9) & 0x3F)) : 0.0;
+            double sga = ((m >> 16) & 1) ? sh : tv;
+            double out = (((m >> 20) ^ (m >> 21)) & 1) ? sh * 2.0 : sh;
+            if (out > 64.0) out = 64.0; else if (out < -64.0) out = -64.0;   /* unstable loop */
+            if ((m >> 28) & 1) { if (out != 0.0) active[i] = 1; }   /* EWT */
+            if ((m >> 55) & 1) { temp[(((m >> 48) & 0x7F) + mdec) & 0x7F] = out; if (out != 0.0) active[i] = 1; }   /* TWT */
+            if ((m >> 18) & 1) sga = -sga;   /* NEGB */
+            if ((m >> 17) & 1) sga = 0.0;    /* ZERO */
+            sh = y * x + sga;
+            if (sh != 0.0) active[i] = 1;
+         }
+   }
+   scsp_dry_nsteps = 0;
+   for (i = 0; i < n; i++)
+      if (active[i]) scsp_dry_steps[scsp_dry_nsteps++] = (u8)i;
+}
+
+/* identifies the DSP program, see ScspDryRoute */
+static u32 ScspDryKey(void)
+{
+   return (u32)g_dsp_prog_gen * 2654435761u + (u32)scsp_dsp.last_step;
+}
+
 extern int g_cdda_vol, g_sfx_vol;   /* defined further below (menu sliders) */
 void generate_sample(struct Scsp * s, int rbp, int rbl, s16 * out_l, s16* out_r, int mvol, s16 cd_in_l, s16 cd_in_r)
 {
@@ -1527,6 +1597,14 @@ void generate_sample(struct Scsp * s, int rbp, int rbl, s16 * out_l, s16* out_r,
    static int dw_off = -1, dw_prev = 0;
    if (dw_off < 0) {
      dw_off = g_scsp_dsp_off;
+   }
+   /* [yabause] dry steps of the DSP program (ScspDryRoute), redone when the program changed */
+   if (g_scsp_dsp_off && --scsp_dry_ct <= 0)
+   {
+      static u32 key = 0xFFFFFFFF;
+      const u32 k = ScspDryKey();
+      scsp_dry_ct = 256;
+      if (k != key) { key = k; ScspDryRoute(); }
    }
 
    //run 32 steps to generate 1 full sample (512 clock cycles at 22579200hz)
@@ -1557,7 +1635,7 @@ void generate_sample(struct Scsp * s, int rbp, int rbl, s16 * out_l, s16* out_r,
          s16 mixs_input;
          int pan_val_l;
          int pan_val_r;
-         if (g_scsp_dsp_off && s->slots[last_step].regs.disdl == 0 && s->slots[last_step].regs.imxl != 0)
+         if (g_scsp_dsp_off && !scsp_dry_nsteps && s->slots[last_step].regs.disdl == 0 && s->slots[last_step].regs.imxl != 0)
             disdl = get_sdl_shift(s->slots[last_step].regs.imxl);   /* DSP-only slot: output dry */
 
          disdl_applied = (s->slots[last_step].state.output >> disdl);
@@ -1594,10 +1672,13 @@ void generate_sample(struct Scsp * s, int rbp, int rbl, s16 * out_l, s16* out_r,
    }
 
    dw_off = g_scsp_dsp_off;   /* live from the menu */
+   if (dw_off && !dw_prev) { memset(scsp_dsp.mems, 0, sizeof(scsp_dsp.mems)); memset(scsp_dsp.temp, 0, sizeof(scsp_dsp.temp)); }   /* [yabause] ScspDspRunSteps: no stale DSP state */
    if (dw_off && !dw_prev) memset(scsp_dsp.efreg, 0, sizeof(scsp_dsp.efreg));   /* no stale DSP outputs after switching off */
    dw_prev = dw_off;
    if (!dw_off)
       ScspDspRunSample(&scsp_dsp, scsp_dsp.last_step, SoundRam);
+   else if (scsp_dry_nsteps)   /* [yabause] DSP off: only the steps of the dry paths (ScspDryRoute) */
+      ScspDspRunSteps(&scsp_dsp, scsp_dry_steps, scsp_dry_nsteps, SoundRam);
 
    if (!scsp_dsp.mdec_ct){
      scsp_dsp.mdec_ct = (0x2000 << rbl);
@@ -6122,6 +6203,10 @@ u64 m68k_inc;
 }
 
 
+/* [yabause] ScspAsynMainRealtime: sound frames run, and how far they may go ahead of the emulated frames */
+static u32 scsp_rt_frames = 0;
+#define SCSP_RT_MAX_LEAD 3
+#define SCSP_RT_RESYNC 120
 void ScspAsynMainRealtime(void * p) {
 
   u64 before;
@@ -6218,6 +6303,25 @@ void ScspAsynMainRealtime(void * p) {
         ScspExecAsync();
         YPERF_T_END(YPERF_T_OUT);
         frame_count = 0;
+        /* [yabause] Real time, but not ahead of the emulated machine. When the SH2s run slower than real time
+           (Burning Rangers on the Xbox 360, 40-45 fps), the 68000 and the SCSP went on at 60 frames a second and
+           played past the data the game had streamed into sound RAM, so old parts of the ring came back
+           (audio loops). The thread waits while it is more than SCSP_RT_MAX_LEAD frames ahead of the emulated
+           frames (yabsys.frame_count); the frontend fades the short gaps. A lock request (g_scsp_lock) ends the
+           wait at once. After a reset or a loaded state the two counters are far apart: resynchronised. */
+        {
+          s32 lead;
+          scsp_rt_frames++;
+          lead = (s32)(scsp_rt_frames - yabsys.frame_count);
+          if (lead > SCSP_RT_RESYNC || lead < -SCSP_RT_RESYNC)
+            scsp_rt_frames = yabsys.frame_count;
+          else
+            while (lead > SCSP_RT_MAX_LEAD && thread_running && !g_scsp_lock)
+            {
+              YabThreadUSleep(1000);
+              lead = (s32)(scsp_rt_frames - yabsys.frame_count);
+            }
+        }
       }
       sleeptime = 0;
       initsleeptime = 0;

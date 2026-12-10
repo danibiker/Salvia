@@ -161,6 +161,11 @@ struct t_info_btn{
 	bool mergeNext;
 };
 
+struct t_frontend_info_btn{
+	int front_btn;
+	bool mergeNext;
+};
+
 class Joystick{
     public:
         Joystick();

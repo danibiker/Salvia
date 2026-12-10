@@ -154,6 +154,7 @@ void FASTCALL	Vdp1RamWriteWord(u32, u16);
 void FASTCALL	Vdp1RamWriteLong(u32, u32);
 u8 FASTCALL Vdp1FrameBufferReadByte(u32);
 u16 FASTCALL Vdp1FrameBufferReadWord(u32);
+void Vdp1FrameBufferReadWords(u32 addr, u16 * out, u32 n);
 u32 FASTCALL Vdp1FrameBufferReadLong(u32);
 void FASTCALL Vdp1FrameBufferWriteByte(u32, u8);
 void FASTCALL Vdp1FrameBufferWriteWord(u32, u16);
@@ -202,6 +203,11 @@ typedef struct
    u16 CMDGRDA;   
 } vdp1cmd_struct;
 
+/* [yabause] VDP1 vertex coordinates are 13-bit two's complement: bits 15-13 are ignored by the hardware.
+   Burning Rangers sets bit 15 in many vertices of its half size transparency pass (0x8014 = 20), which
+   came out at y = -32748 and the pass stayed empty (black or flickering walls). */
+#define VDP1_COORD13(v) ((s16)((u16)((u16)(v) << 3)) >> 3)
+
 int Vdp1Init(void);
 void Vdp1DeInit(void);
 int VideoInit(int coreid);
@@ -228,6 +234,24 @@ char *Vdp1DebugGetCommandNumberName(u32 number);
 void Vdp1DebugCommand(u32 number, char *outstring);
 u32 *Vdp1DebugTexture(u32 number, int *w, int *h);
 void ToggleVDP1(void);
+
+/* [yabause] VDP1 shadow frame buffer of the GPU renderer (vidsoft.c) */
+extern int g_v1shadow;
+extern int g_v1shadow_mode;
+void VIDSoftShadowReset(void);
+void VIDSoftShadowEnable(void);
+void VIDSoftShadowDrawStart(void);
+void VIDSoftShadowDraw(int cmd, u8 * ram, Vdp1 * regs);
+void VIDSoftShadowErase(void);
+void VIDSoftShadowFrameChange(void);
+void VIDSoftShadowRead(u32 type, u32 addr, void * out);
+void VIDSoftShadowWrite(u32 type, u32 addr, u32 val);
+void VIDSoftShadowCpuWrite(u32 type, u32 addr, u32 val);
+void VIDSoftShadowRecordStart(void);
+void VIDSoftShadowRecordCmd(u8 * ram, u32 addr);
+void VIDSoftShadowNoteErase(void);
+void VIDSoftShadowNoteChange(void);
+void VIDSoftShadowLoadBuffer(int other, const u16 * words);
 
 #if defined (__cplusplus)
 }

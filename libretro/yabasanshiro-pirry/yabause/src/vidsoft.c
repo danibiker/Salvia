@@ -3084,6 +3084,24 @@ int is_pre_clipped(s16 tl_x, s16 tl_y, s16 bl_x, s16 bl_y, s16 tr_x, s16 tr_y, s
 //this is why endcodes are possible
 //this is also the reason why half-transparent shading causes moire patterns
 //and the reason why gouraud shading can be applied to a single line draw command
+/* [yabause] one pixel of a flat polygon (drawQuad): the checks of putpixel for that case and the write */
+static int DrawLineFlatCallback(int x, int y, int i, void *data, Vdp1* regs, vdp1cmd_struct * cmd, u8* ram, u8* back_framebuffer)
+{
+   u16 *iPix;
+   const int original_y = y;
+   (void)i; (void)ram;
+   if (CheckDil(y, regs))
+      return 0;
+   y /= vdp1interlace;
+   iPix = &((u16 *)back_framebuffer)[(y * vdp1width) + x];
+   if (iPix >= (u16*)(back_framebuffer + 0x40000))
+      return 0;
+   if (IsClipped(x, original_y, regs, cmd))
+      return 0;
+   *iPix = *(const u16 *)data;
+   return 0;
+}
+
 static void drawQuad(s16 tl_x, s16 tl_y, s16 bl_x, s16 bl_y, s16 tr_x, s16 tr_y, s16 br_x, s16 br_y, u8 * ram, Vdp1* regs, vdp1cmd_struct * cmd, u8* back_framebuffer){
 
 	int totalleft;
@@ -3145,6 +3163,30 @@ static void drawQuad(s16 tl_x, s16 tl_y, s16 bl_x, s16 bl_y, s16 tr_x, s16 tr_y,
 		//right side is larger
 		rightLineStep = 1;
 		leftLineStep = (double)totalleft / totalright;
+	}
+
+	/* [yabause] Untextured polygon in replace mode, no gouraud, no mesh, no MSB on, 16-bit frame buffer:
+	   every pixel gets CMDCOLR or nothing, decided once for the whole polygon. The rows and the pixels of
+	   each row are the same as below (same iterateOverLine walk), without the per-pixel work of
+	   DrawLineCallback (three double gouraud sums, an int/double conversion and getpixel) and without
+	   the length pass of each row (only for textures and gouraud). Burning Rangers draws its half size
+	   pass (about 380 such polygons per busy frame) and reads it back: on the Xbox 360 each int/double
+	   conversion is a load-hit-store, and this pass cost about 9 ms per busy frame. */
+	if ((cmd->CMDCTRL & 0x7) == 4 && (cmd->CMDPMOD & 0x8107) == 0 && vdp1pixelsize == 2 &&
+	    ((cmd->CMDPMOD >> 3) & 0x7) <= 5) {
+		static const u16 visible_mask[6] = { 0xf, 0xffff, 0x3f, 0x7f, 0xff, 0xffff };
+		const int spd = (cmd->CMDPMOD & 0x40) != 0;
+		u16 color = cmd->CMDCOLR;
+		/* the values getpixel leaves for this command */
+		currentPixel = color;
+		currentPixelIsVisible = visible_mask[(cmd->CMDPMOD >> 3) & 0x7];
+		if (!(spd || (color & currentPixelIsVisible)) || (color == 0 && !spd))
+			return;
+		for(i = 0; i < total; i++)
+			iterateOverLine(xleft[(int)(i*leftLineStep)], yleft[(int)(i*leftLineStep)],
+				xright[(int)(i*rightLineStep)], yright[(int)(i*rightLineStep)],
+				1, &color, DrawLineFlatCallback, regs, cmd, ram, back_framebuffer);
+		return;
 	}
 
 	for(i = 0; i < total; i++) {
@@ -3508,8 +3550,10 @@ void VIDSoftVdp1WriteFrameBuffer(u32 type, u32 addr, u32 val)
    case 2:
 #ifndef WORDS_BIGENDIAN
       val = BSWAP32(val);
-#endif
+      /* [yabause] the halves only come out swapped after the BSWAP32 of a little-endian host: on the
+         Xbox 360 (big-endian) swapping them put every pair of pixels the wrong way round (OutRun HUD) */
       val = (val & 0xffff) << 16 | (val & 0xffff0000) >> 16;
+#endif
       T1WriteLong(vdp1backframebuffer, addr, val);
       break;
    default:
@@ -4237,4 +4281,340 @@ void VIDSoftGetNativeResolution(int *width, int *height, int* interlace)
 void VIDSoftVdp2DispOff()
 {
    TitanErase();
+}
+
+/* [yabause] VDP1 shadow frame buffer of the GPU renderer, drawn only when the CPU needs it. The GPU keeps only
+   the final colours of what VDP1 draws, so a read of the frame buffer could not give back the 16-bit words
+   VDP1 wrote (palette codes, priority bits): Sega Ages OutRun draws its clouds and its HUD font with VDP1 in
+   palette mode, reads them back and copies them into VDP2 VRAM, and with the GPU colours they came out as
+   white blocks. Every VDP1 command is recorded instead (its 32 bytes, and the clipping and local coordinates
+   of each draw start: vdp1.cpp), the erases are noted (vdp2.cpp) and nothing is drawn. When the CPU reads or
+   writes the frame buffer, the software rasteriser first brings its copy of the draw buffer up to date (the
+   pending erase, then the commands not drawn yet) and the access is served from there, exact as with the
+   software renderer. Games that never touch the frame buffer only pay the recording. Burning Rangers reads
+   back a half size pass in its busy frame (one in three): drawing that pass alone in software (about 150
+   commands) replaces the GPU read back, which waited for the GPU (about 9 ms per busy frame on the Xbox 360),
+   and the scene it draws after the read is never drawn in software. The shadow that drew every command cost
+   about 90 ms per busy frame on the Xbox 360 while it was probing (27 fps at the start of the tutorial). */
+int g_v1shadow = 0;        /* the software buffers exist */
+int g_v1shadow_mode = 0;   /* no longer used (ygles.c reads the shadow while it is not 3) */
+
+#define V1REC_MAX 4096
+typedef struct { u32 addr; u8 cmd[32]; s16 ux1, uy1, ux2, uy2, sx2, sy2, lx, ly; } v1rec_entry;
+static v1rec_entry *v1rec[2] = { NULL, NULL };   /* commands drawn into each frame buffer since its erase */
+static int v1rec_n[2] = { 0, 0 };
+static int v1rec_done[2] = { 0, 0 };             /* ... already drawn into the software buffer */
+static Vdp1 v1rec_regs[2];                       /* registers (clipping, local coordinates) of the replay */
+static int v1rec_regs_set[2] = { 0, 0 };
+static int v1rec_back = 1;                       /* buffer VDP1 draws into; the other one is on display */
+static int v1erase_pending[2] = { 0, 0 };        /* an erase not applied to the software buffer yet */
+static Vdp1 v1erase_regs[2];                     /* the registers of that erase */
+static int v1rec_cx[2] = { 0, 0 };               /* largest system clipping in each list (inclusive) */
+static int v1rec_cy[2] = { 0, 0 };
+/* [yabause] VDP1 draws since the CPU last read or wrote the frame buffer (see VIDSoftShadowRecNext) */
+static int v1shadow_idle = 0;
+#define V1SHADOW_IDLE_MAX 30
+
+/* the shadow belongs to the GPU renderer: the software renderer draws into the same buffers itself */
+static int VIDSoftShadowUsable(void)
+{
+   return VIDCore != NULL && VIDCore->id != VIDCORE_SOFT;
+}
+
+static void VIDSoftShadowSync(void)
+{
+   vdp1backframebuffer = vdp1framebuffer[v1rec_back];
+   vdp1frontframebuffer = vdp1framebuffer[v1rec_back ^ 1];
+}
+
+static void VIDSoftShadowListReset(int b)
+{
+   v1rec_n[b] = 0;
+   v1rec_done[b] = 0;
+   v1rec_regs_set[b] = 0;
+   v1rec_cx[b] = 0;
+   v1rec_cy[b] = 0;
+}
+
+void VIDSoftShadowReset(void)
+{
+   VIDSoftShadowListReset(0);
+   VIDSoftShadowListReset(1);
+   v1erase_pending[0] = v1erase_pending[1] = 0;
+   if (g_v1shadow)
+   {
+      memset(vdp1framebuffer[0], 0, 0x40000);
+      memset(vdp1framebuffer[1], 0, 0x40000);
+   }
+}
+
+void VIDSoftShadowEnable(void)
+{
+   if (g_v1shadow || !VIDSoftShadowUsable())
+      return;
+   if (vdp1framebuffer[0] == NULL)
+      vdp1framebuffer[0] = (u8 *)calloc(sizeof(u8), 0x40000);
+   if (vdp1framebuffer[1] == NULL)
+      vdp1framebuffer[1] = (u8 *)calloc(sizeof(u8), 0x40000);
+   if (vdp1framebuffer[0] == NULL || vdp1framebuffer[1] == NULL)
+      return;
+   memset(vdp1framebuffer[0], 0, 0x40000);
+   memset(vdp1framebuffer[1], 0, 0x40000);
+   g_v1shadow = 1;
+   v1shadow_idle = 0;
+   VIDSoftShadowSync();
+   /* both buffers are drawn again from the start of their lists */
+   v1rec_done[0] = v1rec_done[1] = 0;
+   v1rec_regs_set[0] = v1rec_regs_set[1] = 0;
+}
+
+/* Draws entries [from, to) of list b into its software buffer. Each command is put back at its address in
+   VDP1 RAM for the drawing (the game may have written newer commands there) and the RAM is restored after
+   it; textures and gouraud tables are read from VDP1 RAM as it is now. */
+static void VIDSoftShadowReplayList(int b, int from, int to)
+{
+   Vdp1 *r = &v1rec_regs[b];
+   u8 *fb = vdp1framebuffer[b];
+   u8 saved[32];
+   int i, k;
+   if (!v1rec_regs_set[b])
+   {
+      memcpy(r, Vdp1Regs, sizeof(Vdp1));
+      v1rec_regs_set[b] = 1;
+   }
+   VIDSoftVdp1SetupFrameBuffer(r);
+   for (i = from; i < to; i++)
+   {
+      const v1rec_entry *e = &v1rec[b][i];
+      u16 cmd;
+      if (e->addr == 0xFFFFFFFF)
+      {
+         r->userclipX1 = e->ux1; r->userclipY1 = e->uy1; r->userclipX2 = e->ux2; r->userclipY2 = e->uy2;
+         r->systemclipX1 = 0; r->systemclipY1 = 0; r->systemclipX2 = e->sx2; r->systemclipY2 = e->sy2;
+         r->localX = e->lx; r->localY = e->ly;
+         continue;
+      }
+      for (k = 0; k < 32; k++)
+      {
+         saved[k] = T1ReadByte(Vdp1Ram, (e->addr + k) & 0x7FFFF);
+         T1WriteByte(Vdp1Ram, (e->addr + k) & 0x7FFFF, e->cmd[k]);
+      }
+      r->addr = e->addr;
+      cmd = (u16)((e->cmd[0] << 8) | e->cmd[1]);
+      switch (cmd & 0xF)
+      {
+      case 0: VIDSoftVdp1NormalSpriteDraw(Vdp1Ram, r, fb); break;
+      case 1: VIDSoftVdp1ScaledSpriteDraw(Vdp1Ram, r, fb); break;
+      case 2: case 3: case 4: VIDSoftVdp1DistortedSpriteDraw(Vdp1Ram, r, fb); break;
+      case 5: case 7: VIDSoftVdp1PolylineDraw(Vdp1Ram, r, fb); break;
+      case 6: VIDSoftVdp1LineDraw(Vdp1Ram, r, fb); break;
+      case 8: case 11: VIDSoftVdp1UserClipping(Vdp1Ram, r); break;
+      case 9: VIDSoftVdp1SystemClipping(Vdp1Ram, r); break;
+      case 10: VIDSoftVdp1LocalCoordinate(Vdp1Ram, r); break;
+      default: break;
+      }
+      for (k = 0; k < 32; k++)
+         T1WriteByte(Vdp1Ram, (e->addr + k) & 0x7FFFF, saved[k]);
+   }
+}
+
+/* brings the software copy of the draw buffer up to date before a CPU access */
+static void VIDSoftShadowCatchUp(void)
+{
+   const int b = v1rec_back;
+   if (!g_v1shadow)
+      return;
+   if (v1erase_pending[b])
+   {
+      VIDSoftVdp1EraseFrameBuffer(&v1erase_regs[b], vdp1framebuffer[b]);
+      v1erase_pending[b] = 0;
+   }
+   if (v1rec[b] != NULL && v1rec_done[b] < v1rec_n[b])
+   {
+      VIDSoftShadowReplayList(b, v1rec_done[b], v1rec_n[b]);
+      v1rec_done[b] = v1rec_n[b];
+   }
+}
+
+static v1rec_entry * VIDSoftShadowRecNext(void)
+{
+   const int b = v1rec_back;
+   if (v1rec[0] == NULL || v1rec[1] == NULL)
+   {
+      if (v1rec[0] == NULL)
+         v1rec[0] = (v1rec_entry *)malloc(sizeof(v1rec_entry) * V1REC_MAX);
+      if (v1rec[1] == NULL)
+         v1rec[1] = (v1rec_entry *)malloc(sizeof(v1rec_entry) * V1REC_MAX);
+      VIDSoftShadowListReset(0);
+      VIDSoftShadowListReset(1);
+      if (v1rec[0] == NULL || v1rec[1] == NULL)
+         return NULL;
+   }
+   if (v1rec_n[b] >= V1REC_MAX)
+   {
+      /* [yabause] A buffer that is not erased for a long time. If the CPU has not read or written the frame
+         buffer for V1SHADOW_IDLE_MAX draws, the shadow is turned off instead of drawing the full list in
+         software (Crusader - No Remorse writes the frame buffer once, never reads it and never erases it:
+         4096 commands drawn in one go, 1.5 to 8 s on the Xbox 360, in its menus and in game). The next CPU
+         access turns it on again (VIDSoftShadowEnable). Otherwise the list is drawn and starts again
+         (keeping its registers). With the shadow off the list just starts again. */
+      if (g_v1shadow && v1shadow_idle >= V1SHADOW_IDLE_MAX)
+         g_v1shadow = 0;
+      if (g_v1shadow)
+         VIDSoftShadowCatchUp();
+      else
+         v1rec_regs_set[b] = 0;
+      v1rec_n[b] = 0;
+      v1rec_done[b] = 0;
+   }
+   return &v1rec[b][v1rec_n[b]++];
+}
+
+static void VIDSoftShadowNoteClip(int b, int cx, int cy)
+{
+   if (cx > v1rec_cx[b]) v1rec_cx[b] = cx;
+   if (cy > v1rec_cy[b]) v1rec_cy[b] = cy;
+}
+
+void VIDSoftShadowRecordStart(void)
+{
+   v1rec_entry *e = VIDSoftShadowRecNext();
+   if (e == NULL) return;
+   e->addr = 0xFFFFFFFF;
+   e->ux1 = Vdp1Regs->userclipX1; e->uy1 = Vdp1Regs->userclipY1;
+   e->ux2 = Vdp1Regs->userclipX2; e->uy2 = Vdp1Regs->userclipY2;
+   e->sx2 = Vdp1Regs->systemclipX2; e->sy2 = Vdp1Regs->systemclipY2;
+   e->lx = Vdp1Regs->localX; e->ly = Vdp1Regs->localY;
+   VIDSoftShadowNoteClip(v1rec_back, Vdp1Regs->systemclipX2, Vdp1Regs->systemclipY2);
+   if (v1shadow_idle < V1SHADOW_IDLE_MAX) v1shadow_idle++;
+}
+
+/* [yabause] An opaque polygon that covers the largest system clipping of the list hides everything the list
+   drew before it (all VDP1 drawing is clipped by the system clipping), so those commands need not be drawn
+   again. Crusader - No Remorse never erases the frame buffer: it starts every frame with such a polygon
+   (0,0)-(319,255) in RGB 0x8421. Without this its lists only grew, and each time one was full the shadow drew
+   4096 commands in software in one go (about 1.5 s on the Xbox 360, 130 ms on a PC: the stalls in game). */
+static int VIDSoftShadowCovers(u8 * ram, u32 addr, int b)
+{
+   const u16 pmod = T1ReadWord(ram, (addr + 0x4) & 0x7FFFF);
+   const u16 colr = T1ReadWord(ram, (addr + 0x6) & 0x7FFFF);
+   const int cx = (v1rec_cx[b] > Vdp1Regs->systemclipX2) ? v1rec_cx[b] : Vdp1Regs->systemclipX2;
+   const int cy = (v1rec_cy[b] > Vdp1Regs->systemclipY2) ? v1rec_cy[b] : Vdp1Regs->systemclipY2;
+   int ax, ay, bx, by, qx, qy, dx, dy;
+   /* replace mode, no mesh, no MSB on, no user clipping; drawn (SPD set, or a visible colour) */
+   if ((pmod & 0x8507) != 0 || (!(pmod & 0x40) && colr == 0))
+      return 0;
+   ax = (s16)T1ReadWord(ram, (addr + 0x0C) & 0x7FFFF) + Vdp1Regs->localX;
+   ay = (s16)T1ReadWord(ram, (addr + 0x0E) & 0x7FFFF) + Vdp1Regs->localY;
+   bx = (s16)T1ReadWord(ram, (addr + 0x10) & 0x7FFFF) + Vdp1Regs->localX;
+   by = (s16)T1ReadWord(ram, (addr + 0x12) & 0x7FFFF) + Vdp1Regs->localY;
+   qx = (s16)T1ReadWord(ram, (addr + 0x14) & 0x7FFFF) + Vdp1Regs->localX;
+   qy = (s16)T1ReadWord(ram, (addr + 0x16) & 0x7FFFF) + Vdp1Regs->localY;
+   dx = (s16)T1ReadWord(ram, (addr + 0x18) & 0x7FFFF) + Vdp1Regs->localX;
+   dy = (s16)T1ReadWord(ram, (addr + 0x1A) & 0x7FFFF) + Vdp1Regs->localY;
+   /* an upright rectangle A B C D, from its top left corner clockwise */
+   if (ay != by || qy != dy || ax != dx || bx != qx)
+      return 0;
+   return ax <= 0 && ay <= 0 && bx >= cx && qy >= cy;
+}
+
+void VIDSoftShadowRecordCmd(u8 * ram, u32 addr)
+{
+   int k;
+   v1rec_entry *e;
+   const int b = v1rec_back;
+   const u16 ctrl = T1ReadWord(ram, addr & 0x7FFFF);
+   if ((ctrl & 0xF) == 9)
+      VIDSoftShadowNoteClip(b, T1ReadWord(ram, (addr + 0x14) & 0x7FFFF), T1ReadWord(ram, (addr + 0x16) & 0x7FFFF));
+   else if ((ctrl & 0xF) == 4 && v1rec[b] != NULL && v1rec_n[b] > 0 && VIDSoftShadowCovers(ram, addr, b))
+   {
+      /* the list starts again here, with the clipping and local coordinates in force */
+      VIDSoftShadowListReset(b);
+      VIDSoftShadowRecordStart();
+   }
+   e = VIDSoftShadowRecNext();
+   if (e == NULL) return;
+   e->addr = addr & 0x7FFFF;
+   for (k = 0; k < 32; k++)
+      e->cmd[k] = T1ReadByte(ram, (addr + k) & 0x7FFFF);
+}
+
+void VIDSoftShadowNoteErase(void)
+{
+   const int b = v1rec_back ^ 1;   /* the displayed buffer is erased (YglEraseWriteVDP1) */
+   VIDSoftShadowListReset(b);
+   v1erase_pending[b] = 1;
+   memcpy(&v1erase_regs[b], Vdp1Regs, sizeof(Vdp1));
+}
+
+void VIDSoftShadowNoteChange(void)
+{
+   v1rec_back ^= 1;
+   if (g_v1shadow)
+      VIDSoftShadowSync();
+}
+
+/* the entry points of the shadow that drew every command, kept for the callers */
+void VIDSoftShadowDrawStart(void) { VIDSoftShadowRecordStart(); }
+void VIDSoftShadowDraw(int cmd, u8 * ram, Vdp1 * regs) { (void)cmd; VIDSoftShadowRecordCmd(ram, regs->addr); }
+void VIDSoftShadowErase(void) { VIDSoftShadowNoteErase(); }
+void VIDSoftShadowFrameChange(void) { VIDSoftShadowNoteChange(); }
+
+/* type 1 word, 2 long (two words, the first one in the upper half) */
+void VIDSoftShadowRead(u32 type, u32 addr, void * out)
+{
+   u16 hi = 0, lo = 0;
+   VIDSoftShadowCatchUp();
+   v1shadow_idle = 0;
+   VIDSoftVdp1ReadFrameBuffer(1, addr & 0x3FFFE, &hi);
+   if (type == 2)
+   {
+      VIDSoftVdp1ReadFrameBuffer(1, (addr + 2) & 0x3FFFF, &lo);
+      *(u32 *)out = ((u32)hi << 16) | lo;
+   }
+   else if (type == 1)
+      *(u16 *)out = hi;
+   else
+      *(u8 *)out = (u8)((addr & 1) ? hi : hi >> 8);   /* the buffer holds host-order words: a byte from its word */
+}
+
+/* CPU write to the frame buffer: a game can use it as work RAM (OutRun writes a picture there and reads it
+   back later), so the software buffers start with the first write too; the commands drawn before the write
+   go first */
+void VIDSoftShadowCpuWrite(u32 type, u32 addr, u32 val)
+{
+   if (!g_v1shadow)
+      VIDSoftShadowEnable();
+   if (!g_v1shadow)
+      return;
+   v1shadow_idle = 0;
+   VIDSoftShadowCatchUp();
+   VIDSoftVdp1WriteFrameBuffer(type, addr & 0x3FFFF, val);
+}
+
+void VIDSoftShadowWrite(u32 type, u32 addr, u32 val)
+{
+   VIDSoftShadowCpuWrite(type, addr, val);
+}
+
+/* [yabause] A state was loaded: the lists belong to the old machine state. Its frame buffers go into the
+   software copy only while the shadow is on: loading does not turn the shadow on any more (the buffer went
+   through VIDSoftShadowCpuWrite word by word, and every state load turned it on). other: 0 the buffer being
+   drawn, 1 the one on display. */
+void VIDSoftShadowLoadBuffer(int other, const u16 * words)
+{
+   int i;
+   if (!other)
+   {
+      VIDSoftShadowListReset(0);
+      VIDSoftShadowListReset(1);
+      v1erase_pending[0] = v1erase_pending[1] = 0;
+   }
+   if (!g_v1shadow)
+      return;
+   vdp1backframebuffer = vdp1framebuffer[other ? (v1rec_back ^ 1) : v1rec_back];
+   for (i = 0; i < 0x20000; i++)
+      VIDSoftVdp1WriteFrameBuffer(1, (u32)i << 1, words[i]);
+   VIDSoftShadowSync();
+   v1shadow_idle = 0;
 }

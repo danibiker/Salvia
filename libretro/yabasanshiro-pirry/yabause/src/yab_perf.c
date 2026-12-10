@@ -649,9 +649,10 @@ static void prof_dump(u64 wall, u32 fc)
 
    /* SCU DMA, main loop, frames */
    pf_ms(a, c[YP_T_SCUDMA], hz, fc);
-   sprintf(line, "[PROF/FRM] clk=%u.%uMHz probe=%uns scudma=%u/%s loop=%u fskip=%u/%u run",
+   pf_ms(b, c[YP_T_V1RB], hz, fc);
+   sprintf(line, "[PROF/FRM] clk=%u.%uMHz probe=%uns scudma=%u/%s v1rb=%u/%s loop=%u fskip=%u/%u run",
       (unsigned)(hz / 1000000u), (unsigned)((hz / 100000u) % 10), (unsigned)((pf_tick_ps + 500u) / 1000u),
-      (unsigned)pf_fr(c[YP_SCUDMA], fc), a,
+      (unsigned)pf_fr(c[YP_SCUDMA], fc), a, (unsigned)c[YP_V1RB], b,
       (unsigned)pf_fr(c[YP_LOOP], fc), (unsigned)c[YP_FSKIP], (unsigned)fc);
    for (i = 0; i < FH_N; i++)
    {

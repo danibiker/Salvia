@@ -404,6 +404,10 @@ static void FASTCALL HighWramMemoryWriteWord(u32 addr, u16 val)
 
 static void FASTCALL HighWramMemoryWriteLong(u32 addr, u32 val)
 {
+   /* [yabause] the master's cache keeps its copy of the BIOS SCU mask (see SLAVE_BIOS_IMASK_WRITE in
+      sh2_drc/sh2drc_pico.c): a slave write through the cached address does not reach it */
+   if (addr == 0x06000348 && CurrentSH2 == SSH2)
+      return;
    T2WriteLong(HighWram, addr & 0xFFFFF, val);
    if (WramWriteHook) WramWriteHook(addr, 4);
 }
@@ -769,9 +773,14 @@ INLINE int getVramCycle(u32 addr) {
   return 2;
 }
 
+/* [yabause] Wait cycles only for the cache-through area (0x2xxxxxxx). The SH-2 cache is not emulated, and
+   a cacheable access mostly hits the cache on the hardware: charging every one of them as an uncached
+   access starved the interpreter (Windows build). Virtua Fighter computes its polygons on both SH-2s
+   against a frame budget; with the waits the characters were left half computed (vertices in wrong
+   places, flicker) or not drawn at all. The recompiler charges no waits. */
 // gcc 4.9 bug
 #define GET_MEM_CYCLE_W \
-  switch (addr & 0xDFF00000) { \
+  if (!(addr & 0x20000000)) *cycle = 0; else switch (addr & 0xDFF00000) { \
   case 0x00200000: /* Low */ \
     *cycle = 7; \
     break; \
@@ -793,7 +802,7 @@ INLINE int getVramCycle(u32 addr) {
   } \
 
 #define GET_MEM_CYCLE_R \
-  switch (addr & 0xDFF00000) { \
+  if (!(addr & 0x20000000)) *cycle = 0; else switch (addr & 0xDFF00000) { \
   case 0x00000000: /* ROM */ \
   case 0x00100000: /* Backup */ \
     *cycle = 16; \
@@ -1425,39 +1434,168 @@ void FormatBackupRam(void *mem, u32 size)
 
 //////////////////////////////////////////////////////////////////////////////
 
+/* [yabause] Save states in memory. tmpfile() is not usable for retro_serialize: on the Xbox 360 there is
+   no temporary folder, and the Windows CRT creates it in the root of the drive (needs administrator
+   rights). The state code writes and reads the state through ywrite/yread and the ys_* functions; while
+   g_yab_memfile is set they work on ys_mem instead of a file.
+   ys_mem.mode: 0 read from an external buffer, 1 write into a growing buffer (malloc), 2 write into an
+   external buffer of fixed capacity (an overflow sets err), 3 only count the size. */
+typedef struct {
+   u8 *data;
+   size_t size, cap, pos;
+   int mode, err;
+} YabMemStream;
+
+static YabMemStream ys_mem;
+FILE *g_yab_memfile = NULL;
+
+#define YS_IS_MEM(f) ((f) != NULL && (f) == g_yab_memfile)
+
+static void ys_open(int mode, void *data, size_t size, size_t cap)
+{
+   ys_mem.data = (u8 *)data;
+   ys_mem.size = size;
+   ys_mem.cap = cap;
+   ys_mem.pos = 0;
+   ys_mem.mode = mode;
+   ys_mem.err = 0;
+   g_yab_memfile = (FILE *)&ys_mem;
+}
+
+static void ys_close(void)
+{
+   g_yab_memfile = NULL;
+}
+
+size_t ys_fwrite(const void *ptr, size_t size, size_t nmemb, FILE *stream)
+{
+   size_t bytes, end;
+   if (!YS_IS_MEM(stream))
+      return fwrite(ptr, size, nmemb, stream);
+   if (ys_mem.mode == 0 || size == 0 || nmemb == 0)
+      return 0;
+   bytes = size * nmemb;
+   end = ys_mem.pos + bytes;
+   if (ys_mem.mode == 1 && end > ys_mem.cap)
+   {
+      size_t ncap = ys_mem.cap ? ys_mem.cap : 0x100000;
+      u8 *n;
+      while (ncap < end)
+         ncap *= 2;
+      if ((n = (u8 *)realloc(ys_mem.data, ncap)) == NULL)
+      {
+         ys_mem.err = 1;
+         return 0;
+      }
+      ys_mem.data = n;
+      ys_mem.cap = ncap;
+   }
+   if (ys_mem.mode == 2 && end > ys_mem.cap)
+   {
+      ys_mem.err = 1;
+      return 0;
+   }
+   if (ys_mem.mode != 3)
+   {
+      if (ys_mem.pos > ys_mem.size)   /* written after a seek past the end: the gap is zero */
+         memset(ys_mem.data + ys_mem.size, 0, ys_mem.pos - ys_mem.size);
+      memcpy(ys_mem.data + ys_mem.pos, ptr, bytes);
+   }
+   ys_mem.pos = end;
+   if (end > ys_mem.size)
+      ys_mem.size = end;
+   return nmemb;
+}
+
+size_t ys_fread(void *ptr, size_t size, size_t nmemb, FILE *stream)
+{
+   size_t avail, n;
+   if (!YS_IS_MEM(stream))
+      return fread(ptr, size, nmemb, stream);
+   if (ys_mem.mode != 0 || size == 0 || ys_mem.pos >= ys_mem.size)
+      return 0;
+   avail = ys_mem.size - ys_mem.pos;
+   n = avail / size;
+   if (n > nmemb)
+      n = nmemb;
+   memcpy(ptr, ys_mem.data + ys_mem.pos, n * size);
+   ys_mem.pos += n * size;
+   return n;
+}
+
+int ys_fseek(FILE *stream, long offset, int whence)
+{
+   long base;
+   if (!YS_IS_MEM(stream))
+      return fseek(stream, offset, whence);
+   if (whence == SEEK_SET) base = 0;
+   else if (whence == SEEK_CUR) base = (long)ys_mem.pos;
+   else base = (long)ys_mem.size;
+   if (base + offset < 0)
+      return -1;
+   ys_mem.pos = (size_t)(base + offset);
+   return 0;
+}
+
+long ys_ftell(FILE *stream)
+{
+   if (!YS_IS_MEM(stream))
+      return ftell(stream);
+   return (long)ys_mem.pos;
+}
+
+int ys_fputc(int c, FILE *stream)
+{
+   u8 ch = (u8)c;
+   if (!YS_IS_MEM(stream))
+      return fputc(c, stream);
+   return ys_fwrite(&ch, 1, 1, stream) == 1 ? (int)ch : EOF;
+}
+
+/* A state in a buffer allocated here (the caller frees it); with buffer == NULL only the size. */
 int YabSaveStateBuffer(void ** buffer, size_t * size)
 {
-   FILE * fp;
    int status;
-   size_t num_read = 0;
 
    if (buffer != NULL) *buffer = NULL;
    *size = 0;
 
-   fp = tmpfile();
-
+   ys_open(buffer != NULL ? 1 : 3, NULL, 0, 0);
    ScspLockThread();
-   status = YabSaveStateStream(fp);
+   status = YabSaveStateStream(g_yab_memfile);
    ScspUnLockThread();
+   ys_close();
 
+   if (status == 0 && ys_mem.err)
+      status = -1;
    if (status != 0)
    {
-      fclose(fp);
+      free(ys_mem.data);
       return status;
    }
-
-   fseek(fp, 0, SEEK_END);
-   *size = ftell(fp);
-   fseek(fp, 0, SEEK_SET);
-
+   *size = ys_mem.size;
    if (buffer != NULL)
-   {
-      *buffer = malloc(*size);
-      num_read = fread(*buffer, 1, *size, fp);
-   }
-
-   fclose(fp);
+      *buffer = ys_mem.data;
    return 0;
+}
+
+/* A state written straight into the caller's buffer of cap bytes (retro_serialize); -1 if it does not fit. */
+int YabSaveStateToBuffer(void * buffer, size_t cap, size_t * size)
+{
+   int status;
+
+   *size = 0;
+   ys_open(2, buffer, 0, cap);
+   ScspLockThread();
+   status = YabSaveStateStream(g_yab_memfile);
+   ScspUnLockThread();
+   ys_close();
+
+   if (status == 0 && ys_mem.err)
+      status = -1;
+   if (status == 0)
+      *size = ys_mem.size;
+   return status;
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -1515,13 +1653,13 @@ int YabSaveStateStream(FILE *fp)
    check.size = 0;
 
    // Write signature
-   fprintf(fp, "YSS");
+   ys_fwrite("YSS", 1, 3, fp);
 
    // Write endianness byte
 #ifdef WORDS_BIGENDIAN
-   fputc(0x00, fp);
+   ys_fputc(0x00, fp);
 #else
-   fputc(0x01, fp);
+   ys_fputc(0x01, fp);
 #endif
 
    // Write version(fix me)
@@ -1569,15 +1707,14 @@ int YabSaveStateStream(FILE *fp)
    ywrite(&check, (void *)&yabsys.CurSH2FreqType, sizeof(int), 1, fp);
    ywrite(&check, (void *)&yabsys.IsPal, sizeof(int), 1, fp);
 
-   VIDCore->GetGlSize(&outputwidth, &outputheight);
-
-   totalsize=outputwidth * outputheight * sizeof(u32);
-
-   if ((buf = (u8 *)malloc(totalsize)) == NULL)
-   {
-      return -2;
-   }
-
+   /* [yabause] no screenshot in the state (0 x 0): nothing reads it back here, and its size followed
+      the output resolution, so the size of the state changed with it (retro_serialize_size has to be
+      fixed for the whole game). The loader reads a 0 x 0 picture. */
+   outputwidth = 0;
+   outputheight = 0;
+   totalsize = 0;
+   buf = NULL;
+
    //YuiSwapBuffers();
    #ifdef USE_OPENGL
    glPixelZoom(1,1);
@@ -1591,18 +1728,18 @@ int YabSaveStateStream(FILE *fp)
    ywrite(&check, (void *)&outputwidth, sizeof(outputwidth), 1, fp);
    ywrite(&check, (void *)&outputheight, sizeof(outputheight), 1, fp);
 
-   ywrite(&check, (void *)buf, totalsize, 1, fp);
+   if (totalsize > 0) ywrite(&check, (void *)buf, totalsize, 1, fp);
 
-   movieposition=ftell(fp);
+   movieposition=ys_ftell(fp);
    //write the movie to the end of the savestate
    SaveMovieInState(fp, check);
 
    i += StateFinishHeader(fp, offset);
 
    // Go back and update size
-   fseek(fp, 8, SEEK_SET);
+   ys_fseek(fp, 8, SEEK_SET);
    ywrite(&check, (void *)&i, sizeof(i), 1, fp);
-   fseek(fp, 16, SEEK_SET);
+   ys_fseek(fp, 16, SEEK_SET);
    ywrite(&check, (void *)&movieposition, sizeof(movieposition), 1, fp);
 
    free(buf);
@@ -1613,21 +1750,33 @@ int YabSaveStateStream(FILE *fp)
 
 //////////////////////////////////////////////////////////////////////////////
 
+/* The state is read in place. The buffer may be longer than the state (retro_serialize pads it to the
+   fixed size of retro_serialize_size): the length comes from the header (size of the data after it). */
 int YabLoadStateBuffer(const void * buffer, size_t size)
 {
-   FILE * fp;
    int status;
+   size_t len = size;
+   const u8 *b = (const u8 *)buffer;
 
-   fp = tmpfile();
-   fwrite(buffer, 1, size, fp);
+   if (b == NULL || size < 0x14 || memcmp(b, "YSS", 3) != 0)
+      return -2;
+   {
+      int hv, ds;
+      memcpy(&hv, b + 4, sizeof(int));
+      memcpy(&ds, b + 8, sizeof(int));
+      if ((hv == 1 || hv == 2) && ds > 0)
+      {
+         size_t full = (size_t)ds + (hv == 2 ? 0x14 : 0xC);
+         if (full <= size)
+            len = full;
+      }
+   }
 
-   fseek(fp, 0, SEEK_SET);
-
+   ys_open(0, (void *)b, len, len);
    ScspLockThread();
-   status = YabLoadStateStream(fp);
+   status = YabLoadStateStream(g_yab_memfile);
    ScspUnLockThread();
-
-   fclose(fp);
+   ys_close();
 
    return status;
 }
@@ -1704,7 +1853,7 @@ int YabLoadStateStream(FILE *fp)
       case 2:
          /* version 2 adds video recording */
          yread(&check, (void *)&framecounter, 4, 1, fp);
-		 movieposition=ftell(fp);
+		 movieposition=ys_ftell(fp);
 		 yread(&check, (void *)&movieposition, 4, 1, fp);
          headersize = 0x14;
          break;
@@ -1728,13 +1877,13 @@ int YabLoadStateStream(FILE *fp)
    }
 
    // Make sure size variable matches actual size minus header
-   fseek(fp, 0, SEEK_END);
+   ys_fseek(fp, 0, SEEK_END);
 
-   if (size != (ftell(fp) - headersize))
+   if (size != (ys_ftell(fp) - headersize))
    {
       return -2;
    }
-   fseek(fp, headersize, SEEK_SET);
+   ys_fseek(fp, headersize, SEEK_SET);
 
    // Verify version here
  
@@ -1809,7 +1958,7 @@ int YabLoadStateStream(FILE *fp)
    }
    // Other data
    //yread(&check, (void *)BupRam, 0x10000, 1, fp);
-   fseek(fp, 0x10000, SEEK_CUR ); // skip this data
+   ys_fseek(fp, 0x10000, SEEK_CUR ); // skip this data
    yread(&check, (void *)HighWram, 0x100000, 1, fp);
    yread(&check, (void *)LowWram, 0x100000, 1, fp);
 
@@ -1832,12 +1981,13 @@ int YabLoadStateStream(FILE *fp)
 
    totalsize=outputwidth * outputheight * sizeof(u32);
 
-   if ((buf = (u8 *)malloc(totalsize)) == NULL)
+   buf = NULL;   /* [yabause] 0 x 0 in the states written by this core */
+   if (totalsize > 0)
    {
-      return -2;
+      if ((buf = (u8 *)malloc(totalsize)) == NULL)
+         return -2;
+      yread(&check, (void *)buf, totalsize, 1, fp);
    }
-
-   yread(&check, (void *)buf, totalsize, 1, fp);
 
    //YuiSwapBuffers();
 
@@ -1856,7 +2006,7 @@ int YabLoadStateStream(FILE *fp)
    //YuiSwapBuffers();
    free(buf);
 
-   fseek(fp, movieposition, SEEK_SET);
+   ys_fseek(fp, movieposition, SEEK_SET);
    MovieReadState(fp);
    }
 

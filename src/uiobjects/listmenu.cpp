@@ -616,6 +616,7 @@ void ListMenu::mapFileToList(const ConfigEmu &emu) {
 
 	uint32_t time = SDL_GetTicks();
 	if (db.open(filepath)) {
+		updateDbFilters();
 		db.loadGamesFiltered(system, gamesDbFilter, listGames);
 		LOG_DEBUG("%d sqlite db loaded %d(ms)", listGames.size(), SDL_GetTicks() - time);
 		time = SDL_GetTicks();

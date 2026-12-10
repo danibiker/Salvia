@@ -298,6 +298,24 @@ extern "C" u16 FASTCALL Vdp1FrameBufferReadWord(u32 addr) {
 
 //////////////////////////////////////////////////////////////////////////////
 
+/* [yabause] n consecutive words of the frame buffer for an SCU DMA (scu.c), one lock for the whole block
+   instead of the memory handlers and a lock per word */
+extern "C" void Vdp1FrameBufferReadWords(u32 addr, u16 * out, u32 n) {
+   u32 i;
+   if (VIDCore->Vdp1ReadFrameBuffer) {
+     const int lock = YabIsRenderThread();
+     if (lock) VdpLockVram();
+     for (i = 0; i < n; i++)
+       VIDCore->Vdp1ReadFrameBuffer(1, (addr + 2 * i) & 0x3FFFF, &out[i]);
+     if (lock) VdpUnLockVram();
+     return;
+   }
+   for (i = 0; i < n; i++)
+     out[i] = T1ReadWord(Vdp1FrameBuffer[Vdp1External.current_frame], (addr + 2 * i) & 0x3FFFF);
+}
+
+//////////////////////////////////////////////////////////////////////////////
+
 extern "C" u32 FASTCALL Vdp1FrameBufferReadLong(u32 addr) {
    addr &= 0x3FFFF;
    if (VIDCore->Vdp1ReadFrameBuffer ){
@@ -310,6 +328,16 @@ extern "C" u32 FASTCALL Vdp1FrameBufferReadLong(u32 addr) {
    }
    return T1ReadLong(Vdp1FrameBuffer[Vdp1External.current_frame], addr);
 }
+
+/* [yabause] The CPU copy of the draw buffer (every CPU write lands there), for the words a renderer cannot
+   read back from its own picture (ygles.c: rows and columns past the drawn area). type 1 word, 2 long. */
+extern "C" u32 Vdp1FrameBufferCpuRead(u32 type, u32 addr) {
+   addr &= 0x3FFFF;
+   if (type == 2)
+      return T1ReadLong(Vdp1FrameBuffer[Vdp1External.current_frame], addr);
+   return T1ReadWord(Vdp1FrameBuffer[Vdp1External.current_frame], addr);
+}
+
 
 //////////////////////////////////////////////////////////////////////////////
 
@@ -324,6 +352,7 @@ extern "C" void FASTCALL Vdp1FrameBufferWriteByte(u32 addr, u8 val) {
    }
 
    T1WriteByte(Vdp1FrameBuffer[Vdp1External.current_frame], addr, val);
+   VIDSoftShadowCpuWrite(0, addr, val);   /* [yabause] VDP1 shadow (vidsoft.c) */
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -339,6 +368,7 @@ extern "C" void FASTCALL Vdp1FrameBufferWriteWord(u32 addr, u16 val) {
    }
 
    T1WriteWord(Vdp1FrameBuffer[Vdp1External.current_frame], addr, val);
+   VIDSoftShadowCpuWrite(1, addr, val);   /* [yabause] VDP1 shadow (vidsoft.c) */
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -354,6 +384,7 @@ extern "C" void FASTCALL Vdp1FrameBufferWriteLong(u32 addr, u32 val) {
    }
 
    T1WriteLong(Vdp1FrameBuffer[Vdp1External.current_frame], addr, val);
+   VIDSoftShadowCpuWrite(2, addr, val);   /* [yabause] VDP1 shadow (vidsoft.c) */
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -476,6 +507,7 @@ unsigned int g_v1_drawn = 0;
 
 
 extern "C" void Vdp1Reset(void) {
+  VIDSoftShadowReset();   /* [yabause] the VDP1 shadow lists start again */
   /* Flush the VDP1 texture-cache stamps so that no cache entry is considered
      clean after a reset or savestate load. */
   Vdp1TexStampFlush();
@@ -797,6 +829,8 @@ extern "C" void Vdp1DrawCommands(u8 * ram, Vdp1 * regs, u8* back_framebuffer)
             Vdp1External.status = VDP1_STATUS_IDLE;
             return;
          }
+         /* [yabause] VDP1 shadow frame buffer of the GPU renderer (VIDSoftShadow*, vidsoft.c) */
+         VIDSoftShadowRecordCmd(ram, regs->addr);   /* recorded; drawn in software only when the CPU reads */
       }
 
 	  /* An own-command error (BATSUGUN) aborts in the default branch of the command loop above. */
@@ -1010,6 +1044,7 @@ extern "C" void Vdp1Draw(void)
    }
 
    Vdp1External.status = VDP1_STATUS_RUNNING;
+   VIDSoftShadowRecordStart();   /* [yabause] VDP1 shadow: the clipping and local coordinates of this draw */
    VIDCore->Vdp1DrawStart();
 
    //printf("COPR = %d at %d\n", Vdp1Regs->COPR, __LINE__);
@@ -1051,14 +1086,14 @@ extern "C" void FASTCALL Vdp1ReadCommand(vdp1cmd_struct *cmd, u32 addr, u8* ram)
    cmd->CMDCOLR = T1ReadWord(ram, addr + 0x6);
    cmd->CMDSRCA = T1ReadWord(ram, addr + 0x8);
    cmd->CMDSIZE = T1ReadWord(ram, addr + 0xA);
-   cmd->CMDXA = T1ReadWord(ram, addr + 0xC);
-   cmd->CMDYA = T1ReadWord(ram, addr + 0xE);
-   cmd->CMDXB = T1ReadWord(ram, addr + 0x10);
-   cmd->CMDYB = T1ReadWord(ram, addr + 0x12);
-   cmd->CMDXC = T1ReadWord(ram, addr + 0x14);
-   cmd->CMDYC = T1ReadWord(ram, addr + 0x16);
-   cmd->CMDXD = T1ReadWord(ram, addr + 0x18);
-   cmd->CMDYD = T1ReadWord(ram, addr + 0x1A);
+   cmd->CMDXA = VDP1_COORD13(T1ReadWord(ram, addr + 0xC));
+   cmd->CMDYA = VDP1_COORD13(T1ReadWord(ram, addr + 0xE));
+   cmd->CMDXB = VDP1_COORD13(T1ReadWord(ram, addr + 0x10));
+   cmd->CMDYB = VDP1_COORD13(T1ReadWord(ram, addr + 0x12));
+   cmd->CMDXC = VDP1_COORD13(T1ReadWord(ram, addr + 0x14));
+   cmd->CMDYC = VDP1_COORD13(T1ReadWord(ram, addr + 0x16));
+   cmd->CMDXD = VDP1_COORD13(T1ReadWord(ram, addr + 0x18));
+   cmd->CMDYD = VDP1_COORD13(T1ReadWord(ram, addr + 0x1A));
    cmd->CMDGRDA = T1ReadWord(ram, addr + 0x1C);
 }
 
@@ -1070,10 +1105,10 @@ extern "C" int Vdp1SaveState(FILE *fp)
    IOCheck_struct check = { 0, 0 };
 #ifdef IMPROVED_SAVESTATES
    int i = 0;
-   u16 back_framebuffer[0x20000] = { 0 };
+   static u16 back_framebuffer[0x20000];   /* [yabause] static: 256 KB do not fit in every stack (Xbox 360 threads) */
 #endif
 
-   offset = StateWriteHeader(fp, "VDP1", 1);
+   offset = StateWriteHeader(fp, "VDP1", 2);
 
    // Write registers
    ywrite(&check, (void *)Vdp1Regs, sizeof(Vdp1), 1, fp);
@@ -1096,6 +1131,11 @@ extern "C" int Vdp1SaveState(FILE *fp)
    VIDCore->Vdp1WriteFrameBuffer = Vdp1WriteFrameBuffer;
 
    ywrite(&check, (void *)back_framebuffer, 0x40000, 1, fp);
+   /* [yabause] version 2: the other frame buffer too. Games keep data in the rows below the screen of
+      both buffers (Night Warriors: its palettes), and a state only had the one being drawn. */
+   for (i = 0; i < 0x20000; i++)
+      back_framebuffer[i] = T1ReadWord(Vdp1FrameBuffer[Vdp1External.current_frame ^ 1], i << 1);
+   ywrite(&check, (void *)back_framebuffer, 0x40000, 1, fp);
 #endif
    return StateFinishHeader(fp, offset);
 }
@@ -1107,7 +1147,7 @@ extern "C" int Vdp1LoadState(FILE *fp, UNUSED int version, int size)
    IOCheck_struct check = { 0, 0 };
 #ifdef IMPROVED_SAVESTATES
    int i = 0;
-   u16 back_framebuffer[0x20000] = { 0 };
+   static u16 back_framebuffer[0x20000];   /* [yabause] static: 256 KB do not fit in every stack (Xbox 360 threads) */
 #endif
 
    // Read registers
@@ -1130,7 +1170,16 @@ extern "C" int Vdp1LoadState(FILE *fp, UNUSED int version, int size)
    yread(&check, (void *)back_framebuffer, 0x40000, 1, fp);
 
    for (i = 0; i < 0x20000; i++)
-      Vdp1FrameBufferWriteWord(i<<1, back_framebuffer[i]);
+      T1WriteWord(Vdp1FrameBuffer[Vdp1External.current_frame], i << 1, back_framebuffer[i]);
+   VIDSoftShadowLoadBuffer(0, back_framebuffer);   /* [yabause] VDP1 shadow (vidsoft.c): loading does not turn it on */
+
+   if (version >= 2)   /* [yabause] the other frame buffer */
+   {
+      yread(&check, (void *)back_framebuffer, 0x40000, 1, fp);
+      for (i = 0; i < 0x20000; i++)
+         T1WriteWord(Vdp1FrameBuffer[Vdp1External.current_frame ^ 1], i << 1, back_framebuffer[i]);
+      VIDSoftShadowLoadBuffer(1, back_framebuffer);
+   }
 
    VIDCore->Vdp1ReadFrameBuffer = Vdp1ReadFrameBuffer;
    VIDCore->Vdp1WriteFrameBuffer = Vdp1WriteFrameBuffer;

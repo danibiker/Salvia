@@ -149,35 +149,46 @@ extern "C" {
     unsigned int done;
   } IOCheck_struct;
 
+  /* [yabause] Save states in memory (retro_serialize/retro_unserialize): while a state is written to or
+     read from a memory buffer, g_yab_memfile is the FILE * that stands for it; it is never a real FILE
+     and every access of the state code to the stream goes through these functions, which use stdio for
+     any other stream (memory.c). */
+  extern FILE *g_yab_memfile;
+  size_t ys_fwrite(const void *ptr, size_t size, size_t nmemb, FILE *stream);
+  size_t ys_fread(void *ptr, size_t size, size_t nmemb, FILE *stream);
+  int ys_fseek(FILE *stream, long offset, int whence);
+  long ys_ftell(FILE *stream);
+  int ys_fputc(int c, FILE *stream);
+
   static INLINE void ywrite(IOCheck_struct * check, void * ptr, size_t size, size_t nmemb, FILE * stream) {
-    check->done += (unsigned int)fwrite(ptr, size, nmemb, stream);
+    check->done += (unsigned int)ys_fwrite(ptr, size, nmemb, stream);
     check->size += (unsigned int)nmemb;
   }
 
   static INLINE void yread(IOCheck_struct * check, void * ptr, size_t size, size_t nmemb, FILE * stream) {
-    check->done += (unsigned int)fread(ptr, size, nmemb, stream);
+    check->done += (unsigned int)ys_fread(ptr, size, nmemb, stream);
     check->size += (unsigned int)nmemb;
   }
 
   static INLINE int StateWriteHeader(FILE *fp, const char *name, int version) {
     IOCheck_struct check = { 0, 0 };
-    fprintf(fp, "%s", name);
+    ys_fwrite(name, 1, strlen(name), fp);
     check.done = 0;
     check.size = 0;
     ywrite(&check, (void *)&version, sizeof(version), 1, fp);
     ywrite(&check, (void *)&version, sizeof(version), 1, fp); // place holder for size
-    return (check.done == check.size) ? ftell(fp) : -1;
+    return (check.done == check.size) ? ys_ftell(fp) : -1;
   }
 
   static INLINE int StateFinishHeader(FILE *fp, int offset) {
     IOCheck_struct check = { 0, 0 };
     int size = 0;
-    size = ftell(fp) - offset;
-    fseek(fp, offset - 4, SEEK_SET);
+    size = ys_ftell(fp) - offset;
+    ys_fseek(fp, offset - 4, SEEK_SET);
     check.done = 0;
     check.size = 0;
     ywrite(&check, (void *)&size, sizeof(size), 1, fp); // write true size
-    fseek(fp, 0, SEEK_END);
+    ys_fseek(fp, 0, SEEK_END);
     return (check.done == check.size) ? (size + 12) : -1;
   }
 
@@ -185,16 +196,16 @@ extern "C" {
     char id[4];
     size_t ret;
 
-    if ((ret = fread((void *)id, 1, 4, fp)) != 4)
+    if ((ret = ys_fread((void *)id, 1, 4, fp)) != 4)
       return -1;
 
     if (strncmp(name, id, 4) != 0)
       return -2;
 
-    if ((ret = fread((void *)version, 4, 1, fp)) != 1)
+    if ((ret = ys_fread((void *)version, 4, 1, fp)) != 1)
       return -1;
 
-    if (fread((void *)size, 4, 1, fp) != 1)
+    if (ys_fread((void *)size, 4, 1, fp) != 1)
       return -1;
 
     return 0;

@@ -455,6 +455,8 @@ typedef struct
       in save states (transient runtime state). */
    u32 frtIcMergedEdges;
    u8 frtIcIntOwed;
+   /* [yabause] FTCSR flags read as 1 since the last FTCSR write: only those can be cleared by writing 0 */
+   u8 frtFtcsrRead;
    void * ext;
 
 } SH2_struct;

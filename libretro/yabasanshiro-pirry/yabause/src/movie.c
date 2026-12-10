@@ -383,13 +383,13 @@ void SaveMovieInState(FILE* fp, IOCheck_struct check) {
 
 	struct MovieBufferStruct tempbuffer;
 
-	fseek(fp, 0, SEEK_END);
+	ys_fseek(fp, 0, SEEK_END);
 
 	if(Movie.Status == Recording || Movie.Status == Playback) {
 		tempbuffer=ReadMovieIntoABuffer(Movie.fp);
 
-		fwrite(&tempbuffer.size, 4, 1, fp);
-		fwrite(tempbuffer.data, tempbuffer.size, 1, fp);
+		ys_fwrite(&tempbuffer.size, 4, 1, fp);
+		ys_fwrite(tempbuffer.data, tempbuffer.size, 1, fp);
 	}
 }
 
@@ -411,7 +411,7 @@ void ReadMovieInState(FILE* fp) {
 	//overwrite the main movie on disk if we are recording or read+write playback
 	if(Movie.Status == Recording || (Movie.Status == Playback && Movie.ReadOnly == 0)) {
 
-		fpos=ftell(fp);//where we are in the savestate
+		fpos=ys_ftell(fp);//where we are in the savestate
 
       if (fpos < 0)
       {
@@ -419,13 +419,13 @@ void ReadMovieInState(FILE* fp) {
          return;
       }
 
-      num_read = fread(&tempbuffer.size, 4, 1, fp);//size
+      num_read = ys_fread(&tempbuffer.size, 4, 1, fp);//size
 		if ((tempbuffer.data = (char *)malloc(tempbuffer.size)) == NULL)
 		{
 			return;
 		}
-      num_read = fread(tempbuffer.data, 1, tempbuffer.size, fp);//movie
-		fseek(fp, fpos, SEEK_SET);//reset savestate position
+      num_read = ys_fread(tempbuffer.data, 1, tempbuffer.size, fp);//movie
+		ys_fseek(fp, fpos, SEEK_SET);//reset savestate position
 
 		rewind(Movie.fp);
 		fwrite(tempbuffer.data, 1, tempbuffer.size, Movie.fp);

@@ -104,6 +104,20 @@ extern "C" {
 extern volatile int g_v1dump_arm;   /* libretro.c sets it on L3+R3 */
 extern int g_v1dump_on;             /* a dumped frame is being drawn */
 void yab_v1dump(const char *fmt, ...);
+/* [yabause] CRAM write log (vdp2.cpp), armed with the dump by L3+R3: runs of consecutive colour RAM writes
+   by one writer during 4 frames, in yabdump_cramw.txt. g_cram_src: 0 CPU, 1-3 SCU DMA level 0-2,
+   4-6 SCU DMA level 0-2 (immediate DoDMA), 7 DSP DMA; g_cram_src_mode: ReadAdd << 8 | WriteAdd,
+   + 0x10000 indirect. */
+extern int g_cramlog_left;
+extern int g_cram_src;
+extern unsigned int g_cram_src_ra, g_cram_src_mode;
+void yab_cramlog_mark(const char *what);
+const char *yab_v1dump_dir(void);
+#define YAB_CRAMSRC(s, ra, m) do { g_cram_src = (s); g_cram_src_ra = (unsigned int)(ra); g_cram_src_mode = (unsigned int)(m); } while (0)
+#define YAB_CRAMSRC_END() do { g_cram_src = 0; } while (0)
+#else
+#define YAB_CRAMSRC(s, ra, m) do { } while (0)
+#define YAB_CRAMSRC_END() do { } while (0)
 #endif
 
 /* counters and time accumulators (fast ticks), index = YP_* */
@@ -162,6 +176,8 @@ enum {
    /* main loop and frames */
    YP_LOOP,           /* iterations of the YabauseEmulate loop           */
    YP_FSKIP,          /* frames skipped by the frameskip                 */
+   YP_V1RB,           /* GPU read backs of the VDP1 frame buffer (ygles.c) */
+   YP_T_V1RB,         /* time in them (blit, glReadPixels, map)          */
    /* SH2 memory accesses through the recompiler's helpers (both CPUs; YAB_PERF_MEMCNT) */
    YP_MRD8, YP_MRD16, YP_MRD32, YP_MWR8, YP_MWR16, YP_MWR32,
    YP_COUNT

@@ -229,6 +229,156 @@ extern "C" void Vdp2DrainPendingVIN(void) { Vdp2JoinPendingVIN(); }
 
 extern "C" { int g_perline_requested = 0; }   /* [yabause] C linkage: libretro.c sets it (yabasanshiro_perline) */
 
+#if YAB_V1DUMP
+/* [yabause] CRAM write log (yab_prof.h): runs of consecutive colour RAM writes by one writer
+   (same size, same source mode, next address), with up to 16 words of data and whether all words are equal. */
+extern "C" {
+int g_cramlog_left = 0;
+int g_cram_src = 0;
+unsigned int g_cram_src_ra = 0, g_cram_src_mode = 0;
+}
+static FILE *cramlog_f = NULL;
+static u32 cramlog_end = 0;
+static struct {
+   int on, src, size, uni;
+   u32 ra, mode, a0, next, n, nw, frame, line;
+   u16 v[16];
+   u16 ub_a[32], ub_v[32], bfirst;
+   int buni;
+   u32 ub_n;
+} crun;
+
+static void cramlog_flush(void)
+{
+   static const char *const nm[] = { "CPU-M", "DMA0", "DMA1", "DMA2", "DoDMA0", "DoDMA1", "DoDMA2", "DSP", "CPU-S" };
+   u32 i;
+   if (!crun.on || cramlog_f == NULL)
+      return;
+   fprintf(cramlog_f, "f%u l%u %-6s ra=%08X mode=%05X w%d %03X-%03X n=%u%s:", (unsigned)crun.frame, (unsigned)crun.line,
+           nm[crun.src], (unsigned)crun.ra, (unsigned)crun.mode, crun.size, (unsigned)crun.a0,
+           (unsigned)((crun.next - 1) & 0xFFF), (unsigned)crun.n, crun.uni ? " UNIFORM" : "");
+   for (i = 0; i < crun.nw && i < 16; i++)
+      fprintf(cramlog_f, " %04X", crun.v[i]);
+   if (crun.ub_n)
+   {
+      fprintf(cramlog_f, " | non-zero uniform 16-word blocks %u (index=value):", (unsigned)crun.ub_n);
+      for (i = 0; i < crun.ub_n && i < 32; i++)
+         fprintf(cramlog_f, " %03X=%04X", crun.ub_a[i], crun.ub_v[i]);
+   }
+   fprintf(cramlog_f, "\n");
+   crun.on = 0;
+}
+
+static int cramlog_open(void)
+{
+   const char *dir;
+   char path[160];
+   if (cramlog_f != NULL)
+      return 1;
+   if ((dir = yab_v1dump_dir()) == NULL)
+      return 0;
+   sprintf(path, "%syabdump_cramw.txt", dir);
+   if ((cramlog_f = fopen(path, "a")) == NULL)
+      return 0;
+   cramlog_end = yabsys.frame_count + 4;
+   crun.on = 0;
+   fprintf(cramlog_f, "# CRAM writes from frame %u to %u: RAMCTL=%04X CRAOFA=%04X CRAOFB=%04X SPCTL=%04X (colour mode %d)\n"
+           "# frame line writer source-address mode(ReadAdd<<8|WriteAdd,+10000 indirect) width first-last count [UNIFORM]: words\n",
+           (unsigned)yabsys.frame_count, (unsigned)cramlog_end, Vdp2Regs->RAMCTL, Vdp2Regs->CRAOFA, Vdp2Regs->CRAOFB,
+           Vdp2Regs->SPCTL, Vdp2Internal.ColorMode);
+   return 1;
+}
+
+static void cramlog_close(void)
+{
+   cramlog_flush();
+   if (cramlog_f)
+   {
+      fprintf(cramlog_f, "# end\n");
+      fclose(cramlog_f);
+   }
+   cramlog_f = NULL;
+   g_cramlog_left = 0;
+}
+
+extern "C" void yab_cramlog_mark(const char *what)
+{
+   if (!g_cramlog_left || !cramlog_open())
+      return;
+   cramlog_flush();
+   if (yabsys.frame_count >= cramlog_end)
+   {
+      cramlog_close();
+      return;
+   }
+   fprintf(cramlog_f, "# f%u l%u %s\n", (unsigned)yabsys.frame_count, (unsigned)yabsys.LineCount, what);
+}
+
+static void cramlog_w(u32 addr, u32 val, int size)
+{
+   int src = g_cram_src;
+   if (!cramlog_open())
+   {
+      g_cramlog_left = 0;
+      return;
+   }
+   if (yabsys.frame_count >= cramlog_end)
+   {
+      cramlog_close();
+      return;
+   }
+   if (src == 0 && CurrentSH2 == SSH2)
+      src = 8;
+   if (!crun.on || crun.src != src || crun.size != size || crun.mode != (src ? g_cram_src_mode : 0) || addr != crun.next)
+   {
+      cramlog_flush();
+      crun.on = 1;
+      crun.src = src;
+      crun.size = size;
+      crun.ra = src ? g_cram_src_ra : (CurrentSH2 ? CurrentSH2->regs.PC : 0);
+      crun.mode = src ? g_cram_src_mode : 0;
+      crun.a0 = addr;
+      crun.next = addr;
+      crun.n = 0;
+      crun.nw = 0;
+      crun.uni = 1;
+      crun.buni = 0;
+      crun.ub_n = 0;
+      crun.frame = yabsys.frame_count;
+      crun.line = yabsys.LineCount;
+   }
+   {
+      u16 w[2];
+      int k, nwd = 1;
+      if (size == 4) { w[0] = (u16)(val >> 16); w[1] = (u16)val; nwd = 2; }
+      else if (size == 2) w[0] = (u16)val;
+      else w[0] = (u16)(val & 0xFF);
+      for (k = 0; k < nwd; k++)
+      {
+         if (crun.nw > 0 && w[k] != crun.v[0]) crun.uni = 0;
+         if (crun.nw < 16) crun.v[crun.nw] = w[k];
+         if (size > 1)
+         {
+            const u32 wa = (addr + 2 * k) & 0xFFF;
+            if ((wa & 0x1F) == 0) { crun.bfirst = w[k]; crun.buni = 1; }
+            else if (w[k] != crun.bfirst) crun.buni = 0;
+            if ((wa & 0x1F) == 0x1E && crun.buni && crun.bfirst != 0)
+            {
+               if (crun.ub_n < 32) { crun.ub_a[crun.ub_n] = (u16)((wa >> 1) & ~0xFu); crun.ub_v[crun.ub_n] = crun.bfirst; }
+               crun.ub_n++;
+            }
+         }
+         crun.nw++;
+      }
+   }
+   crun.n++;
+   crun.next = addr + size;
+}
+#define CRAMLOG_W(a, v, s) do { if (g_cramlog_left) cramlog_w((a), (v), (s)); } while (0)
+#else
+#define CRAMLOG_W(a, v, s) do { } while (0)
+#endif
+
 // Render dispatch / retire join (from 1.20.37): keeps the emulation thread from overwriting
 // Vdp1External flags for the next field while the render thread is still drawing the current one
 // (mixed frames).
@@ -522,6 +672,7 @@ u32 FASTCALL Vdp2ColorRamReadLong(u32 addr) {
 
 void FASTCALL Vdp2ColorRamWriteByte(u32 addr, u8 val) {
    addr &= 0xFFF;
+   CRAMLOG_W(addr, val, 1);
    //LOG("[VDP2] Update Coloram Byte %08X:%02X", addr, val);
    /* The renderer reads its own color texture, so report the change (word address); in color mode 0
       also the mirror. */
@@ -538,6 +689,7 @@ void FASTCALL Vdp2ColorRamWriteByte(u32 addr, u8 val) {
 
 void FASTCALL Vdp2ColorRamWriteWord(u32 addr, u16 val) {
    addr &= 0xFFF;
+   CRAMLOG_W(addr, val, 2);
    //LOG("[VDP2] Update Coloram Word %08X:%04X", addr, val);
    if (Vdp2Internal.ColorMode == 0 ) {
      if (val != T2ReadWord(Vdp2ColorRam, addr)) {
@@ -564,6 +716,7 @@ void FASTCALL Vdp2ColorRamWriteWord(u32 addr, u16 val) {
 
 void FASTCALL Vdp2ColorRamWriteLong(u32 addr, u32 val) {
    addr &= 0xFFF;
+   CRAMLOG_W(addr, val, 4);
    //LOG("[VDP2] Update Coloram Long %08X:%08X", addr, val);
 
    if (Vdp2Internal.ColorMode == 0) {
@@ -1235,10 +1388,39 @@ void Vdp2VBlankIN(void) {
 
 //////////////////////////////////////////////////////////////////////////////
 
+/* [yabause] Light gun (Virtua Gun / Stunner) on either port: SMPC EXLE bit 0 latches port 1, bit 1 port 2.
+   The latch happens when the beam passes the point the gun aims at, so on that line (called from
+   Vdp2HBlankIN). It used to happen once at the start of the frame: Virtua Cop reads TVSTAT during the frame,
+   the read clears the latch flag, and the game then took every shot for one off the screen (a reload).
+   0xFFFF (libretro.c, yab_gun_update) is a gun aimed off the screen: no latch. Before only port 1 latched,
+   with any peripheral in it. */
+/* [yabause] The HV counter the gun latches is not the dot it aims at: the light reaches the sensor and the
+   latch some time after the beam drew that dot, and games expect that (Sega STN-41: the application
+   corrects the difference; Virtua Cop keeps a correction made for the real hardware). Horizontal, in dots
+   of the low resolution: 32 in the 352 dot modes, as the gun timing of Mednafen gives (its light event
+   comes (x * 61 + 6832) / 61 - 80 dots after the first dot of the line) and as measured in Virtua Cop
+   (Europe), whose shots landed 32 dots left of the aim without it; about 30 in the 320 dot modes by the
+   same timing. Vertical: 7 lines, measured in Virtua Cop (Europe). The latch still happens on the line of
+   the aim, so the bottom lines can be shot too. */
+#define GUN_LATCH_VOFS 7
+static void Vdp2GunLatchLine(int line)
+{
+   const int hofs = (Vdp2Regs->TVMD & 0x1) ? 32 : 30;   /* HRESO bit 0: 352/704 dot modes */
+   if (!(Vdp2Regs->EXTEN & 0x200))
+      return;
+   if ((SmpcRegs->EXLE & 0x1) && PORTDATA1.data[1] == PERGUN && !(PORTDATA1.data[3] == 0xFF && PORTDATA1.data[4] == 0xFF) &&
+       ((PORTDATA1.data[5] << 8) | PORTDATA1.data[6]) == line)
+      Vdp2SendExternalLatch(((PORTDATA1.data[3] << 8) | PORTDATA1.data[4]) + hofs, line + GUN_LATCH_VOFS);
+   else if ((SmpcRegs->EXLE & 0x2) && PORTDATA2.data[1] == PERGUN && !(PORTDATA2.data[3] == 0xFF && PORTDATA2.data[4] == 0xFF) &&
+            ((PORTDATA2.data[5] << 8) | PORTDATA2.data[6]) == line)
+      Vdp2SendExternalLatch(((PORTDATA2.data[3] << 8) | PORTDATA2.data[4]) + hofs, line + GUN_LATCH_VOFS);
+}
+
 void Vdp2HBlankIN(void) {
 
   if (yabsys.LineCount < yabsys.VBlankLineCount) {
     Vdp2Regs->TVSTAT |= 0x0004;
+    Vdp2GunLatchLine(yabsys.LineCount);   /* [yabause] light gun */
     ScuSendHBlankIN();
     //if (yabsys.IsSSH2Running)
     //  SH2SendInterrupt(SSH2, 0x42, 0x2);
@@ -1901,6 +2083,7 @@ void vdp2VBlankOUT(void) {
   // VBlank erase, belongs to exactly this field
   if (evt_erase){
     VIDCore->Vdp1EraseWrite();
+    VIDSoftShadowNoteErase();   /* [yabause] VDP1 shadow (vidsoft.c) */
   }
 
 
@@ -1910,10 +2093,12 @@ void vdp2VBlankOUT(void) {
     vdp1_frame++;
     if (evt_manualerase){  // manual erase (FCM1 FCT0) right before the change
       VIDCore->Vdp1EraseWrite();
+      VIDSoftShadowNoteErase();   /* [yabause] VDP1 shadow (vidsoft.c) */
     }
 
     FRAMELOG("Vdp1FrameChange swap=%d,plot=%d*****", Vdp1External.swap_frame_buffer, Vdp1External.frame_change_plot);
     VIDCore->Vdp1FrameChange();
+    VIDSoftShadowNoteChange();   /* [yabause] VDP1 shadow (vidsoft.c) */
     Vdp1External.current_frame = !Vdp1External.current_frame;
     Vdp1External.swap_frame_buffer = 0;
 #if !defined(YAB_ASYNC_RENDERING)
@@ -2058,12 +2243,7 @@ void Vdp2VBlankOUT(void) {
 
    ScuSendVBlankOUT();
 
-   if (Vdp2Regs->EXTEN & 0x200) // Should be revised for accuracy(should occur only occur on the line it happens at, etc.)
-   {
-      // Only Latch if EXLTEN is enabled
-      if (SmpcRegs->EXLE & 0x1)
-         Vdp2SendExternalLatch((PORTDATA1.data[3]<<8)|PORTDATA1.data[4], (PORTDATA1.data[5]<<8)|PORTDATA1.data[6]);
-   }
+   /* [yabause] the light gun latch happens on the line of its aim (Vdp2GunLatchLine, Vdp2HBlankIN) */
 }
 
 //////////////////////////////////////////////////////////////////////////////

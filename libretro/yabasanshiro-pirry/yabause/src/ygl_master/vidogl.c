@@ -257,6 +257,19 @@ vdp2rotationparameter_struct * FASTCALL vdp2RGetParamMode03WithK( vdp2draw_struc
 static void FASTCALL Vdp1ReadPriority(vdp1cmd_struct *cmd, int * priority, int * colorcl, int * normal_shadow );
 static void FASTCALL Vdp1ReadTexture(vdp1cmd_struct *cmd, YglSprite *sprite, YglTexture *texture);
 
+/* [yabause] Effective rotation parameter mode of RBG0. In mode 3 the VDP2 manual (8.2) shows the
+   image of parameter B inside the effective area of the rotation parameter window and A elsewhere;
+   with neither W0 (RPW0E) nor W1 (RPW1E) enabled in WCTLD there is no effective area, so the whole
+   screen is parameter A, which is mode 0. Taking the W0 coordinates without its enable bit (as the
+   original code did) put parameter B in the last 64 columns of Fighters Megamix in 704 wide mode:
+   its W0 is 0..638 and B has no coefficients, so the floor showed a block of garbage there. */
+static int YglRbgRpmd(void)
+{
+   const int m = Vdp2Regs->RPMD & 3;
+   if (m == 3 && (Vdp2Regs->WCTLD & 0x0A) == 0) return 0;
+   return m;
+}
+
 u32 FASTCALL Vdp2ColorRamGetColorCM01SC0(vdp2draw_struct * info, u32 colorindex, int alpha, u8 lowdot );
 u32 FASTCALL Vdp2ColorRamGetColorCM01SC1(vdp2draw_struct * info, u32 colorindex, int alpha, u8 lowdot );
 u32 FASTCALL Vdp2ColorRamGetColorCM01SC3(vdp2draw_struct * info, u32 colorindex, int alpha, u8 lowdot );
@@ -742,6 +755,7 @@ static void FASTCALL Vdp1ReadTexture(vdp1cmd_struct *cmd, YglSprite *sprite, Ygl
          u32 colorLut = cmd->CMDCOLR * 8;
          u16 i;
          u32 colorOffset = (Vdp2Regs->CRAOFB & 0x70) << 4;
+         const u32 rgb_alpha = alpha;   /* [yabause] RGB entries: the alpha of the command, not that of the last palette entry */
          
          for(i = 0;i < sprite->h;i++)
          {
@@ -767,8 +781,8 @@ static void FASTCALL Vdp1ReadTexture(vdp1cmd_struct *cmd, YglSprite *sprite, Ygl
                   temp = T1ReadWord(Vdp1Ram, ((dot >> 4) * 2 + colorLut) & 0x7FFFF);
                   if (temp & 0x8000)
                   {
-                     if( MSB ) *texture->textdata++ = (alpha<<24);
-                     else *texture->textdata++ = SAT2YAB1(alpha, temp);
+                     if( MSB ) *texture->textdata++ = (rgb_alpha<<24);
+                     else *texture->textdata++ = SAT2YAB1(rgb_alpha, temp);
                   }else if( temp != 0x0000)
                   {
                      Vdp1ProcessSpritePixel(Vdp2Regs->SPCTL & 0xF, &temp, &shadow, &yglm_normalshadow, &priority, &colorcl);
@@ -840,8 +854,8 @@ static void FASTCALL Vdp1ReadTexture(vdp1cmd_struct *cmd, YglSprite *sprite, Ygl
                   
                   if (temp & 0x8000)
                   {
-                     if( MSB ) *texture->textdata++ = (alpha<<24);
-                     else *texture->textdata++ = SAT2YAB1(alpha, temp);
+                     if( MSB ) *texture->textdata++ = (rgb_alpha<<24);
+                     else *texture->textdata++ = SAT2YAB1(rgb_alpha, temp);
                   }else if( temp != 0x0000)
                   {
                      
@@ -1089,7 +1103,11 @@ static void FASTCALL Vdp1ReadPriority(vdp1cmd_struct *cmd, int * priority, int *
    int not_lut = 1;
 
    // is the sprite is RGB or LUT (in fact, LUT can use bank color, we just hope it won't...)
-   if ((SPCLMD & 0x20) && (cmd->CMDCOLR & 0x8000))
+   /* [yabause] colour mode 5 (RGB) ignores CMDCOLR: the texels carry their own MSB, so with mixed
+      RGB/palette (SPCLMD) they use register 0 whatever is left in CMDCOLR. Fighters Megamix leaves
+      garbage there on alternate frames: a whole fighter took priority register 3 and vanished
+      behind the background (flickering, missing polygons). */
+   if ((SPCLMD & 0x20) && ((cmd->CMDCOLR & 0x8000) || ((cmd->CMDPMOD >> 3) & 0x7) == 5))
    {
       // RGB data, use register 0
       *priority = Vdp2Regs->PRISA & 0x7;
@@ -1100,6 +1118,16 @@ static void FASTCALL Vdp1ReadPriority(vdp1cmd_struct *cmd, int * priority, int *
       u32 charAddr, dot, colorLut;
 
       *priority = Vdp2Regs->PRISA & 0x7;
+      /* [yabause] Mixed RGB/palette (SPCLMD): the RGB entries of the table use register 0 (priority and colour
+         calculation ratio); each palette entry takes its own priority bits per dot (Vdp1ReadTexture,
+         Vdp1GpuLut). The priority of the first dot was taken for the whole sprite: in Sega Ages OutRun the
+         lower half of the cars starts on a shadow dot (0x1000, priority 5 = colour calculation condition), so
+         its RGB body came out almost transparent. */
+      if (SPCLMD & 0x20)
+      {
+         *colorcl = Vdp2Regs->CCRSA & 0x1F;
+         return;
+      }
 
       charAddr = cmd->CMDSRCA * 8;
       dot = T1ReadByte(Vdp1Ram, charAddr & 0x7FFFF);
@@ -2884,7 +2912,7 @@ static void FASTCALL Vdp2DrawRotation(vdp2draw_struct *info, vdp2rotationparamet
    info->cog = 0x00;
    info->cob = 0x00;
    
-   if( Vdp2Regs->RPMD != 0 ) useb = 1;
+   if( YglRbgRpmd() != 0 ) useb = 1;
    
    if (!info->isbitmap)
    {
@@ -3262,6 +3290,11 @@ static const char *v1dump_dir(void)
    return NULL;
 }
 
+const char *yab_v1dump_dir(void)   /* [yabause] the CRAM write log (vdp2.cpp) writes beside the dump */
+{
+   return v1dump_dir();
+}
+
 void yab_v1dump(const char *fmt, ...)
 {
    va_list ap;
@@ -3369,6 +3402,11 @@ static void v1dump_begin(void)
    v1dump_lines = 0;
    g_v1dump_on = 1;
    YuiMsg("[V1DUMP] frame %d -> %s\n", v1dump_seq, path);
+   {
+      char mk[64];
+      sprintf(mk, "VDP1 draw start, dump %d", v1dump_seq);
+      yab_cramlog_mark(mk);
+   }
    yab_v1dump("# yabause VDP1 dump %d, emulated frame %u\n", v1dump_seq, (unsigned)yabsys.frame_count);
    yab_v1dump("# VDP1 TVMR=%04X FBCR=%04X PTMR=%04X EWDR=%04X EWLR=%04X EWRR=%04X local=%d,%d ratio=%.3f,%.3f\n",
               Vdp1Regs->TVMR, Vdp1Regs->FBCR, Vdp1Regs->PTMR, Vdp1Regs->EWDR, Vdp1Regs->EWLR, Vdp1Regs->EWRR,
@@ -3382,6 +3420,12 @@ static void v1dump_begin(void)
    v1dump_bin(dir, "vdp1ram", Vdp1Ram, 0x80000, NULL, 0);
    v1dump_bin(dir, "regs", Vdp1Regs, sizeof(*Vdp1Regs), Vdp2Regs, sizeof(*Vdp2Regs));
    v1dump_bin(dir, "cram", Vdp2ColorRam, 0x1000, NULL, 0);
+   {
+      extern u8 *HighWram;
+      extern u8 *LowWram;
+      v1dump_bin(dir, "wramh", HighWram, 0x100000, NULL, 0);   /* sources of DMA into colour RAM (yabdump_cramw.txt) */
+      v1dump_bin(dir, "wraml", LowWram, 0x100000, NULL, 0);
+   }
 }
 
 static void v1dump_end(void)
@@ -4635,14 +4679,14 @@ void VIDOGLVdp1PolylineDraw(u8 * ram, Vdp1 * regs, u8* back_framebuffer)
    polygon.blendmode=0;   
    polygon.linescreen = 0;
    polygon.dst = 0;
-   v[0] = Vdp1Regs->localX + (T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x0C) );
-   v[1] = Vdp1Regs->localY + (T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x0E) );
-   v[2] = Vdp1Regs->localX + (T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x10) );
-   v[3] = Vdp1Regs->localY + (T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x12) );
-   v[4] = Vdp1Regs->localX + (T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x14) );
-   v[5] = Vdp1Regs->localY + (T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x16) );
-   v[6] = Vdp1Regs->localX + (T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x18) );
-   v[7] = Vdp1Regs->localY + (T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x1A) );
+   v[0] = Vdp1Regs->localX + VDP1_COORD13(T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x0C));
+   v[1] = Vdp1Regs->localY + VDP1_COORD13(T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x0E));
+   v[2] = Vdp1Regs->localX + VDP1_COORD13(T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x10));
+   v[3] = Vdp1Regs->localY + VDP1_COORD13(T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x12));
+   v[4] = Vdp1Regs->localX + VDP1_COORD13(T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x14));
+   v[5] = Vdp1Regs->localY + VDP1_COORD13(T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x16));
+   v[6] = Vdp1Regs->localX + VDP1_COORD13(T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x18));
+   v[7] = Vdp1Regs->localY + VDP1_COORD13(T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x1A));
 
    color = T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x6);
    CMDPMOD = T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x4);
@@ -4870,10 +4914,10 @@ void VIDOGLVdp1LineDraw(u8 * ram, Vdp1 * regs, u8* back_framebuffer)
    polygon.blendmode=0;
    polygon.linescreen = 0;
    polygon.dst = 0;
-   v[0] = Vdp1Regs->localX + (T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x0C));
-   v[1] = Vdp1Regs->localY + (T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x0E));
-   v[2] = Vdp1Regs->localX + (T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x10));
-   v[3] = Vdp1Regs->localY + (T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x12));
+   v[0] = Vdp1Regs->localX + VDP1_COORD13(T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x0C));
+   v[1] = Vdp1Regs->localY + VDP1_COORD13(T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x0E));
+   v[2] = Vdp1Regs->localX + VDP1_COORD13(T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x10));
+   v[3] = Vdp1Regs->localY + VDP1_COORD13(T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x12));
 
    color = T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x6);
    CMDPMOD = T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x4);
@@ -5019,8 +5063,10 @@ void VIDOGLVdp2DrawStart(void)
 
 //////////////////////////////////////////////////////////////////////////////
 
+static void YglDrawBackLines(void);   /* [yabause] below */
 void VIDOGLVdp2DrawEnd(void)
 {
+   YglDrawBackLines();   /* [yabause] per-line back screen */
    YPERF_PUSH(YPERF_YR2);
    YglRender();
    YPERF_POP();
@@ -5033,6 +5079,56 @@ void VIDOGLVdp2DrawEnd(void)
 
 
    
+/* [yabause] Per-line back screen, drawn as the first quad of priority 1 (under every layer; level 0 sits on
+   the near plane and is clipped), textured with one texel per line. It is drawn from VIDOGLVdp2DrawEnd,
+   right before YglRender uploads the texture atlas, from the line colours kept by Vdp2DrawBackScreen. */
+static u16 yglm_back_lines[512];
+static int yglm_back_n = 0;
+static s32 yglm_back_cor, yglm_back_cog, yglm_back_cob;
+static void YglDrawBackLines(void)
+{
+   vdp2draw_struct info = { 0 };
+   YglTexture texture;
+   YglCache c;
+   int y;
+   if (yglm_back_n <= 0 || vdp2width <= 0)
+      return;
+   if (YglTM->texture == NULL)
+   {
+      glActiveTexture(GL_TEXTURE0);
+      glBindTexture(GL_TEXTURE_2D, _Ygl->texture);
+      glBindBuffer(GL_PIXEL_UNPACK_BUFFER, _Ygl->pixelBufferID);
+      YglTM->texture = (unsigned int*)glMapBufferRange(GL_PIXEL_UNPACK_BUFFER, 0, 2048 * 1024 * 4, GL_MAP_WRITE_BIT);
+      if (YglTM->texture == NULL)
+      {
+         yglm_back_n = 0;
+         return;
+      }
+   }
+   info.priority = 1;
+   info.cellw = 1;
+   info.cellh = yglm_back_n;
+   info.alpha = 0xFF;
+   info.cor = yglm_back_cor;
+   info.cog = yglm_back_cog;
+   info.cob = yglm_back_cob;
+   info.vertices[0] = 0.0f;              info.vertices[1] = 0.0f;
+   info.vertices[2] = (float)vdp2width;  info.vertices[3] = 0.0f;
+   info.vertices[4] = (float)vdp2width;  info.vertices[5] = (float)yglm_back_n;
+   info.vertices[6] = 0.0f;              info.vertices[7] = (float)yglm_back_n;
+   texture.textdata = NULL;   /* YglQuad returns 0 even on success: a NULL texture means no program */
+   YglQuad((YglSprite *)&info, &texture, &c);
+   if (texture.textdata != NULL)
+   {
+      for (y = 0; y < yglm_back_n; y++)
+      {
+         *texture.textdata++ = SAT2YAB1(0xFF, yglm_back_lines[y]);
+         texture.textdata += texture.w;
+      }
+   }
+   yglm_back_n = 0;
+}
+
 static void Vdp2DrawBackScreen(void)
 {
    u32 scrAddr;
@@ -5046,13 +5142,36 @@ static void Vdp2DrawBackScreen(void)
    else
 	   scrAddr = (((Vdp2Regs->BKTAU & 0x3) << 16) | Vdp2Regs->BKTAL) * 2;
 
-#if defined(__ANDROID__) || defined(_OGLES3_) || defined(_OGL3_)
+#if defined(__ANDROID__) || defined(_OGLES3_) || defined(_OGL3_) || defined(YGL_REAL_GL)   /* [yabause] the test harness too */
    dot = T1ReadWord(Vdp2Ram, scrAddr);
    YglSetClearColor(
 	   (float)(dot & 0x1F) / (float)(0x1F), 
 	   (float)((dot & 0x3E0) >> 5) / (float)(0x1F), 
 	   (float)((dot & 0x7C00) >> 10)/ (float)(0x1F)
 	   );
+   /* [yabause] Per-line back screen (BKTAU bit 15): only the first colour went to the clear colour, so a game
+      that paints the sky and the ground with it (Sega Ages OutRun: blue sky, sand) got one colour. When the
+      lines differ, their colours are kept here and YglDrawBackLines (VIDOGLVdp2DrawEnd) draws them. */
+   yglm_back_n = 0;
+   if ((Vdp2Regs->BKTAU & 0x8000) && vdp2height > 0 && vdp2height <= 512 && vdp2width > 0)
+   {
+      int y, same = 1;
+      for (y = 0; y < vdp2height; y++)
+      {
+         yglm_back_lines[y] = T1ReadWord(Vdp2Ram, (scrAddr + y * 2) & 0x7FFFF);
+         if ((int)yglm_back_lines[y] != dot)
+            same = 0;
+      }
+      if (!same)
+      {
+         vdp2draw_struct info = { 0 };
+         ReadVdp2ColorOffset(Vdp2Regs, &info, 0x20);
+         yglm_back_cor = info.cor;
+         yglm_back_cog = info.cog;
+         yglm_back_cob = info.cob;
+         yglm_back_n = vdp2height;
+      }
+   }
 #else
    if (Vdp2Regs->BKTAU & 0x8000)
    {
@@ -5316,6 +5435,22 @@ static int YglNbgGpu(vdp2draw_struct *info)
    the pixel shader evaluates the rotation parameter (and the coefficient table) per pixel.
    Only RPMD 0/1 (a single parameter) without line color screen; the rest stays on the CPU. */
 extern int yglm_rbg_gpu_ok;   /* yglshaderes.c */
+/* [yabause] RPMD 3 (parameter A inside the rotation parameter window, B outside) on the GPU: the
+   window of WCTLD (W0, or W1 when only W1 is enabled; with none enabled YglRbgRpmd already gives mode 0) as a
+   rectangle. Returns that window, or -1 when it stays on the CPU: a line window table, both
+   windows or the sprite window, a bitmap screen, or a coefficient table for parameter B.
+   Fighters Megamix draws its floor this way in high resolution: 8 ms of CPU per frame on the
+   Xbox 360. */
+static int YglRbgRpWindow(const vdp2draw_struct *info)
+{
+   const u16 w = Vdp2Regs->WCTLD;
+   if (info->isbitmap || paraB.coefenab || (w & 0x20) || ((w & 0x02) && (w & 0x08)))
+      return -1;
+   if (w & 0x08)
+      return (Vdp2Regs->LWTA1.part.U & 0x8000) ? -1 : 1;
+   return (Vdp2Regs->LWTA0.part.U & 0x8000) ? -1 : 0;
+}
+
 static int YglRbgGpu(vdp2draw_struct *info, int which)
 {
    float p[112];
@@ -5325,14 +5460,18 @@ static int YglRbgGpu(vdp2draw_struct *info, int which)
    u32 supp;
    int i, hres, vres;
    /* [yabause] RPMD 2 (parameter B where the coefficient of A has the MSB, Panzer Dragoon), the line
-      color screen and colour calculation "add" are done on the GPU too: RPMD 3 (windows) and
-      bitmaps with RPMD 2 stay on the CPU */
-   const int rpmd2 = (which < 0 && (Vdp2Regs->RPMD & 3) == 2);
+      color screen and colour calculation "add" are done on the GPU too, and RPMD 3 with a rectangle
+      window (YglRbgRpWindow). Bitmaps with RPMD 2 as well (The Need for Speed: the road in the view from
+      inside the car, 13.6 ms of CPU per frame on the Xbox 360): the CPU path reads parameter B from the same
+      bitmap as A, wrapped at its size, so B only needs the bitmap size; not when B has a coefficient table
+      (the shader has none for B) */
+   const int rpmd2 = (which < 0 && YglRbgRpmd() == 2);
+   const int rpmd3 = (which < 0 && YglRbgRpmd() == 3);   /* [yabause] parameter by window */
 
-   if (!yglm_nbg_gpu_enabled() || !yglm_rbg_gpu_ok || (which < 0 && (Vdp2Regs->RPMD & 3) == 3) ||
-       (rpmd2 && info->isbitmap) || (which >= 0 && info->LineColorBase != 0) || info->colornumber > 4)
+   if (!yglm_nbg_gpu_enabled() || !yglm_rbg_gpu_ok || (rpmd3 && YglRbgRpWindow(info) < 0) ||
+       (rpmd2 && info->isbitmap && paraB.coefenab) || (which >= 0 && info->LineColorBase != 0) || info->colornumber > 4)
       return 0;
-   rp = (which == 1 || (which < 0 && (Vdp2Regs->RPMD & 3) == 1)) ? &paraB : &paraA;
+   rp = (which == 1 || (which < 0 && YglRbgRpmd() == 1)) ? &paraB : &paraA;
    if (rp->coefenab && rp->coefmode < 3 && rp->k_mem_type != 0)
       return 0;   /* coefficient table in CRAM */
 
@@ -5393,7 +5532,7 @@ static int YglRbgGpu(vdp2draw_struct *info, int which)
    p[47] = (float)vres / (float)vdp2height;
    for (i = 0; i < 16; i++)
       p[48 + i] = (float)(rp->PlaneAddrv[i] & 0x7FFFF);
-   if (rpmd2)
+   if (rpmd2 || rpmd3)
    {
       /* [yabause] parameter B (u_b0..u_b7), as p[24..31], p[32..33], p[40..42], p[44..45], p[48..63] */
       vdp2rotationparameter_struct *b = &paraB;
@@ -5414,7 +5553,7 @@ static int YglRbgGpu(vdp2draw_struct *info, int which)
       p[79] = 512.0f * b->planeh;
       for (i = 0; i < 16; i++)
          p[80 + i] = (float)(b->PlaneAddrv[i] & 0x7FFFF);
-      p[96] = 1.0f;
+      p[96] = rpmd2 ? 1.0f : 0.0f;   /* RPMD 2: B where the coefficient of A has the MSB */
    }
    if (info->LineColorBase != 0)
    {
@@ -5427,6 +5566,23 @@ static int YglRbgGpu(vdp2draw_struct *info, int which)
       p[100] = (float)linecl / 255.0f;
    }
    p[101] = ((info->blendmode & 0x03) == 2) ? 1.0f : 0.0f;   /* colour calculation "add" */
+   if (rpmd3)
+   {
+      /* [yabause] the window in the units of the rotation pixels (ri, rj of the shader): X always in
+         half pixels of the high resolution, Y in fields in double density; ends included */
+      const int win = YglRbgRpWindow(info);
+      const int dd = (vdp2height >= 448) ? 1 : 0;
+      const int hs = (win == 1) ? Vdp2Regs->WPSX1 : Vdp2Regs->WPSX0;
+      const int he = (win == 1) ? Vdp2Regs->WPEX1 : Vdp2Regs->WPEX0;
+      const int vs = (win == 1) ? Vdp2Regs->WPSY1 : Vdp2Regs->WPSY0;
+      const int ve = (win == 1) ? Vdp2Regs->WPEY1 : Vdp2Regs->WPEY0;
+      p[102] = (float)((hs & 0x3FF) >> 1);
+      p[103] = (float)((he & 0x3FF) >> 1);
+      p[104] = 1.0f;
+      p[105] = (float)((Vdp2Regs->WCTLD >> (win == 1 ? 2 : 0)) & 1);   /* area: 1 = outside */
+      p[106] = (float)((vs & 0x1FF) >> dd);
+      p[107] = (float)((ve & 0x1FF) >> dd);
+   }
    if (info->isbitmap)
    {
       p[0] = (float)(info->charaddr & 0x7FFFF);
@@ -5435,6 +5591,11 @@ static int YglRbgGpu(vdp2draw_struct *info, int which)
       p[41] = (float)info->cellw;
       p[42] = (float)info->cellh;
       p[43] = 1.0f;
+      if (rpmd2)
+      {
+         p[76] = (float)info->cellw;   /* [yabause] parameter B: the same bitmap (Vdp2DrawRotation) */
+         p[77] = (float)info->cellh;
+      }
    }
 
    /* the CPU path takes the color offset of line 3 */
@@ -5471,11 +5632,81 @@ static int YglRbgGpu(vdp2draw_struct *info, int which)
    return YglNbgCellQuad(&s, p, PG_VDP2_RBGCELL) == 0;
 }
 
+/* [yabause] Layers on during the display lines. The layers were enabled with BGON as it is when the frame
+   is drawn (VBlank), but the hardware shows a layer only on the lines where it is on (the soft renderer
+   does this per line). Sega Ages OutRun turns NBG2/NBG3 on in VBlank and off for the whole display:
+   drawn anyway, they covered the picture with black stripes. yglm_bgon_lines is the OR of BGON over the
+   visible lines (Vdp2LinesRender), worked out at the start of VIDOGLVdp2DrawScreens. */
+static u16 yglm_bgon_lines = 0xFFFF;
+static void YglUpdateLineBgon(void)
+{
+   int l, h = vdp2height, sh = (vdp2height >= 400) ? 1 : 0;
+   u16 m = 0;
+   if (Vdp2LinesRender == NULL || h <= 0)
+   {
+      yglm_bgon_lines = 0xFFFF;
+      return;
+   }
+   if (h > 512) h = 512;
+   for (l = 0; l < h; l++)
+   {
+      int li = l >> sh;
+      if (li > 269) li = 269;
+      m |= Vdp2LinesRender[li].BGON;
+   }
+   yglm_bgon_lines = m;
+}
+#define YglLayerOn(bit) (Vdp2Regs->BGON & yglm_bgon_lines & (bit))
+
+/* [yabause] Per-line BGON for the bitmap layers. Vdp2LinesRender holds the registers of every
+   line, but the layers are drawn with the registers of the end of the frame. F-1 Challenge turns
+   NBG1 off from line 143 down: its bitmap holds the track map at the top and the cockpit at the
+   bottom, which must only show in the cockpit view (it stayed in every camera).
+   Returns 1 when the enable bit changes between the visible lines; lon[] then holds for every
+   screen line whether the layer is on. */
+static int YglBitmapLineEnable(u16 bit, u8 * lon)
+{
+   int l, n = 0, h = vdp2height, sh = (vdp2height >= 400) ? 1 : 0;
+   if (Vdp2LinesRender == NULL || h <= 0) return 0;
+   if (h > 512) h = 512;
+   for (l = 0; l < h; l++)
+   {
+      int li = l >> sh;
+      if (li > 269) li = 269;
+      lon[l] = (Vdp2LinesRender[li].BGON & bit) ? 1 : 0;
+      n += lon[l];
+   }
+   return (n != 0 && n != h);
+}
+
+/* [yabause] Makes the decoded bitmap rows transparent that only land on lines where the layer is
+   off. Same tile walk as the bitmap loops of Vdp2DrawNBG0/1 (the texture is reused per tile). */
+static void YglBitmapLineMask(vdp2draw_struct * info, unsigned int * tex, int pitch, const u8 * lon)
+{
+   int r, h = vdp2height;
+   if (tex == NULL || pitch < info->cellw) return;
+   if (h > 512) h = 512;
+   for (r = 0; r < info->cellh; r++)
+   {
+      int yy = info->y, seen = 0, shown = 0;
+      while (yy < vdp2height)
+      {
+         int line = (int)((yy + r) * info->coordincy);
+         if (line >= 0 && line < h) { seen = 1; shown |= lon[line]; }
+         yy += info->cellh * info->coordincy;
+      }
+      if (seen && !shown) memset(tex + r * pitch, 0, info->cellw * sizeof(unsigned int));
+   }
+}
+
 static void Vdp2DrawNBG0(void)
 {
    vdp2draw_struct info = { 0 };
    YglTexture texture;
    YglCache tmpc;
+   u8 lon[512];               /* [yabause] per-line BGON */
+   int lmask = 0, lpitch = 0;
+   unsigned int * ltex = NULL;
    vdp2rotationparameter_struct parameter;
    info.dst=0;
    info.uclipmode=0;
@@ -5493,7 +5724,7 @@ static void Vdp2DrawNBG0(void)
    if (Vdp2Regs->BGON & 0x20)
    {
       // RBG1 mode
-      info.enable = Vdp2Regs->BGON & 0x20;
+      info.enable = YglLayerOn(0x20);   /* [yabause] */
 
       // Read in Parameter B
       Vdp2ReadRotationTable(1, &parameter, Vdp2Regs, Vdp2Ram);
@@ -5530,7 +5761,7 @@ static void Vdp2DrawNBG0(void)
    else if (Vdp2Regs->BGON & 0x1)
    {
       // NBG0 mode
-      info.enable = Vdp2Regs->BGON & 0x1;
+      info.enable = YglLayerOn(0x1);   /* [yabause] */
 
       if((info.isbitmap = Vdp2Regs->CHCTLA & 0x2) != 0)
       {
@@ -5618,6 +5849,10 @@ static void Vdp2DrawNBG0(void)
    info.linecheck_mask = 0x01;
    info.priority = Vdp2Regs->PRINA & 0x7;
 
+   /* [yabause] per-line BGON of the bitmap (not in RBG1 mode), see YglBitmapLineEnable */
+   lmask = (!(Vdp2Regs->BGON & 0x20) && info.isbitmap) ? YglBitmapLineEnable(0x1, lon) : 0;
+   if (lmask) info.enable = 1;
+
    if (!(info.enable & Vdp2External.disptoggle) || (info.priority == 0))
       return;
    
@@ -5683,7 +5918,9 @@ static void Vdp2DrawNBG0(void)
                if( isCached == 0 )
                {
                   YglQuad((YglSprite *)&info, &texture,&tmpc);
-                  Vdp2DrawCell(&info, &texture);               
+                  ltex = texture.textdata; lpitch = info.cellw + texture.w;
+                  Vdp2DrawCell(&info, &texture);
+                  if (lmask) YglBitmapLineMask(&info, ltex, lpitch, lon);   /* [yabause] per-line BGON */
                   isCached = 1;
                }else{
                   YglCachedQuad((YglSprite *)&info, &tmpc);
@@ -5726,13 +5963,16 @@ static void Vdp2DrawNBG1(void)
    vdp2draw_struct info = { 0 };   /* [yabause] as NBG0: no field left undefined */
    YglTexture texture;
    YglCache tmpc;
+   u8 lon[512];               /* [yabause] per-line BGON */
+   int lmask = 0, lpitch = 0;
+   unsigned int * ltex = NULL;
    info.dst=0;
    info.uclipmode=0;
    info.cor = 0;
    info.cog = 0;
    info.cob = 0;
 
-   info.enable = Vdp2Regs->BGON & 0x2;
+   info.enable = YglLayerOn(0x2);   /* [yabause] */
    info.transparencyenable = !(Vdp2Regs->BGON & 0x200);
    info.specialprimode = (Vdp2Regs->SFPRMD >> 2) & 0x3;
 
@@ -5815,6 +6055,10 @@ static void Vdp2DrawNBG1(void)
    info.priority = (Vdp2Regs->PRINA >> 8) & 0x7;;
    info.PlaneAddr = (void FASTCALL(*)(void *, int, Vdp2*))&Vdp2NBG1PlaneAddr;
 
+   /* [yabause] per-line BGON of the bitmap, see YglBitmapLineEnable */
+   lmask = info.isbitmap ? YglBitmapLineEnable(0x2, lon) : 0;
+   if (lmask) info.enable = 0x2;
+
    if (!(info.enable & Vdp2External.disptoggle) || (info.priority == 0) ||
       (Vdp2Regs->BGON & 0x1 && (Vdp2Regs->CHCTLA & 0x70) >> 4 == 4)) // If NBG0 16M mode is enabled, don't draw
       return;
@@ -5882,7 +6126,9 @@ static void Vdp2DrawNBG1(void)
             if( isCached == 0 )
             {
                YglQuad((YglSprite *)&info, &texture,&tmpc);
-               Vdp2DrawCell(&info, &texture);               
+               ltex = texture.textdata; lpitch = info.cellw + texture.w;
+               Vdp2DrawCell(&info, &texture);
+               if (lmask) YglBitmapLineMask(&info, ltex, lpitch, lon);   /* [yabause] per-line BGON */
                isCached = 1;
             }else{
                YglCachedQuad((YglSprite *)&info, &tmpc);
@@ -5923,7 +6169,7 @@ static void Vdp2DrawNBG2(void)
    info.cog = 0;
    info.cob = 0;
 
-   info.enable = Vdp2Regs->BGON & 0x4;
+   info.enable = YglLayerOn(0x4);   /* [yabause] */
    info.transparencyenable = !(Vdp2Regs->BGON & 0x400);
    info.specialprimode = (Vdp2Regs->SFPRMD >> 4) & 0x3;
 
@@ -6003,7 +6249,7 @@ static void Vdp2DrawNBG3(void)
    info.cog = 0;
    info.cob = 0;
 
-   info.enable = Vdp2Regs->BGON & 0x8;
+   info.enable = YglLayerOn(0x8);   /* [yabause] */
    info.transparencyenable = !(Vdp2Regs->BGON & 0x800);
    info.specialprimode = (Vdp2Regs->SFPRMD >> 6) & 0x3;
 
@@ -6086,7 +6332,7 @@ static void Vdp2DrawRBG0(void)
    info.cog = 0;
    info.cob = 0;
 
-   info.enable = Vdp2Regs->BGON & 0x10;
+   info.enable = YglLayerOn(0x10);   /* [yabause] */
    info.priority = Vdp2Regs->PRIR & 0x7;
    if (!(info.enable & Vdp2External.disptoggle) || (info.priority == 0))
       return;
@@ -6152,7 +6398,7 @@ static void Vdp2DrawRBG0(void)
         }
     }
 
-   if( Vdp2Regs->RPMD == 0x00 )
+   if( YglRbgRpmd() == 0x00 )
    {
       if(!(paraA.coefenab))
       {
@@ -6161,7 +6407,7 @@ static void Vdp2DrawRBG0(void)
          info.GetRParam = (Vdp2GetRParam_func) vdp2RGetParamMode00WithK;
       }
 
-   }else if( Vdp2Regs->RPMD == 0x01 )
+   }else if( YglRbgRpmd() == 0x01 )
    {
       if(!(paraB.coefenab))
       {
@@ -6170,7 +6416,7 @@ static void Vdp2DrawRBG0(void)
          info.GetRParam = (Vdp2GetRParam_func) vdp2RGetParamMode01WithK;
       }
 
-   }else if( Vdp2Regs->RPMD == 0x02 )
+   }else if( YglRbgRpmd() == 0x02 )
    {
       if(!(paraA.coefenab))
       {
@@ -6179,7 +6425,7 @@ static void Vdp2DrawRBG0(void)
          info.GetRParam = (Vdp2GetRParam_func) vdp2RGetParamMode02WithKA;
       }
 
-   }else if( Vdp2Regs->RPMD == 0x03 )
+   }else if( YglRbgRpmd() == 0x03 )
    {
       // Window0
       if( ((Vdp2Regs->WCTLD >> 1) & 0x01) == 0x01 )
@@ -6217,7 +6463,7 @@ static void Vdp2DrawRBG0(void)
    
    
    // Figure out which Rotation Parameter we're uqrt
-   switch (Vdp2Regs->RPMD & 0x3)
+   switch (YglRbgRpmd())
    {
       case 0:
          // Parameter A
@@ -6238,7 +6484,7 @@ static void Vdp2DrawRBG0(void)
       default:
          // Parameter A+B switched via rotation parameter window
          // FIX ME(need to figure out which Parameter is being used)
-         VDP2LOG("Rotation Parameter Mode %d not supported!\n", Vdp2Regs->RPMD & 0x3);
+         VDP2LOG("Rotation Parameter Mode %d not supported!\n", YglRbgRpmd());
          info.rotatenum = 0;
 		 info.rotatemode = 1 + (Vdp2Regs->RPMD & 0x1);
        info.PlaneAddr = (void FASTCALL(*)(void *, int, Vdp2*))&Vdp2ParameterAPlaneAddr;
@@ -6400,6 +6646,7 @@ void VIDOGLVdp2DrawScreens(void)
       YglUploadVdp2Tables(Vdp2Ram, pal);
    }
    YPERF_SWITCH(YPERF_V2MISC);
+   YglUpdateLineBgon();   /* [yabause] */
    Vdp2GenerateWindowInfo();
    Vdp2DrawBackScreen();
    Vdp2DrawLineColorScreen();

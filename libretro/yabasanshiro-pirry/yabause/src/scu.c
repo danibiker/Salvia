@@ -47,6 +47,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301  USA
 #include "scu.h"
 #include "debug.h"
 #include "memory.h"
+#include "vdp1.h"   /* [yabause] Vdp1FrameBufferReadWords */
 #include "sh2core.h"
 #include "yabause.h"
 #include "yab_atomic.h"
@@ -445,8 +446,10 @@ static void FASTCALL ScuDMA(scudmainfo_struct *dmainfo) {
          u32 ThisReadAddress  = MappedMemoryReadLong(dmainfo->WriteAddress+8, NULL);
 
          //LOG("SCU Indirect DMA: src %08x, dst %08x, size = %08x\n", ThisReadAddress, ThisWriteAddress, ThisTransferSize);
+         YAB_CRAMSRC(4 + dmainfo->mode, ThisReadAddress, (ReadAdd << 8) | WriteAdd | 0x10000);
          DoDMA(ThisReadAddress & 0x7FFFFFFF, ReadAdd, ThisWriteAddress,
                WriteAdd, ThisTransferSize);
+         YAB_CRAMSRC_END();
 
          if (ThisReadAddress & 0x80000000)
             break;
@@ -496,8 +499,10 @@ static void FASTCALL ScuDMA(scudmainfo_struct *dmainfo) {
             dmainfo->TransferNumber = 0x100000;
       }
 
+      YAB_CRAMSRC(4 + dmainfo->mode, dmainfo->ReadAddress, (ReadAdd << 8) | WriteAdd);
       DoDMA(dmainfo->ReadAddress, ReadAdd, dmainfo->WriteAddress, WriteAdd,
             dmainfo->TransferNumber);
+      YAB_CRAMSRC_END();
 
       switch(dmainfo->mode) {
          case 0:
@@ -715,8 +720,22 @@ static void writeloadimdest(u8 num, u32 val)
 /* DSP DMA from the B-bus (0x05A00000-0x05FBFFFF) is done as two 16-bit reads and the
    address always advances by 4 bytes, regardless of the DMA step (Mednafen, Ymir).
    Fixes the noise in Grandia's FMV. */
+extern void Vdp2RamBlockWritten(u32 addr, u32 bytes);   /* [yabause] vdp2.cpp (DSP DMA to VDP2 VRAM below) */
+extern u8 *Vdp2Ram;
 static INLINE u32 dsp_dma_read(scudspregs_struct *sc, u32 add) {
    const u32 a = sc->RA0M << 2;
+   /* [yabause] work RAM source read directly (MappedMemoryReadLong does the same for these areas): the
+      video decoder of Crusader - No Remorse reads about 21600 words a frame through the DSP DMA */
+   if ((a & 0x0F000000) == 0x06000000) {
+      const u32 v = T2ReadLong(HighWram, a & 0xFFFFC);
+      sc->RA0M += (add >> 2);
+      return v;
+   }
+   if ((a & 0x0FF00000) == 0x00200000) {
+      const u32 v = T2ReadLong(LowWram, a & 0xFFFFC);
+      sc->RA0M += (add >> 2);
+      return v;
+   }
    if (a >= 0x05A00000 && a <= 0x05FBFFFF) {
       const u32 v = ((u32)MappedMemoryReadWord(a, NULL) << 16) | (u32)MappedMemoryReadWord(a | 2, NULL);
       sc->RA0M += 1;
@@ -807,7 +826,31 @@ void dsp_dma_write_d0bus(scudspregs_struct *sc, int sel, int add, int count){
     // B-BUS?
     if (Adr >= 0x05A00000 && Adr < 0x06000000){
 
+      YAB_CRAMSRC(7, 0xD5000000u | (u32)sel, add);
       if (add == 0) add = 1;
+      /* [yabause] VDP2 VRAM: the words written directly and the bank flags and page stamps of
+         Vdp2RamWriteWord set once for the block (Vdp2RamBlockWritten), as for the SCU DMA. Crusader -
+         No Remorse writes its video frames there through the DSP DMA (about 14400 words a frame, each one
+         two calls of MappedMemoryWriteWord). A block that would reach colour RAM keeps the old path. */
+      if ((Adr & 0x0FF00000) == 0x05E00000 && !(Adr & 3) &&
+          (Adr & 0x0FFFFFFF) + (u32)count * ((u32)add << 2) <= 0x05F00000) {
+        const u32 start = Adr;
+        for (i = 0; i < count; i++)
+        {
+          u32 Val = sc->MD[sel][sc->CT[sel] & 0x3F];
+          T1WriteWord(Vdp2Ram, Adr & 0x7FFFF, (u16)(Val >> 16));
+          T1WriteWord(Vdp2Ram, (Adr + 2) & 0x7FFFF, (u16)Val);
+          sc->CT[sel]++;
+          sc->CT[sel] &= 0x3F;
+          Adr += (add << 2);
+        }
+        Vdp2RamBlockWritten(start, Adr - start);
+        sc->WA0M = sc->WA0M + ((add*count));
+        YAB_CRAMSRC_END();
+        sc->WA0 = sc->WA0M;
+        sc->ProgControlPort.part.T0 = 0;
+        return;
+      }
 
       for (i = 0; i < count; i++)
       { 
@@ -819,6 +862,7 @@ void dsp_dma_write_d0bus(scudspregs_struct *sc, int sel, int add, int count){
         Adr += (add << 2);
       }
       sc->WA0M = sc->WA0M + ((add*count));
+      YAB_CRAMSRC_END();
     }
   // CPU-BUS
     else{
@@ -1448,6 +1492,40 @@ void SucDmaExec(scudmainfo_struct * dma, int * time ) {
     }
     else if (((dma->ReadAddress & 0x1FFFFFFF) >= 0x5A00000 && (dma->ReadAddress & 0x1FFFFFFF) < 0x5FF0000)) {
       u32 start = dma->WriteAddress;
+      /* [yabause] VDP1 frame buffer to work RAM in blocks: Burning Rangers copies its half size pass back to
+         work RAM every frame (about 18000 words in its busy frame), and each word went through the memory
+         handlers, a VRAM lock and the recompiler's write hook. The SH2WriteNotify below covers the range. */
+      {
+        const u32 s = dma->ReadAddress & 0x0FFFFFFF, d = dma->WriteAddress & 0x0FFFFFFF;
+        u8 *dst = NULL;
+        u32 dend = 0;
+        if (d >= 0x06000000 && d < 0x06100000) { dst = HighWram; dend = 0x06100000; }
+        else if (d >= 0x00200000 && d < 0x00300000) { dst = LowWram; dend = 0x00300000; }
+        if (dst != NULL && (dma->WriteAdd >> 1) == 2 && !(s & 1) && !(d & 1) &&
+            s >= 0x05C80000 && s < 0x05CC0000 && *time > 0) {
+          u16 buf[256];
+          u32 words = ((u32)dma->TransferNumber + 1) >> 1;
+          u32 i, k, n;
+          if (words > (u32)*time) words = (u32)*time;
+          if (words > (0x05CC0000 - s) >> 1) words = (0x05CC0000 - s) >> 1;
+          if (words > (dend - d) >> 1) words = (dend - d) >> 1;
+          for (k = 0; k < words; k += n) {
+            n = words - k;
+            if (n > 256) n = 256;
+            Vdp1FrameBufferReadWords((s + 2 * k) & 0x3FFFF, buf, n);
+            for (i = 0; i < n; i++)
+              T2WriteWord(dst, (d + 2 * (k + i)) & 0xFFFFF, buf[i]);
+          }
+          dma->WriteAddress += 2 * words;
+          dma->ReadAddress += 2 * words;
+          dma->TransferNumber -= (s32)(2 * words);
+          *time -= (int)words;
+          if (dma->TransferNumber <= 0) {
+            SH2WriteNotify(start, dma->WriteAddress - start);
+            return;
+          }
+        }
+      }
       while ( *time > 0) {
         u16 tmp;
         *time -= 1;
@@ -1508,7 +1586,7 @@ void SucDmaCheck(scudmainfo_struct * dma, int time) {
   if (dma->TransferNumber > 0) {
     if (dma->ModeAddressUpdate & 0x1000000) {
       while (atime > 0) {
-        { YPROF_DECL(scu_pt) YPROF_T0(scu_pt); SucDmaExec(dma, &atime); YPROF_T1(YP_T_SCUDMA, scu_pt); YPROF_INC(YP_SCUDMA); }
+        { YPROF_DECL(scu_pt) YPROF_T0(scu_pt); YAB_CRAMSRC(1 + dma->mode, dma->ReadAddress, (dma->ReadAdd << 8) | dma->WriteAdd | ((dma->ModeAddressUpdate & 0x1000000) ? 0x10000 : 0)); SucDmaExec(dma, &atime); YAB_CRAMSRC_END(); YPROF_T1(YP_T_SCUDMA, scu_pt); YPROF_INC(YP_SCUDMA); }
         if (dma->TransferNumber <= 0) {
           if (dma->ReadAddress & 0x80000000) {
             switch (dma->mode) {
@@ -1549,7 +1627,7 @@ void SucDmaCheck(scudmainfo_struct * dma, int time) {
 
     }
     else {
-      { YPROF_DECL(scu_pt) YPROF_T0(scu_pt); SucDmaExec(dma, &atime); YPROF_T1(YP_T_SCUDMA, scu_pt); YPROF_INC(YP_SCUDMA); }
+      { YPROF_DECL(scu_pt) YPROF_T0(scu_pt); YAB_CRAMSRC(1 + dma->mode, dma->ReadAddress, (dma->ReadAdd << 8) | dma->WriteAdd | ((dma->ModeAddressUpdate & 0x1000000) ? 0x10000 : 0)); SucDmaExec(dma, &atime); YAB_CRAMSRC_END(); YPROF_T1(YP_T_SCUDMA, scu_pt); YPROF_INC(YP_SCUDMA); }
       if (dma->TransferNumber <= 0) {
         DmaWriteBack(dma, 0);   /* before the end interrupt */
         switch (dma->mode) {

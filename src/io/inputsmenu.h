@@ -393,8 +393,12 @@ int procesarAccionesMenu(ListMenu &listMenu){
 	//Marcamos el juego como favorito
 	if (gameMenu->joystick->inputs.getBtnTap(0, JOY_BUTTON_R3) 
 		 && listMenu.curPos >= 0 && (std::size_t)listMenu.curPos < listMenu.filteredGames.size()){
-		auto& game = listMenu.filteredGames.at(listMenu.curPos);
-		game->isFavorite = listMenu.switchDbFavorite(*gameMenu->getCfgLoader()->getCfgEmu(), game->longFileName);
+		if (gameMenu->getCfgLoader()->getCfgEmu()->use_rom_file){
+			auto& game = listMenu.filteredGames.at(listMenu.curPos);
+			game->isFavorite = listMenu.switchDbFavorite(*gameMenu->getCfgLoader()->getCfgEmu(), game->longFileName);
+		} else {
+			gameMenu->showLangSystemMessage("msg.favorite.notavailable", 3000);
+		}
 	}
 
 	return 1;

@@ -184,6 +184,12 @@ YabEventQueue * q_scsp_frame_start;
 YabEventQueue * q_scsp_finish;
 
 
+/* [yabause] Core option "skip the BIOS intro": the game is booted by YabauseQuickLoadGame (IP and first
+   program loaded directly, YabauseSpeedySetup) while the real BIOS stays mapped for its services. If the
+   disc is not a Saturn game the quick load fails and the BIOS boots normally. */
+int g_yab_skip_bios = 0;
+volatile int g_yab_ip_started = 0;   /* [yabause] set by the recompiler when the master reaches 0x06002100 */
+
 int YabauseInit(yabauseinit_struct *init)
 {
 
@@ -216,11 +222,12 @@ int YabauseInit(yabauseinit_struct *init)
    if ((BiosRom = T2MemoryInit(0x80000)) == NULL)
       return -1;
 
-   if ((HighWram = T2MemoryInit(0x100000)) == NULL)
+   /* [yabause] both work RAMs in one block, low then high, as Beetle Saturn keeps them: the libretro
+      system RAM (retro_get_memory_data) is this 2 MB block, the layout RetroAchievements uses for the
+      Saturn (0x000000 work RAM low, 0x100000 work RAM high). Freed through LowWram. */
+   if ((LowWram = T2MemoryInit(0x200000)) == NULL)
       return -1;
-
-   if ((LowWram = T2MemoryInit(0x100000)) == NULL)
-      return -1;
+   HighWram = LowWram + 0x100000;
 
    yabsys.extend_backup = init->extend_backup;
    if (yabsys.extend_backup) {
@@ -383,7 +390,7 @@ int YabauseInit(yabauseinit_struct *init)
      T2WriteLong(BiosRom,0x00000220, 0x277AAFFE); // patch for SAKURA TAISEN
    }
 
-   yabsys.usequickload = 0;
+   yabsys.usequickload = 0;   /* [yabause] the BIOS skip runs the real BIOS at full speed (libretro.c bios_skip_run) */
 
    #if defined(SH2_DYNAREC)
    if(SH2Core->id==2) {
@@ -494,9 +501,7 @@ void YabauseDeInit(void) {
       T2MemoryDeInit(BiosRom);
    BiosRom = NULL;
 
-   if (HighWram)
-      T2MemoryDeInit(HighWram);
-   HighWram = NULL;
+   HighWram = NULL;   /* [yabause] part of the LowWram block */
 
    if (LowWram)
       T2MemoryDeInit(LowWram);
@@ -663,6 +668,13 @@ static unsigned int g_db_fine_on = 0;     /* 1 = fine slicing this second */
 extern unsigned int SH2DynGetLoopskip(SH2_struct *context);
 #define PARTS_ADAPT_THRESHOLD 50
 static int g_parts_adapt_fine = 0;
+/* [yabause] After the slave is started (SSHON, YabauseStartSlave), SLAVE_START_FINE_LINES lines run with
+   DB_DENSITY_PARTS slices. With one slice per line the master ran a whole line before the slave executed
+   its first instructions, and the start-up handshake of the two CPUs was lost: Fighters Megamix left the
+   slave asleep (06000952) and the master waiting for it (0605B726) when PERLINE was already on before
+   the game started its slave. */
+#define SLAVE_START_FINE_LINES (263 * 60)
+static int g_slave_start_fine = 0;
 static void PartsAdaptField(void)
 {
   static unsigned int lm_prev = 0;
@@ -831,6 +843,7 @@ int YabauseEmulate(void) {
          /* After an FRT doorbell, 263 lines use at least 3 slices. */
          int parts_ = g_perline_parts;
          if (g_db_fine > 0) { if (parts_ < 3) parts_ = 3; g_db_fine--; }
+         if (g_slave_start_fine > 0) { if (parts_ < DB_DENSITY_PARTS) parts_ = DB_DENSITY_PARTS; g_slave_start_fine--; }
          if (g_db_fine_on && parts_ < DB_DENSITY_PARTS) parts_ = DB_DENSITY_PARTS;
          if (g_parts_adapt_fine && parts_ < 3) parts_ = 3;
          if (parts_ > 2) {
@@ -1119,6 +1132,7 @@ void YabauseStartSlave(void) {
 
 
    yabsys.IsSSH2Running = 1;
+   g_slave_start_fine = SLAVE_START_FINE_LINES;   /* [yabause] fine slices for the start-up handshake */
 }
 
 //////////////////////////////////////////////////////////////////////////////

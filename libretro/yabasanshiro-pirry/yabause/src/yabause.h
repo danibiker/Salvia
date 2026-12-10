@@ -114,6 +114,8 @@ u64 YabauseGetTicks(void);
 void YabauseSetVideoFormat(int type);
 void YabauseSpeedySetup(void);
 int YabauseQuickLoadGame(void);
+extern int g_yab_skip_bios;   /* [yabause] 1 = skip the BIOS intro (libretro.c runs the real BIOS at full speed) */
+extern volatile int g_yab_ip_started;   /* [yabause] the master SH2 reached the IP security code (0x06002100) */
 
 #define YABSYS_TIMING_BITS  20
 #define YABSYS_TIMING_MASK  ((1 << YABSYS_TIMING_BITS) - 1)

@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdarg.h>
+#include <math.h>
 
 #if defined(_MSC_VER) && !defined(snprintf)
 #define snprintf _snprintf
@@ -25,11 +26,13 @@
 #include "yui.h"
 #include "cheat.h"
 #include "sh2drc.h"
+#include "sh2core.h"   /* [yabause] MSH2, SH2GetRegisters (BIOS skip) */
 #include "threads.h"
 #include "yab_perf.h"
 
 #include "cs0.h"
 #include "cs2.h"
+#include "smpc.h"   /* [yabause] SmpcInternalVars->regionid (yab_apply_region) */
 
 #include "m68kcore.h"
 #if !defined(YAB_SOFT_RENDER)
@@ -79,6 +82,8 @@ static int current_width;
 static int current_height;
 
 static bool renderer_running = false;
+static void yab_set_memory_maps(void);   /* [yabause] below, with retro_get_memory_data */
+static void yab_apply_region(void);     /* [yabause] below, with retro_get_region */
 static bool hle_bios_force = false;
 /* read by vdp2.cpp: HLE BIOS in use (OSD hint when a game needs the real BIOS) */
 int g_emulated_bios = 0;
@@ -114,6 +119,7 @@ static int max_resolution_mode = 4;
 #endif
 static int polygon_mode = PERSPECTIVE_CORRECTION;
 static int pad_type[12] = {1,1,1,1,1,1,1,1,1,1,1,1};
+static PerGun_struct *gun_ctl[2] = { NULL, NULL };   /* [yabause] the Virtua Gun of ports 1 and 2 */
 static int multitap[2] = {0,0};
 static unsigned players = 7;
 
@@ -126,6 +132,9 @@ static retro_input_poll_t input_poll_cb;
 static retro_input_state_t input_state_cb;
 static retro_environment_t environ_cb;
 static retro_audio_sample_batch_t audio_batch_cb;
+/* [yabause] BIOS skip (option yabasanshiro_skip_bios): frames of the real BIOS still to run at full speed,
+   without picture or sound; -1 = to be decided at the next retro_run (after loading or a reset) */
+static int bios_skip_frames = -1;
 
 #if defined(YAB_SOFT_RENDER)
 /* no hardware rendering context */
@@ -138,8 +147,10 @@ extern struct retro_hw_render_callback hw_render;
 void retro_set_environment(retro_environment_t cb)
 {
    static const struct retro_variable vars[] = {
+      { "yabasanshiro_skip_bios", "Skip the BIOS intro (restart); disabled|enabled" },
       { "yabasanshiro_force_hle_bios", "Force HLE BIOS (restart, deprecated, debug only); disabled|enabled" },
       { "yabasanshiro_frameskip", "Auto-frameskip (prevent fast-forwarding); enabled|disabled" },
+      { "yabasanshiro_audio_normalize", "Same volume for every game (automatic gain); enabled|disabled" },
       { "yabasanshiro_perline", "Per-line timing (faster: 2 SH2 slices per line); enabled|disabled" },
 #if defined(YAB_YGL_RENDER)
       { "yabasanshiro_videocore", "Video renderer (restart); gpu|software" },
@@ -176,9 +187,17 @@ void retro_set_environment(retro_environment_t cb)
        { "None", RETRO_DEVICE_NONE },
    };
 
+   /* [yabause] ports 1 and 2 also take the Virtua Gun (a light gun does not work through a multitap) */
+   static const struct retro_controller_description peripherals_gun[] = {
+       { "Saturn Pad", RETRO_DEVICE_JOYPAD },
+       { "Saturn 3D Pad", RETRO_DEVICE_ANALOG },
+       { "Virtua Gun", RETRO_DEVICE_LIGHTGUN },
+       { "None", RETRO_DEVICE_NONE },
+   };
+
    static const struct retro_controller_info ports[] = {
-      { peripherals, 3 },
-      { peripherals, 3 },
+      { peripherals_gun, 4 },
+      { peripherals_gun, 4 },
       { peripherals, 3 },
       { peripherals, 3 },
       { peripherals, 3 },
@@ -220,6 +239,7 @@ int PERLIBRETROInit(void)
       players = 12;
 
    PerPortReset();
+   gun_ctl[0] = gun_ctl[1] = NULL;
 
    for(i = 0; i < players; i++)
    {
@@ -231,6 +251,12 @@ int PERLIBRETROInit(void)
 
       switch(pad_type[i])
       {
+         case RETRO_DEVICE_LIGHTGUN:
+            /* [yabause] Virtua Gun: ports 1 and 2 only, never through a multitap (PerAddPeripheral) */
+            controller = (i < 2) ? (void*)PerGunAdd(portdata) : NULL;
+            if (i < 2)
+               gun_ctl[i] = (PerGun_struct *)controller;
+            break;
          case RETRO_DEVICE_NONE:
             controller = NULL;
             break;
@@ -267,6 +293,40 @@ static int input_state_cb_wrapper(unsigned port, unsigned device, unsigned index
 
 void YuiMsg(const char *format, ...);   /* [yabause] below */
 
+/* [yabause] Virtua Gun (Stunner in America): the libretro light gun of ports 1 and 2. libretro gives the aim
+   as an absolute position over the picture, -0x7FFF to 0x7FFF; the gun reports it in dots of the low
+   resolution and lines of a field, the values VDP2 latches (vdp2.cpp, Vdp2SendExternalLatch). Aimed off the
+   screen, or reloading, the gun sees no light: 0xFFFF, no latch, and the trigger pulled with it is the
+   off-screen shot Virtua Cop reloads with. Start: START or AUX A (Salvia: the pad's Start or the right
+   mouse button). */
+static void yab_gun_update(unsigned port, PerGun_struct *gun)
+{
+   const int sx = input_state_cb(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SCREEN_X);
+   const int sy = input_state_cb(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SCREEN_Y);
+   const int reload = input_state_cb(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_RELOAD) != 0;
+   const int off = reload || input_state_cb(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_IS_OFFSCREEN) != 0;
+   const int trigger = reload || input_state_cb(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_TRIGGER) != 0;
+   const int start = input_state_cb(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_START) != 0 ||
+                     input_state_cb(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_AUX_A) != 0;
+   const int w = (game_width > 0) ? game_width : 320;
+   const int h = (game_height > 0) ? game_height : 224;
+   int x = ((sx + 0x7FFF) * w) / 0xFFFE;
+   int y = ((sy + 0x7FFF) * h) / 0xFFFE;
+
+   if (x < 0) x = 0; else if (x >= w) x = w - 1;
+   if (y < 0) y = 0; else if (y >= h) y = h - 1;
+   if (w >= 640) x >>= 1;   /* high resolution: the latch counts low resolution dots */
+   if (h >= 400) y >>= 1;   /* double density: lines of a field */
+   if (off)
+      x = y = 0xFFFF;
+   gun->gunbits[1] = (u8)(x >> 8);
+   gun->gunbits[2] = (u8)x;
+   gun->gunbits[3] = (u8)(y >> 8);
+   gun->gunbits[4] = (u8)y;
+   if (trigger) PerGunTriggerPressed(gun); else PerGunTriggerReleased(gun);
+   if (start) PerGunStartPressed(gun); else PerGunStartReleased(gun);
+}
+
 static int PERLIBRETROHandleEvents(void)
 {
    unsigned i = 0;
@@ -285,6 +345,7 @@ static int PERLIBRETROHandleEvents(void)
       if (l3r3 && !l3r3_prev)
       {
          g_v1dump_arm = 1;
+         g_cramlog_left = 1;   /* and the CRAM write log of 4 frames (vdp2.cpp) */
          YuiMsg("[V1DUMP] L3+R3: dump of the next 2 VDP1 frames armed\n");
       }
       l3r3_prev = l3r3;
@@ -345,22 +406,22 @@ static int PERLIBRETROHandleEvents(void)
                else
                   PerKeyUp((i << 8) + PERPAD_RIGHT);
 
-               if (input_state_cb_wrapper(i, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y))
-                  PerKeyDown((i << 8) + PERPAD_C);   /* [yabause] Y -> C, LB -> X (swapped) */
+               if (input_state_cb_wrapper(i, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X))
+                  PerKeyDown((i << 8) + PERPAD_C);   /* [yabause] pad X -> C, LB -> X; A/B and X/Y of the pad swapped at the user's request */
                else
                   PerKeyUp((i << 8) + PERPAD_C);
 
-               if (input_state_cb_wrapper(i, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B))
+               if (input_state_cb_wrapper(i, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A))
                   PerKeyDown((i << 8) + PERPAD_A);
                else
                   PerKeyUp((i << 8) + PERPAD_A);
 
-               if (input_state_cb_wrapper(i, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A))
+               if (input_state_cb_wrapper(i, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B))
                   PerKeyDown((i << 8) + PERPAD_B);
                else
                   PerKeyUp((i << 8) + PERPAD_B);
 
-               if (input_state_cb_wrapper(i, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X))
+               if (input_state_cb_wrapper(i, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y))
                   PerKeyDown((i << 8) + PERPAD_Y);
                else
                   PerKeyUp((i << 8) + PERPAD_Y);
@@ -389,6 +450,11 @@ static int PERLIBRETROHandleEvents(void)
                   PerKeyDown((i << 8) + PERPAD_RIGHT_TRIGGER);
                else
                   PerKeyUp((i << 8) + PERPAD_RIGHT_TRIGGER);
+               break;
+
+            case RETRO_DEVICE_LIGHTGUN:
+               if (i < 2 && gun_ctl[i] != NULL)
+                  yab_gun_update(i, gun_ctl[i]);
                break;
 
             default:
@@ -509,6 +575,78 @@ static INLINE s16 audio_clamp16(s32 v)
    return (s16)v;
 }
 
+/* [yabause] Volume normalisation between games (automatic gain). Every game mixes the SCSP at its
+   own level (Fighters Megamix plays its CD music about 20 dB under the disc, Burning Rangers about
+   10 dB), so the volume had to be changed with every game. A slow gain brings each game to the same
+   loudness: the level is measured in blocks of 23 ms, silence does not count, it follows louder
+   passages in about 1 s and quieter ones in about 6 s (fades and quiet scenes are not pumped up).
+   An instant limiter keeps the boosted peaks from clipping. Cost: a few float operations per
+   sample in the sound thread. Core option yabasanshiro_audio_normalize. */
+#define AGC_BLOCK   1024        /* frames per level measurement (23 ms at 44100 Hz) */
+#define AGC_TARGET  3000.0f     /* target RMS, about -21 dBFS */
+#define AGC_GATE    150.0f      /* quieter blocks (about -47 dBFS) leave the level alone */
+#define AGC_GMIN    0.5f        /* -6 dB */
+#define AGC_GMAX    10.0f       /* +20 dB */
+#define AGC_PEAK    30000.0f    /* limiter ceiling */
+static int    agc_enabled = 1;
+static float  agc_level;         /* integrated mean square of the game, 0 = not known yet */
+static float  agc_gain = 1.0f;   /* gain applied now */
+static float  agc_goal = 1.0f;   /* gain for the measured level */
+static double agc_acc;
+static int    agc_n, agc_blocks;
+
+static void audio_agc_reset(void)
+{
+   agc_level = 0.0f; agc_gain = 1.0f; agc_goal = 1.0f;
+   agc_acc = 0.0; agc_n = 0; agc_blocks = 0;
+}
+
+static void audio_agc_block(void)
+{
+   const float ms = (float)(agc_acc / (2.0 * AGC_BLOCK));
+   agc_acc = 0.0;
+   agc_n = 0;
+   if (ms <= AGC_GATE * AGC_GATE)
+      return;
+   if (agc_level <= 0.0f)
+      agc_level = ms;
+   else
+   {
+      float a;
+      if (agc_blocks < 86)
+         a = 0.10f;          /* first 2 s of sound of a game: settle fast */
+      else if (ms > agc_level)
+         a = 0.02f;          /* louder: about 1 s */
+      else
+         a = 0.004f;         /* quieter: about 6 s */
+      agc_level += (ms - agc_level) * a;
+   }
+   agc_blocks++;
+   {
+      float g = AGC_TARGET / (float)sqrt(agc_level);
+      if (g < AGC_GMIN) g = AGC_GMIN;
+      if (g > AGC_GMAX) g = AGC_GMAX;
+      agc_goal = g;
+   }
+}
+
+/* one stereo frame through the gain; values in and out are 16-bit ranged */
+static INLINE void audio_agc_frame(s32 * vl, s32 * vr)
+{
+   const s32 al = (*vl < 0) ? -*vl : *vl, ar = (*vr < 0) ? -*vr : *vr;
+   const s32 pk = (al > ar) ? al : ar;
+   float g;
+   agc_acc += (double)*vl * *vl + (double)*vr * *vr;
+   if (++agc_n >= AGC_BLOCK)
+      audio_agc_block();
+   g = agc_gain + (agc_goal - agc_gain) * 0.0002f;   /* glides in about 0.1 s */
+   if ((float)pk * g > AGC_PEAK)
+      g = AGC_PEAK / (float)pk;                       /* limiter: down at once, back up gliding */
+   agc_gain = g;
+   *vl = (s32)((float)*vl * g);
+   *vr = (s32)((float)*vr * g);
+}
+
 static void SNDLIBRETROUpdateAudio(u32 *leftchanbuffer, u32 *rightchanbuffer, u32 num_samples)
 {
    const s32 *l = (const s32 *)leftchanbuffer;
@@ -527,8 +665,18 @@ static void SNDLIBRETROUpdateAudio(u32 *leftchanbuffer, u32 *rightchanbuffer, u3
       if (w - audio_ring_r >= AUDIO_RING_FRAMES)
          break;   /* the frontend is not taking audio: drop the rest */
       idx = (w & (AUDIO_RING_FRAMES - 1)) * 2;
-      audio_ring[idx]     = audio_clamp16(l[i]);
-      audio_ring[idx + 1] = audio_clamp16(r[i]);
+      if (agc_enabled)
+      {
+         s32 vl = l[i], vr = r[i];
+         audio_agc_frame(&vl, &vr);
+         audio_ring[idx]     = audio_clamp16(vl);
+         audio_ring[idx + 1] = audio_clamp16(vr);
+      }
+      else
+      {
+         audio_ring[idx]     = audio_clamp16(l[i]);
+         audio_ring[idx + 1] = audio_clamp16(r[i]);
+      }
       w++;
    }
    audio_ring_w = w;
@@ -564,6 +712,39 @@ static void audio_ring_flush(void)
       audio_batch_cb(&out[done * 2], c);
       done += c;
    }
+}
+
+/* [yabause] Drop the samples produced so far (BIOS skip: no sound from the fast BIOS run). */
+static void audio_ring_discard(void)
+{
+   if (audio_ring_lock == NULL)
+      return;
+   slock_lock(audio_ring_lock);
+   audio_ring_r = audio_ring_w;
+   slock_unlock(audio_ring_lock);
+}
+
+/* [yabause] BIOS skip: the real BIOS runs at full speed, without picture or sound, about 25 ms of frames
+   per retro_run, until the master SH2 reaches the security code of the disc's IP at 0x06002100 (the
+   recompiler sets g_yab_ip_started; the PC check is for the interpreter) or BIOS_SKIP_MAX frames have gone
+   by (no game disc: the BIOS menu). The game then starts from the state the BIOS leaves, the same as with
+   the intro. The quick load used before (YabauseQuickLoadGame) only copied some BIOS tables and loaded the
+   first file: Burning Rangers jumped to address 0 with it. The BIOS reaches 0x06002100 at frame 625. */
+#define BIOS_SKIP_MAX 1500
+static void bios_skip_run(void)
+{
+   const u64 t0 = YabauseGetTicks();
+   const u64 budget = yabsys.tickfreq / 40;
+   sh2regs_struct r;
+   do
+   {
+      PERCore->HandleEvents();
+      audio_ring_discard();
+      bios_skip_frames--;
+      SH2GetRegisters(MSH2, &r);
+      if (g_yab_ip_started || (r.PC & 0x1FFFF000) == 0x06002000)
+         bios_skip_frames = 0;
+   } while (bios_skip_frames > 0 && YabauseGetTicks() - t0 < budget);
 }
 
 static u32 SNDLIBRETROGetAudioSpace(void) { return audio_size; }
@@ -709,6 +890,8 @@ void YuiSwapBuffers(void)
       if ((prev_game_width != game_width) || (prev_game_height != game_height))
          retro_set_resolution();
       audio_size = soundlen;
+      if (bios_skip_frames > 0)   /* [yabause] BIOS skip: the BIOS runs without picture (bios_skip_run) */
+         return;
       YPERF_PUSH(YPERF_VIDCB);
       tex = YglSubOutputTexture(&tw, &th, &changed);
       if (tex && changed)
@@ -731,6 +914,8 @@ void YuiSwapBuffers(void)
       retro_set_resolution();
    audio_size = soundlen;
 
+   if (bios_skip_frames > 0)   /* [yabause] BIOS skip: the BIOS runs without picture (bios_skip_run) */
+      return;
    YPERF_PUSH(YPERF_SWAP);
    src = (const u8 *)dispbuffer;
    n = game_width * game_height;
@@ -814,6 +999,8 @@ void YuiSwapBuffers(void)
    if ((prev_game_width != game_width) || (prev_game_height != game_height))
       retro_set_resolution();
    audio_size = soundlen;
+   if (bios_skip_frames > 0)   /* [yabause] BIOS skip: the BIOS runs without picture (bios_skip_run) */
+      return;
    video_cb(RETRO_HW_FRAME_BUFFER_VALID, current_width, current_height, 0);
    one_frame_rendered = true;
 }
@@ -829,6 +1016,8 @@ static void context_reset(void)
       first_ctx_reset = 0;
       YabauseInit(&yinit);
       renderer_running = true;
+      yab_set_memory_maps();   /* [yabause] */
+      yab_apply_region();      /* [yabause] */
       retro_set_resolution();
       OSDChangeCore(OSDCORE_DUMMY);
    }
@@ -906,12 +1095,22 @@ void retro_get_system_info(struct retro_system_info *info)
    info->library_version  = "v" VERSION GIT_VERSION;
    info->need_fullpath    = true;
    info->block_extract    = false;
-   info->valid_extensions = "cue|iso|mds|ccd";
+   info->valid_extensions = "cue|iso|mds|ccd|chd";
 }
 
 void check_variables(void)
 {
    struct retro_variable var;
+
+   var.key = "yabasanshiro_skip_bios";
+   var.value = NULL;
+   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+      g_yab_skip_bios = (strcmp(var.value, "enabled") == 0);
+
+   var.key = "yabasanshiro_audio_normalize";
+   var.value = NULL;
+   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+      agc_enabled = (strcmp(var.value, "disabled") != 0);
 
    var.key = "yabasanshiro_force_hle_bios";
    var.value = NULL;
@@ -1133,47 +1332,53 @@ void retro_set_controller_port_device(unsigned port, unsigned device)
    }
 }
 
+/* [yabause] Save states (rewind too), written and read in memory (memory.c). Salvia reads back exactly
+   retro_serialize_size bytes, so the size has to be the same for the whole game: the size of a state
+   measured once, plus 64 KB of headroom, rounded up to 64 KB; retro_serialize pads the state with zeros
+   up to it and YabLoadStateBuffer takes the true length from the header. The state has no screenshot
+   any more, the one thing whose size changed while a game runs (it followed the output resolution). */
+static size_t yab_state_size = 0;
+
+static size_t yab_serialize_size(void)
+{
+   if (!renderer_running)
+      return 0;
+   if (yab_state_size == 0)
+   {
+      size_t sz = 0;
+      if (YabSaveStateBuffer(NULL, &sz) == 0 && sz > 0)
+         yab_state_size = (sz + 0x10000 + 0xFFFF) & ~(size_t)0xFFFF;
+   }
+   return yab_state_size;
+}
+
 size_t retro_serialize_size(void)
 {
-   // Disabling savestates until they are safe
-   void *buffer;
-   size_t size;
-   return 0;
-
-   ScspMuteAudio(SCSP_MUTE_SYSTEM);
-   YabSaveStateBuffer (&buffer, &size);
-   ScspUnMuteAudio(SCSP_MUTE_SYSTEM);
-
-   free(buffer);
-
-   return size;
+   return yab_serialize_size();
 }
 
 bool retro_serialize(void *data, size_t size)
 {
-   // Disabling savestates until they are safe
-   void *buffer;
-   size_t out_size;
-   int error;
+   size_t need = yab_serialize_size(), got = 0;
+
+   if (data == NULL || need == 0 || size < need)
+      return false;
+   if (YabSaveStateToBuffer(data, size, &got) != 0)
+      return false;
+   if (got < size)
+      memset((u8 *)data + got, 0, size - got);
    return true;
-
-   error = YabSaveStateBuffer (&buffer, &out_size);
-
-   memcpy(data, buffer, size);
-
-   free(buffer);
-   return !error;
 }
 
 bool retro_unserialize(const void *data, size_t size)
 {
-   // Disabling savestates until they are safe
-   int error;
-   return true;
-   error = YabLoadStateBuffer(data, size);
+   if (!renderer_running || data == NULL || size == 0)
+      return false;
+   if (YabLoadStateBuffer(data, size) != 0)
+      return false;
+   bios_skip_frames = 0;   /* [yabause] a loaded state ends the BIOS skip */
    retro_set_resolution();
-
-   return !error;
+   return true;
 }
 
 void retro_cheat_reset(void)
@@ -1245,7 +1450,9 @@ void retro_init(void)
       audio_ring_lock = slock_new();
    audio_ring_r = audio_ring_w = 0;
    perf_get_cpu_features_cb = NULL;
-   serialization_quirks = RETRO_SERIALIZATION_QUIRK_SINGLE_SESSION;
+   /* [yabause] raw host structures: a state loads in another session of the same build, not on a host of
+      the other endianness (the header says which; YabLoadStateStream refuses it) */
+   serialization_quirks = RETRO_SERIALIZATION_QUIRK_ENDIAN_DEPENDENT | RETRO_SERIALIZATION_QUIRK_PLATFORM_DEPENDENT;
    /* Performance level for interpreter CPU core is 16 */
    level                    = 16;
 
@@ -1315,6 +1522,7 @@ static int ygl_attach(void)
 bool retro_load_game_common()
 {
    enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_XRGB8888;
+   audio_agc_reset();   /* [yabause] new game: measure its level again */
    if (!environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &fmt))
       return false;
 #if defined(YAB_SOFT_RENDER)
@@ -1365,6 +1573,9 @@ bool retro_load_game_common()
    if (YabauseInit(&yinit) != 0)
       return false;
    renderer_running = true;
+   yab_state_size = 0;      /* [yabause] measured again for this game */
+   yab_set_memory_maps();
+   yab_apply_region();      /* [yabause] 50 Hz for PAL discs */
    OSDChangeCore(OSDCORE_DUMMY);
    retro_set_resolution();
 #if defined(YAB_YGL_RENDER)
@@ -1381,11 +1592,11 @@ static struct retro_input_descriptor input_desc[] = {
    { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP,    "D-Pad Up" },
    { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_DOWN,  "D-Pad Down" },
    { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "D-Pad Right" },
-   { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,     "B" },
+   { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,     "B" },
    { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L,     "X" },
-   { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,     "C" },
-   { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,     "A" },
-   { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,     "Y" },
+   { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,     "C" },
+   { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,     "A" },
+   { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,     "Y" },
    { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R,     "Z" },
    { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2,    "L" },
    { 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2,    "R" },
@@ -1399,11 +1610,11 @@ static struct retro_input_descriptor input_desc[] = {
    { 1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP,    "D-Pad Up" },
    { 1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_DOWN,  "D-Pad Down" },
    { 1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "D-Pad Right" },
-   { 1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,     "B" },
+   { 1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,     "B" },
    { 1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L,     "X" },
-   { 1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,     "C" },
-   { 1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,     "A" },
-   { 1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,     "Y" },
+   { 1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,     "C" },
+   { 1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,     "A" },
+   { 1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,     "Y" },
    { 1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R,     "Z" },
    { 1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2,    "L" },
    { 1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2,    "R" },
@@ -1417,11 +1628,11 @@ static struct retro_input_descriptor input_desc[] = {
    { 2, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP,    "D-Pad Up" },
    { 2, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_DOWN,  "D-Pad Down" },
    { 2, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "D-Pad Right" },
-   { 2, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,     "B" },
+   { 2, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,     "B" },
    { 2, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L,     "X" },
-   { 2, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,     "C" },
-   { 2, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,     "A" },
-   { 2, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,     "Y" },
+   { 2, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,     "C" },
+   { 2, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,     "A" },
+   { 2, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,     "Y" },
    { 2, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R,     "Z" },
    { 2, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2,    "L" },
    { 2, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2,    "R" },
@@ -1435,11 +1646,11 @@ static struct retro_input_descriptor input_desc[] = {
    { 3, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP,    "D-Pad Up" },
    { 3, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_DOWN,  "D-Pad Down" },
    { 3, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "D-Pad Right" },
-   { 3, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,     "B" },
+   { 3, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,     "B" },
    { 3, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L,     "X" },
-   { 3, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,     "C" },
-   { 3, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,     "A" },
-   { 3, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,     "Y" },
+   { 3, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,     "C" },
+   { 3, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,     "A" },
+   { 3, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,     "Y" },
    { 3, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R,     "Z" },
    { 3, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2,    "L" },
    { 3, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2,    "R" },
@@ -1453,11 +1664,11 @@ static struct retro_input_descriptor input_desc[] = {
    { 4, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP,    "D-Pad Up" },
    { 4, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_DOWN,  "D-Pad Down" },
    { 4, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "D-Pad Right" },
-   { 4, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,     "B" },
+   { 4, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,     "B" },
    { 4, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L,     "X" },
-   { 4, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,     "C" },
-   { 4, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,     "A" },
-   { 4, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,     "Y" },
+   { 4, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,     "C" },
+   { 4, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,     "A" },
+   { 4, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,     "Y" },
    { 4, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R,     "Z" },
    { 4, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2,    "L" },
    { 4, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2,    "R" },
@@ -1471,11 +1682,11 @@ static struct retro_input_descriptor input_desc[] = {
    { 5, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP,    "D-Pad Up" },
    { 5, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_DOWN,  "D-Pad Down" },
    { 5, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "D-Pad Right" },
-   { 5, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,     "B" },
+   { 5, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,     "B" },
    { 5, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L,     "X" },
-   { 5, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,     "C" },
-   { 5, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,     "A" },
-   { 5, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,     "Y" },
+   { 5, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,     "C" },
+   { 5, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,     "A" },
+   { 5, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,     "Y" },
    { 5, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R,     "Z" },
    { 5, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2,    "L" },
    { 5, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2,    "R" },
@@ -1489,11 +1700,11 @@ static struct retro_input_descriptor input_desc[] = {
    { 6, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP,    "D-Pad Up" },
    { 6, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_DOWN,  "D-Pad Down" },
    { 6, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "D-Pad Right" },
-   { 6, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,     "B" },
+   { 6, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,     "B" },
    { 6, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L,     "X" },
-   { 6, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,     "C" },
-   { 6, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,     "A" },
-   { 6, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,     "Y" },
+   { 6, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,     "C" },
+   { 6, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,     "A" },
+   { 6, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,     "Y" },
    { 6, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R,     "Z" },
    { 6, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2,    "L" },
    { 6, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2,    "R" },
@@ -1507,11 +1718,11 @@ static struct retro_input_descriptor input_desc[] = {
    { 7, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP,    "D-Pad Up" },
    { 7, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_DOWN,  "D-Pad Down" },
    { 7, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "D-Pad Right" },
-   { 7, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,     "B" },
+   { 7, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,     "B" },
    { 7, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L,     "X" },
-   { 7, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,     "C" },
-   { 7, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,     "A" },
-   { 7, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,     "Y" },
+   { 7, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,     "C" },
+   { 7, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,     "A" },
+   { 7, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,     "Y" },
    { 7, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R,     "Z" },
    { 7, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2,    "L" },
    { 7, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2,    "R" },
@@ -1525,11 +1736,11 @@ static struct retro_input_descriptor input_desc[] = {
    { 8, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP,    "D-Pad Up" },
    { 8, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_DOWN,  "D-Pad Down" },
    { 8, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "D-Pad Right" },
-   { 8, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,     "B" },
+   { 8, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,     "B" },
    { 8, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L,     "X" },
-   { 8, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,     "C" },
-   { 8, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,     "A" },
-   { 8, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,     "Y" },
+   { 8, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,     "C" },
+   { 8, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,     "A" },
+   { 8, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,     "Y" },
    { 8, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R,     "Z" },
    { 8, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2,    "L" },
    { 8, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2,    "R" },
@@ -1543,11 +1754,11 @@ static struct retro_input_descriptor input_desc[] = {
    { 9, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP,    "D-Pad Up" },
    { 9, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_DOWN,  "D-Pad Down" },
    { 9, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "D-Pad Right" },
-   { 9, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,     "B" },
+   { 9, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,     "B" },
    { 9, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L,     "X" },
-   { 9, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,     "C" },
-   { 9, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,     "A" },
-   { 9, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,     "Y" },
+   { 9, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,     "C" },
+   { 9, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,     "A" },
+   { 9, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,     "Y" },
    { 9, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R,     "Z" },
    { 9, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2,    "L" },
    { 9, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2,    "R" },
@@ -1561,11 +1772,11 @@ static struct retro_input_descriptor input_desc[] = {
    { 10, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP,    "D-Pad Up" },
    { 10, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_DOWN,  "D-Pad Down" },
    { 10, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "D-Pad Right" },
-   { 10, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,     "B" },
+   { 10, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,     "B" },
    { 10, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L,     "X" },
-   { 10, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,     "C" },
-   { 10, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,     "A" },
-   { 10, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,     "Y" },
+   { 10, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,     "C" },
+   { 10, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,     "A" },
+   { 10, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,     "Y" },
    { 10, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R,     "Z" },
    { 10, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2,    "L" },
    { 10, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2,    "R" },
@@ -1579,11 +1790,11 @@ static struct retro_input_descriptor input_desc[] = {
    { 11, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP,    "D-Pad Up" },
    { 11, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_DOWN,  "D-Pad Down" },
    { 11, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "D-Pad Right" },
-   { 11, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,     "B" },
+   { 11, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,     "B" },
    { 11, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L,     "X" },
-   { 11, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,     "C" },
-   { 11, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,     "A" },
-   { 11, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,     "Y" },
+   { 11, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,     "C" },
+   { 11, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,     "A" },
+   { 11, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,     "Y" },
    { 11, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R,     "Z" },
    { 11, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2,    "L" },
    { 11, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2,    "R" },
@@ -1604,6 +1815,26 @@ bool retro_load_game(const struct retro_game_info *info)
    check_variables();
 
    snprintf(full_path, sizeof(full_path), "%s", info->path);
+   /* [yabause] A .bin given directly (the frontend lists it next to its .cue) was opened as a single data
+      track, so the CD audio tracks were missing: no music in Darius Gaiden. Use the .cue of the same name
+      when there is one. */
+   {
+      const size_t len = strlen(full_path);
+      if (len > 4 && full_path[len - 4] == '.' &&
+          (full_path[len - 3] | 0x20) == 'b' && (full_path[len - 2] | 0x20) == 'i' && (full_path[len - 1] | 0x20) == 'n')
+      {
+         char cue[PATH_MAX];
+         snprintf(cue, sizeof(cue), "%s", full_path);
+         memcpy(cue + len - 3, "cue", 3);
+         if (does_file_exist(cue) != 1)
+            memcpy(cue + len - 3, "CUE", 3);
+         if (does_file_exist(cue) == 1)
+         {
+            log_cb(RETRO_LOG_INFO, "using %s instead of the .bin\n", cue);
+            snprintf(full_path, sizeof(full_path), "%s", cue);
+         }
+      }
+   }
    snprintf(bios_path, sizeof(bios_path), "%s%csaturn_bios.bin", g_system_dir, slash);
    if (does_file_exist(bios_path) != 1)
    {
@@ -1676,11 +1907,32 @@ void retro_unload_game(void)
    YglSubRelease();
 #endif
    renderer_running = false;
+   yab_state_size = 0;   /* [yabause] */
+}
+
+/* [yabause] The video format follows the region of the disc, which SmpcRecheckRegion reads from the
+   disc header during YabauseInit (area codes A, E and L: SMPC 0xA, 0xC, 0xD are the PAL ones). The core
+   started every game as NTSC (yinit.videoformattype), so a European disc ran at 60 Hz with 263 lines.
+   YabauseSetVideoFormat switches lines, frame time and sound (ScspChangeVideoFormat); the frontend reads
+   the 50 Hz from retro_get_system_av_info after retro_load_game. */
+static void yab_apply_region(void)
+{
+   int pal = 0;
+   if (SmpcInternalVars != NULL)
+   {
+      const u8 r = SmpcInternalVars->regionid;
+      pal = (r == 0xA || r == 0xC || r == 0xD);
+   }
+   if (pal != (yabsys.IsPal ? 1 : 0))
+      YabauseSetVideoFormat(pal ? VIDEOFORMATTYPE_PAL : VIDEOFORMATTYPE_NTSC);
+   if (log_cb)
+      log_cb(RETRO_LOG_INFO, "Saturn region %X: %s, %d Hz\n", SmpcInternalVars ? SmpcInternalVars->regionid : 0,
+             pal ? "PAL" : "NTSC", pal ? 50 : 60);
 }
 
 unsigned retro_get_region(void)
 {
-   return RETRO_REGION_NTSC;
+   return yabsys.IsPal ? RETRO_REGION_PAL : RETRO_REGION_NTSC;   /* [yabause] set by yab_apply_region */
 }
 
 unsigned retro_api_version(void)
@@ -1688,14 +1940,49 @@ unsigned retro_api_version(void)
     return RETRO_API_VERSION;
 }
 
+/* [yabause] RetroAchievements: the system RAM is the 2 MB block of both work RAMs, low (0x000000) then
+   high (0x100000), the layout of Beetle Saturn and of the rcheevos regions of the Saturn. Each 16-bit
+   word is kept in host order (T2 memory), so on a little-endian host the bytes are swapped as in Beetle
+   Saturn, where the sets are made; on the Xbox 360 the frontend swaps them (XOR 1). The backup RAM stays
+   with the core (backup.bin), no SAVE_RAM. */
+static int yab_wram_contiguous(void)
+{
+   return renderer_running && LowWram != NULL && HighWram == LowWram + 0x100000;
+}
+
 void *retro_get_memory_data(unsigned id)
 {
+   if ((id & RETRO_MEMORY_MASK) == RETRO_MEMORY_SYSTEM_RAM && yab_wram_contiguous())
+      return LowWram;
    return NULL;
 }
 
 size_t retro_get_memory_size(unsigned id)
 {
+   if ((id & RETRO_MEMORY_MASK) == RETRO_MEMORY_SYSTEM_RAM && yab_wram_contiguous())
+      return 0x200000;
    return 0;
+}
+
+/* The same RAM for frontends that use memory maps (RetroArch): Saturn addresses of both work RAMs. */
+static void yab_set_memory_maps(void)
+{
+   static struct retro_memory_descriptor desc[2];
+   static struct retro_memory_map map;
+   if (!yab_wram_contiguous())
+      return;
+   memset(desc, 0, sizeof(desc));
+   desc[0].flags = RETRO_MEMDESC_SYSTEM_RAM;
+   desc[0].ptr = LowWram;
+   desc[0].start = 0x00200000;
+   desc[0].len = 0x100000;
+   desc[1].flags = RETRO_MEMDESC_SYSTEM_RAM;
+   desc[1].ptr = HighWram;
+   desc[1].start = 0x06000000;
+   desc[1].len = 0x100000;
+   map.descriptors = desc;
+   map.num_descriptors = 2;
+   environ_cb(RETRO_ENVIRONMENT_SET_MEMORY_MAPS, &map);
 }
 
 void retro_deinit(void)
@@ -1709,6 +1996,7 @@ void retro_deinit(void)
 void retro_reset(void)
 {
    YabauseReset();
+   bios_skip_frames = -1;   /* [yabause] the BIOS skip starts again */
    VdpResume();
    // The following function crashes the core when you use "restart"
    //YabauseResetButton();
@@ -1784,7 +2072,17 @@ void retro_run(void)
 
    //YabauseExec(); runs from handle events
    if(PERCore)
-      PERCore->HandleEvents();
+   {
+      if (bios_skip_frames < 0)   /* [yabause] after loading or a reset */
+      {
+         g_yab_ip_started = 0;
+         bios_skip_frames = g_yab_skip_bios ? BIOS_SKIP_MAX : 0;
+      }
+      if (bios_skip_frames > 0)
+         bios_skip_run();
+      else
+         PERCore->HandleEvents();
+   }
 
    /* audio produced by the sound thread during this frame */
    audio_ring_flush();

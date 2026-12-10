@@ -27,6 +27,8 @@
 
 #define MAX_MALLOCS				4096
 
+#define SALVIA_ENVIRONMENT_UPDATE_LOAD_PROGRESS (RETRO_ENVIRONMENT_PRIVATE | 1)
+
 /***************************************************************************
 	Type definitions
 ***************************************************************************/
@@ -1744,8 +1746,10 @@ static int process_rom_entries(struct rom_load_data *romdata, const struct RomMo
 				const struct RomModule *baserom = romp;
 				int explength = 0;
 
+				if (environ_cb)
+					environ_cb(SALVIA_ENVIRONMENT_UPDATE_LOAD_PROGRESS, (void *)ROM_GETNAME(romp));
+
 				/* open the file */
-				log_cb(RETRO_LOG_INFO, LOGPRE "Opening ROM file: %s\n", ROM_GETNAME(romp));
 				if (!open_rom_file(romdata, romp))
 				{
 					if (ROM_GETBIOSFLAGS(romp) == (system_bios+1))

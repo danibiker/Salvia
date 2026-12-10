@@ -357,6 +357,29 @@ void ScspDspRunSample(ScspDsp* dsp, int n, u8 * sound_ram)
 }
 
 
+/* [yabause] Runs only the given steps, in order (the dry part of the program with the DSP off, see
+   ScspDryRoute in scsp.c). Where a skipped step comes before one, its shifter result is taken as 0,
+   as the analysis assumed. */
+void ScspDspRunSteps(ScspDsp* dsp, const u8 * idx, int cnt, u8 * sound_ram)
+{
+  const u32 mdec_ct = dsp->mdec_ct;
+  const u32 ring_mask = (0x2000 << dsp->rbl) - 1;
+  const u32 rbp12 = (u32)dsp->rbp << 12;
+  u16* const ram16 = (u16*)sound_ram;
+  struct dsp_reg r;
+  int k, prev;
+  if (cnt <= 0) return;
+  prev = idx[cnt - 1];
+  dsp_reg_load(&r, dsp);
+  for (k = 0; k < cnt; k++)
+  {
+    if (idx[k] != ((prev + 1) & 0x7F)) r.shift_reg = 0;
+    dsp_step(dsp, &r, dsp->mpro[idx[k]], ram16, mdec_ct, ring_mask, rbp12);
+    prev = idx[k];
+  }
+  dsp_reg_sichern(dsp, &r);
+}
+
 int ScspDspAssembleGetValue(char* instruction)
 {
    char temp[512] = { 0 };

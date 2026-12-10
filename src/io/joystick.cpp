@@ -1418,15 +1418,15 @@ void Joystick::setInfoButtons(){
 	//Dando valor a la ayuda de los botones que se muestra en el menu
 	const int num_port_buttons = sizeof(FRONTEND_BTN_VAL) / sizeof(FRONTEND_BTN_VAL[0]);
 	//Son las posiciones de los botones que nos interesan en FRONTEND_BTN_VAL y FRONTEND_BTN_TXT
-	const int buttonsToShowInfo[] = {4, 5, 7, 8, 9, 6, 10};
-	const bool mergeNextArr[] = {false, false, true, false, false, false};
+	const t_frontend_info_btn buttonsToShowInfo[] = {{4, false}, {5, false}, {7, true}, 
+										{8, false}, {9, false}, {6, false}, {10, false}};
 	const int num_port_buttons_info = sizeof(buttonsToShowInfo) / sizeof(buttonsToShowInfo[0]);
 
 	infoButtons.clear();	
 	for (int i=0; i < num_port_buttons_info; i++){
 		t_info_btn btn;
-		btn.description = FRONTEND_BTN_TXT[buttonsToShowInfo[i]];
-		const int sdlIdBtn = inputs.mapperFrontend.getSdlBtn(0, FRONTEND_BTN_VAL[buttonsToShowInfo[i]]);
+		btn.description = FRONTEND_BTN_TXT[buttonsToShowInfo[i].front_btn];
+		const int sdlIdBtn = inputs.mapperFrontend.getSdlBtn(0, FRONTEND_BTN_VAL[buttonsToShowInfo[i].front_btn]);
 
 		if (sdlIdBtn < 0)
 			continue;
@@ -1435,7 +1435,7 @@ void Joystick::setInfoButtons(){
 		 * de un circulo, asi que como mucho 6 caracteres. */
 		const std::string &joyName = inputs.physicalNames[0];
 		btn.text = JoyProfiles::buttonText(joyName, sdlIdBtn, 6);
-		btn.mergeNext = mergeNextArr[i];
+		btn.mergeNext = buttonsToShowInfo[i].mergeNext;
 
 		/* Doble circulo si el boton FISICO es un stick pulsado. Antes se miraba si
 		 * el texto era "L3" o "R3", y con las etiquetas del perfil ya no tiene por

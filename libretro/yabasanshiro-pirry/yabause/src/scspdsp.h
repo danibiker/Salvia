@@ -186,6 +186,7 @@ union ScspDspInstruction {
 void ScspDspDisasm(u8 addr, char *outstring);
 void ScspDspExec(ScspDsp* dsp, int addr, u8 * sound_ram);
 void ScspDspRunSample(ScspDsp* dsp, int n, u8 * sound_ram);
+void ScspDspRunSteps(ScspDsp* dsp, const u8 * idx, int cnt, u8 * sound_ram);   /* [yabause] */
 extern volatile u32 g_dsp_prog_gen;   /* incremented on every MPRO change */
 
 extern ScspDsp scsp_dsp;

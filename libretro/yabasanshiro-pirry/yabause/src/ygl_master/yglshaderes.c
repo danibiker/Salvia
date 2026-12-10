@@ -1085,7 +1085,7 @@ const GLchar * pYglprg_rbgcell_f[] = { Yglprg_rbgcell_f, NULL };
 static int id_rbg_s_vram = -1;
 static int id_rbg_s_pal = -1;
 static int id_rbg_color_offset = -1;
-#define YGLM_RBG_NUNI 26   /* [yabause] u_p0..u_p5, u_r0..u_r9, u_b0..u_b7, u_l0, u_l1 (nbg[0..103]) */
+#define YGLM_RBG_NUNI 27   /* [yabause] u_p0..u_p5, u_r0..u_r9, u_b0..u_b7, u_l0..u_l2 (nbg[0..107]) */
 static int id_rbg_p[YGLM_RBG_NUNI];
 int yglm_rbg_gpu_ok = 0;   /* PG_VDP2_RBGCELL compiled */
 
@@ -1339,7 +1339,7 @@ int YglProgramInit()
    {
       static const char * const rn[YGLM_RBG_NUNI] = { "u_p0", "u_p1", "u_p2", "u_p3", "u_p4", "u_p5",
          "u_r0", "u_r1", "u_r2", "u_r3", "u_r4", "u_r5", "u_r6", "u_r7", "u_r8", "u_r9",
-         "u_b0", "u_b1", "u_b2", "u_b3", "u_b4", "u_b5", "u_b6", "u_b7", "u_l0", "u_l1" };
+         "u_b0", "u_b1", "u_b2", "u_b3", "u_b4", "u_b5", "u_b6", "u_b7", "u_l0", "u_l1", "u_l2" };
       int k;
       for (k = 0; k < YGLM_RBG_NUNI; k++)
          id_rbg_p[k] = glGetUniformLocation(_prgid[PG_VDP2_RBGCELL], (const GLchar *)rn[k]);

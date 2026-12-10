@@ -582,7 +582,32 @@ void YglTMAllocate(YglTexture * output, unsigned int w, unsigned int h, unsigned
 
 
 
+u32 Vdp1FrameBufferCpuRead(u32 type, u32 addr);   /* [yabause] vdp1.cpp */
+
+#if YAB_PERF_DEEP
+static unsigned int v1rb_t0;   /* [yabause] start of the frame buffer read back (YP_T_V1RB) */
+#endif
 void VIDOGLVdp1ReadFrameBuffer(u32 type, u32 addr, void * out) {
+  /* [yabause] reads come from the VDP1 shadow frame buffer (exact words, see VIDSoftShadowEnable) */
+  if (!g_v1shadow) VIDSoftShadowEnable();   /* drawn in software up to this read (vidsoft.c): no GPU read back */
+  if (g_v1shadow) { VIDSoftShadowRead(type, addr, out); return; }
+  /* [yabause] Words past the drawn picture (rows below rheight, columns past rwidth) are not in the read
+     back of the GPU frame buffer, and their index went outside it. Games keep data there: Night Warriors
+     stores its palettes in the rows below the screen (0x25CBA820, row 234) and copies them back to work
+     RAM, so the characters came out in one colour. They come from the CPU copy of the draw buffer, where
+     every CPU write lands (vdp1.cpp). */
+  {
+    const int ln = (int)(addr >> 10);
+    const int px = (int)((addr & 0x3FF) >> 1) + (type == 2 ? 1 : 0);
+    if (ln >= _Ygl->rheight || px >= _Ygl->rwidth)
+    {
+      if (type == 1)
+        *(u16 *)out = (u16)Vdp1FrameBufferCpuRead(1, addr);
+      else if (type == 2)
+        *(u32 *)out = Vdp1FrameBufferCpuRead(2, addr);
+      return;
+    }
+  }
   if (_Ygl->smallfbo == 0) {
 
     glGenFramebuffers(1, &_Ygl->smallfbo);
@@ -615,7 +640,12 @@ void VIDOGLVdp1ReadFrameBuffer(u32 type, u32 addr, void * out) {
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, _Ygl->smallfbo);
     glBlitFramebuffer(0, 0, GlWidth, GlHeight, 0, 0, _Ygl->rwidth, _Ygl->rheight, GL_COLOR_BUFFER_BIT, GL_LINEAR);
 #else
-	YglBlitFramebuffer(_Ygl->vdp1FrameBuff[_Ygl->readframe], _Ygl->smallfbo, (float)_Ygl->rwidth / (float)GlWidth, (float)_Ygl->rheight / (float)GlHeight);
+	/* [yabause] the CPU reads the frame buffer VDP1 draws into (VDP1 manual; vidsoft reads its back buffer
+	   too), not the one on display. Burning Rangers draws a half size pass (system clip 176x112), reads it
+	   back for its transparent effects and then draws the scene into the same buffer: with the displayed
+	   buffer it got the previous scene, shown enlarged over the walls (black or flickering walls). */
+    YPROF_T0(v1rb_t0);
+	YglBlitFramebuffer(_Ygl->vdp1FrameBuff[_Ygl->drawframe], _Ygl->smallfbo, (float)_Ygl->rwidth / (float)GlWidth, (float)_Ygl->rheight / (float)GlHeight);
 #endif
     glBindFramebuffer(GL_FRAMEBUFFER, _Ygl->smallfbo);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, _Ygl->vdp1pixelBufferID);
@@ -623,6 +653,8 @@ void VIDOGLVdp1ReadFrameBuffer(u32 type, u32 addr, void * out) {
     glReadPixels(0, 0, _Ygl->rwidth, _Ygl->rheight, GL_RGBA, GL_UNSIGNED_BYTE, 0);
     YGLLOG("VIDOGLVdp1ReadFrameBuffer %d\n", _Ygl->drawframe);
     _Ygl->pFrameBuffer = (unsigned int *)glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, _Ygl->rwidth *  _Ygl->rheight * 4, GL_MAP_READ_BIT);
+    YPROF_T1(YP_T_V1RB, v1rb_t0);   /* [yabause] [PROF/FRM] v1rb: the read back waits for the GPU */
+    YPROF_INC(YP_V1RB);
     glBindFramebuffer(GL_FRAMEBUFFER,0);
 
     if (_Ygl->pFrameBuffer==NULL)
@@ -654,6 +686,9 @@ void VIDOGLVdp1ReadFrameBuffer(u32 type, u32 addr, void * out) {
       u8 g = *((u8*)(_Ygl->pFrameBuffer) + index + 1);
       u8 b = *((u8*)(_Ygl->pFrameBuffer) + index + 2);
       //*(u16*)out = ((val & 0x1f) << 10) | ((val >> 1) & 0x3e0) | ((val >> 11) & 0x1F) | 0x8000;
+      if (*((u8*)(_Ygl->pFrameBuffer) + index + 3) == 0)   /* [yabause] not drawn: 0x0000 (see case 2) */
+        *(u16*)out = 0x0000;
+      else
       *(u16*)out = ((r >> 3) & 0x1f) | (((g >> 3) & 0x1f) << 5) | (((b >> 3) & 0x1F)<<10) | 0x8000;
     }
     break;
@@ -674,8 +709,16 @@ void VIDOGLVdp1ReadFrameBuffer(u32 type, u32 addr, void * out) {
 
       /*  BBBBBGGGGGRRRRR */
       //*(u16*)out = ((val & 0x1f) << 10) | ((val >> 1) & 0x3e0) | ((val >> 11) & 0x1F) | 0x8000;
-      *(u32*)out = (((r2 >> 3) & 0x1f) | (((g2 >> 3) & 0x1f) << 5) | (((b2 >> 3) & 0x1F)<<10) | 0x8000)  |
-                  ((((r  >> 3) & 0x1f) | (((g  >> 3) & 0x1f) << 5) | (((b  >> 3) & 0x1F)<<10) | 0x8000) << 16) ;
+      /* [yabause] a pixel VDP1 did not draw (alpha 0: erased with colour 0) reads as 0x0000 like on the
+         hardware, not as 0x8000. Sega Ages OutRun reads back empty frame buffer areas and copies them into
+         VDP2 VRAM as NBG2/NBG3 characters: 0x8000 there became black stripes over the whole screen. */
+      {
+        const u32 a  = *((u8*)(_Ygl->pFrameBuffer) + index + 3);
+        const u32 a2 = *((u8*)(_Ygl->pFrameBuffer) + index + 7);
+        const u32 lo = a2 ? ((((r2 >> 3) & 0x1f) | (((g2 >> 3) & 0x1f) << 5) | (((b2 >> 3) & 0x1F)<<10) | 0x8000)) : 0;
+        const u32 hi = a  ? ((((r  >> 3) & 0x1f) | (((g  >> 3) & 0x1f) << 5) | (((b  >> 3) & 0x1F)<<10) | 0x8000)) : 0;
+        *(u32*)out = lo | (hi << 16);
+      }
 
     }
     break;
@@ -1046,7 +1089,12 @@ YglProgram * YglGetProgram( YglSprite * input, int prg )
 
    level->blendmode |= (input->blendmode&0x03);
 
-   if( input->uclipmode != level->uclipcurrent )
+   /* [yabause] a new user clipping rectangle with the same mode needs its own stencil too: Duke Nukem 3D
+      sets one per group of floor polygons, and the floor vanished outside the first rectangle */
+   if( input->uclipmode != level->uclipcurrent ||
+       ((input->uclipmode == 0x02 || input->uclipmode == 0x03) &&
+        (level->ux1 != Vdp1Regs->userclipX1 || level->uy1 != Vdp1Regs->userclipY1 ||
+         level->ux2 != Vdp1Regs->userclipX2 || level->uy2 != Vdp1Regs->userclipY2)) )
    {
       if( input->uclipmode == 0x02 || input->uclipmode == 0x03 )
       {
@@ -2223,6 +2271,10 @@ void YglRenderVDP1(void) {
 
    }
    level->prgcurrent = 0;
+   /* [yabause] the stencil holding the user clipping rectangle is cleared at the start of every VDP1
+      render, so the next frame must draw its rectangle again: forget the current mode and rectangle */
+   level->uclipcurrent = 0;
+   level->ux1 = level->uy1 = level->ux2 = level->uy2 = -1;
    
 #if 0
    if ( (((Vdp1Regs->TVMR & 0x08)==0) && ((Vdp1Regs->FBCR & 0x03)==0x03) )
@@ -2735,10 +2787,10 @@ void YglReset(void) {
      level->blendmode  = 0;
      level->prgcurrent = 0;
      level->uclipcurrent = 0;
-     level->ux1 = 0;
-     level->uy1 = 0;
-     level->ux2 = 0;
-     level->uy2 = 0;
+     level->ux1 = -1;   /* [yabause] no rectangle: the first clipped sprite always draws its own */
+     level->uy1 = -1;
+     level->ux2 = -1;
+     level->uy2 = -1;
      for( j=0; j< level->prgcount; j++ )
      {
          _Ygl->levels[i].prg[j].currentQuad = 0;

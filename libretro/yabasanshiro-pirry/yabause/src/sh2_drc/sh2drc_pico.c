@@ -142,6 +142,16 @@ void sh2drc_ram_written(unsigned int a, unsigned int len);
 #define WWR_COUNT(sh2) do { } while (0)
 #endif
 
+/* [yabause] The caches of the two SH2s are not coherent. The BIOS keeps its copy of the SCU interrupt mask
+   at 0x06000348 (SYS_SETSCUIM/SYS_CHGSCUIM read and write it through the cached address), and the master,
+   which calls them every frame, has that line in its cache. When the slave calls SYS_SETSCUIM, its write
+   reaches memory but not the master's cache: the master goes on with its own mask and its next
+   SYS_CHGSCUIM writes it back to the SCU. Astal's slave sets 0x0F at its start: without caches the master
+   took that value from memory, VBlank-IN/OUT stayed masked and the game waited for them for ever (the HLE
+   BIOS of Yabause ignores those calls from the slave for the same reason). A slave write to the cached
+   address of that word is left out of memory; the cache-through address (0x26000348) still writes it. */
+#define SLAVE_BIOS_IMASK_WRITE(a, sh2) ((sh2)->is_slave && (a) == 0x06000348u)
+
 /* not static: the write helpers of compiler.c jump here directly for work RAM (YAB_DRC_WRAM_FAST) */
 void REGPARM(3) sh2drc_w_wram8(u32 a, u32 d, SH2 *sh2)
 {
@@ -163,6 +173,11 @@ void REGPARM(3) sh2drc_w_wram16(u32 a, u32 d, SH2 *sh2)
 
 void REGPARM(3) sh2drc_w_wram32(u32 a, u32 d, SH2 *sh2)
 {
+  if (SLAVE_BIOS_IMASK_WRITE(a, sh2))
+  {
+    drc_wait_cycles += WRAM_CYC(a);
+    return;
+  }
   *(u32 *)(WRAM_PTR(a) + (a & 0xfffff)) = CPU_BE2(d);
   drc_wait_cycles += WRAM_CYC(a);
   WWR_COUNT(sh2);

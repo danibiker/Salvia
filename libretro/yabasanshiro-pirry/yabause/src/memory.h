@@ -437,6 +437,7 @@ extern "C" {
   int YabSaveStateStream(FILE *stream);
   int YabLoadStateStream(FILE *stream);
   int YabSaveStateBuffer(void **buffer, size_t *size);
+  int YabSaveStateToBuffer(void *buffer, size_t cap, size_t *size);   /* [yabause] into a fixed buffer (retro_serialize) */
   int YabLoadStateBuffer(const void *buffer, size_t size);
 
   int YabLoadCompressedState(const char *filename);

@@ -586,6 +586,7 @@ void Achievements::load_game(const uint8_t* rom, std::size_t rom_size, std::stri
 		case RC_CONSOLE_MEGA_DRIVE:  /* Genesis / Mega Drive (68000) */
 		case RC_CONSOLE_SEGA_CD:     /* Sega CD / Mega CD (68000) */
 		case RC_CONSOLE_SEGA_32X:    /* 32X (68000 + SH-2) */
+		case RC_CONSOLE_SATURN:      /* Saturn: el core guarda la work RAM en words de 16 bits del host */
 			byte_swap_memory = 1;
 			break;
 		case RC_CONSOLE_NINTENDO_64: /* RDRAM en palabras de 32 bits */

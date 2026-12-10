@@ -970,6 +970,8 @@ enum { xAX = 0, xCX, xDX, xBX, xSP, xBP, xSI, xDI,	// x86-64,i386 common
 } while (0)
 
 #define host_instructions_updated(base, end, force)	(void)(base),(void)(end)
+#define host_instructions_batch_begin()	do { } while (0)   /* [yabause] batching of the PPC cache maintenance */
+#define host_instructions_batch_end()	do { } while (0)
 #define	emith_update_cache()	/**/
 
 #define emith_rw_offs_max()	0xffffffffU

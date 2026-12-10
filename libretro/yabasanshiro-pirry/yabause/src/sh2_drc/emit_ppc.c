@@ -1797,6 +1797,49 @@ void __declspec(naked) ppc_icbi_one(int offset, const void *base)
 }
 #endif
 
+#ifdef _XBOX
+/* [yabause] Batched cache maintenance. Every link or unlink of translated code (sh2_drc_wcheck_ram,
+   sh2_translate) patched a jump and ran the whole sequence below for it: dcbst, sync, icbi, sync,
+   isync, and on the Xenon each sync waits for the memory system. Burning Rangers patches its own code
+   about 250 times a frame; each of those writes unlinks a few blocks and their reactivation links them
+   again: about 1300 patches and 2600 syncs per frame. Between host_instructions_batch_begin and
+   host_instructions_batch_end the patched lines get their dcbst at once and are remembered; at the end
+   one sync, the icbi of every line, one sync and one isync. The order for each line is the one above,
+   and no patched code runs before the end of the batch: the batches wrap the C calls the translated
+   code makes (the write check and the translation called by the dispatcher). */
+#define HIU_MAX_LINES 256
+static int hiu_depth = 0;
+static unsigned int hiu_lines[HIU_MAX_LINES];
+static int hiu_n = 0;
+
+static void host_instructions_flush_batch(void)
+{
+	int i;
+	if (hiu_n == 0)
+		return;
+	__sync();
+	for (i = 0; i < hiu_n; i++)
+		ppc_icbi_one(0, (const void *)hiu_lines[i]);
+	__sync();
+	__emit(0x4C00012C);  /* isync */
+	hiu_n = 0;
+}
+
+static void host_instructions_batch_begin(void)
+{
+	hiu_depth++;
+}
+
+static void host_instructions_batch_end(void)
+{
+	if (hiu_depth > 0 && --hiu_depth == 0)
+		host_instructions_flush_batch();
+}
+#else
+#define host_instructions_batch_begin()	do { } while (0)
+#define host_instructions_batch_end()	do { } while (0)
+#endif
+
 static NOINLINE void host_instructions_updated(void *base, void *end, int force)
 {
 	/* Strict C89 (MSVC Xbox 360): ALL declarations at the top of the block,
@@ -1807,6 +1850,21 @@ static NOINLINE void host_instructions_updated(void *base, void *end, int force)
 	(void)force;
 
 #ifdef _XBOX
+	if (hiu_depth > 0) {
+		/* [yabause] inside a batch: dcbst now, sync and icbi at host_instructions_batch_end */
+		ptr     = (char *)((unsigned int)base & ~127u);
+		end_ptr = (char *)end;
+		while (ptr < end_ptr) {
+			__dcbst(0, ptr);
+			if (hiu_n == 0 || hiu_lines[hiu_n - 1] != (unsigned int)ptr) {
+				if (hiu_n == HIU_MAX_LINES)
+					host_instructions_flush_batch();
+				hiu_lines[hiu_n++] = (unsigned int)ptr;
+			}
+			ptr += 128;
+		}
+		return;
+	}
 	/* Correct SMC sequence on PowerPC (PowerISA Book II 1.4 + Xenon errata),
 	 * validated empirically against the PPC dynarec in dosbox-pure:
 	 *

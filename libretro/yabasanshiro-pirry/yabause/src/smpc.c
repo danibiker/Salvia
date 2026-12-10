@@ -644,6 +644,18 @@ void SmpcExec(s32 t) {
 
 u8 FASTCALL SmpcReadByte(u32 addr) {
    addr &= 0x7F;
+   /* [yabause] A light gun in direct mode: the pins set as inputs (DDR bit 0) read its live state (trigger
+      0x10, start 0x20, active low). PDR only took it when the game wrote 0x7F, and kept the value of the ID
+      check (0x7C, nothing pressed) after a DDR write. Virtua Cop reads the port after both: a held start
+      read pressed and released on alternate frames, and the game paused and resumed while it was held. */
+   if (addr == 0x075 || addr == 0x077) {
+     const int p = (addr == 0x077);
+     const PortData_struct *pd = p ? &PORTDATA2 : &PORTDATA1;
+     if (pd->data[1] == PERGUN) {
+       const u8 in = (u8)(~SmpcRegs->DDR[p] & 0x7F);
+       return (u8)((SmpcRegs->PDR[p] & ~in) | (pd->data[2] & in));
+     }
+   }
    if (addr == 0x063) {
      bustmp &= ~0x01;
      bustmp |= SmpcRegs->SF;
@@ -989,7 +1001,7 @@ int SmpcLoadState(FILE *fp, int version, int size)
       else if ((size - 48) == 24)
          yread(&check, (void *)SmpcInternalVars, 24, 1, fp);
       else
-         fseek(fp, size - 48, SEEK_CUR);
+         ys_fseek(fp, size - 48, SEEK_CUR);
    }
    else if (version == 2)
       yread(&check, (void *)SmpcInternalVars, internalsizev2, 1, fp);

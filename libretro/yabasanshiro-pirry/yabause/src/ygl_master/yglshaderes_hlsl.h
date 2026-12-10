@@ -701,12 +701,15 @@ YGLM_NBGCELL_BODY \
 "uniform float4 u_b6;\n" \
 "uniform float4 u_b7;\n" \
 "uniform float4 u_l0;\n" \
-"uniform float4 u_l1;\n"
+"uniform float4 u_l1;\n" \
+"uniform float4 u_l2;\n"
 
 /* [yabause] u_b0..u_b7: parameter B for RPMD 2 (u_l0.x), where the coefficient of A has the MSB:
    b0/b1 as r0/r1, b2 = kx ky screenover, b3 = MaxH MaxV plane size, b4..b7 the plane addresses.
    u_l0.y: line color screen pass (the colour of the line color table instead of the dot):
-   u_l0.z table address, u_l0.w one entry per line; u_l1.x its alpha (CCRLB). */
+   u_l0.z table address, u_l0.w one entry per line; u_l1.x its alpha (CCRLB).
+   RPMD 3: u_l2.x on, u_l2.y window area outside, window from u_l1.z to u_l1.w (ri) and u_l2.z to
+   u_l2.w (rj), ends included; outside the window area parameter B (YglRbgRpWindow). */
 #define YGLM_RBG_FUNCS \
 "float tz(float v) { return v < 0.0 ? -floor(-v) : floor(v); }\n" \
 "float or7(float a, float b)\n" \
@@ -734,7 +737,12 @@ YGLM_CELL_DECL \
 "  float lad = -1.0;\n" \
 "  float rh, rv, pnum, pc;\n" \
 "  float4 pa, q0, q1, q4, q5, g0, g1, g2, g3;\n" \
-"  if (u_r3.y > 0.5) {\n" \
+"  if (u_l2.x > 0.5) {\n" \
+"    float inw = (ri >= u_l1.z && ri <= u_l1.w && rj >= u_l2.z && rj <= u_l2.w) ? 1.0 : 0.0;\n" \
+"    if (u_l2.y > 0.5) inw = 1.0 - inw;\n" \
+"    if (inw < 0.5) useb = 1.0;\n" \
+"  }\n" \
+"  if (u_r3.y > 0.5 && useb < 0.5) {\n" \
 "    float kidx = tz(tz(u_r2.z * rj) + u_r2.w * ri);\n" \
 "    float kv;\n" \
 "    float msb = 0.0;\n" \

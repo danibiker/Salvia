@@ -486,6 +486,7 @@ struct block_desc {
   int size_lit;              // ..of (insns+)literal pool
   u8 *tcache_ptr;            // start address of block in cache
   u16 crc;                   // crc of insns and literals
+  u32 hash;                  // [yabause] dr_block_hash of insns and literals
   u16 active;                // actively used or deactivated?
   struct block_list *list;
 #if (DRC_DEBUG & 2)
@@ -1225,6 +1226,38 @@ static void dr_rm_block_entry(struct block_desc *bd, int tcache_id, u32 nolit, i
     bd->entry_count = 0;
   }
   emith_update_cache();
+}
+
+extern volatile int g_yab_ip_started;   /* [yabause] yabause.c (this file cannot include yabause.h) */
+/* [yabause] hash (FNV-1a) of the exact SH2 halfwords of a block: its code and its literal pool */
+static u32 dr_block_hash(const u16 *base, u32 addr, int size, u32 addr_lit, int size_lit)
+{
+  u32 h = 2166136261u, a;
+  for (a = addr; a < addr + size; a += 2)
+    h = (h ^ base[a / 2]) * 16777619u;
+  for (a = addr_lit; a < addr_lit + size_lit; a += 2)
+    h = (h ^ base[a / 2]) * 16777619u;
+  return h;
+}
+
+/* [yabause] an inactive block at addr whose code and literals are unchanged, found without the scan of
+   sh2_translate: self-modifying games (Burning Rangers patches about 250 instructions per frame) switch
+   between a few variants of the same code, and scanning again every reactivated block was most of the
+   translation time (about 9000 reactivations per second, all of them reuses) */
+static struct block_desc *dr_find_inactive_block_fast(int tcache_id, const u16 *base, u32 addr)
+{
+  struct block_list *current;
+
+  for (current = inactive_blocks[tcache_id]; current != NULL; current = current->next) {
+    struct block_desc *block = current->block;
+    if (block->addr == addr &&
+        block->hash == dr_block_hash(base, block->addr, block->size, block->addr_lit, block->size_lit))
+    {
+      rm_from_block_lists(block);
+      return block;
+    }
+  }
+  return NULL;
 }
 
 static struct block_desc *dr_find_inactive_block(int tcache_id, u16 crc,
@@ -3478,8 +3511,9 @@ static void *dr_get_pc_base(u32 pc, SH2 *sh2);
 static void sh2_smc_rm_blocks(u32 a, int len, int tcache_id, int free);
 #if YAB_PERF_DEEP
 #include <string.h>
-static void REGPARM(2) *sh2_translate_prof(SH2 *sh2, int tcache_id);
+static void REGPARM(2) *sh2_translate_prof(SH2 *sh2, int tcache_id);
 #endif
+static void REGPARM(2) *sh2_translate_batched(SH2 *sh2, int tcache_id);   /* [yabause] below */
 
 static void REGPARM(2) *sh2_translate(SH2 *sh2, int tcache_id)
 {
@@ -3547,6 +3581,18 @@ static void REGPARM(2) *sh2_translate(SH2 *sh2, int tcache_id)
     /* Predictable crash (NULL deref) instead of silently continuing. */
     *(volatile int *)0 = 0xDEAD0009;
     return NULL;  /* unreachable */
+  }
+
+  // [yabause] the master reached the security code of the disc's IP: the BIOS intro is over (libretro.c, BIOS skip)
+  if (!sh2->is_slave && (base_pc & 0x1FFFFFFF) == 0x06002100)
+    g_yab_ip_started = 1;
+
+  // [yabause] an inactive block at this PC with the same code and literals: reactivated without scan_block
+  block = dr_find_inactive_block_fast(tcache_id, dr_pc_base, base_pc);
+  if (block) {
+    dr_activate_block(block, tcache_id, sh2->is_slave);
+    emith_update_cache();
+    return block->entryp[0].tcache_ptr;
   }
 
   // initial passes to disassemble and analyze the block
@@ -3690,6 +3736,7 @@ static void REGPARM(2) *sh2_translate(SH2 *sh2, int tcache_id)
     base_literals, end_literals-base_literals, crc, sh2->is_slave, &blkid_main);
   if (block == NULL)
     return NULL;
+  block->hash = dr_block_hash(dr_pc_base, base_pc, end_pc - base_pc, base_literals, end_literals - base_literals);
 
   block_entry_ptr = tcache_ptr;
   dbg(2, "== %csh2 block #%d,%d %08x-%08x,%08x-%08x -> %p", sh2->is_slave ? 's' : 'm',
@@ -5785,7 +5832,7 @@ static void sh2_generate_utils(void)
 #if YAB_PERF_DEEP
   emith_abicall(sh2_translate_prof);
 #else
-  emith_abicall(sh2_translate);
+  emith_abicall(sh2_translate_batched);
 #endif
   emith_tst_r_r_ptr(RET_REG, RET_REG);
   EMITH_SJMP_START(DCOND_EQ);
@@ -5998,13 +6045,24 @@ static void sh2_generate_utils(void)
   host_insn_count = hic;
 #endif
 }
+/* [yabause] the translation called by the dispatcher, with the cache maintenance of its links batched
+   (host_instructions_batch_begin, emit_ppc.c) */
+static void REGPARM(2) *sh2_translate_batched(SH2 *sh2, int tcache_id)
+{
+  void *r;
+  host_instructions_batch_begin();
+  r = sh2_translate(sh2, tcache_id);
+  host_instructions_batch_end();
+  return r;
+}
+
 
 #if YAB_PERF_DEEP
 /* [yabause] yab_prof.h: translations timed (the dispatcher calls this instead of sh2_translate) */
 static void REGPARM(2) *sh2_translate_prof(SH2 *sh2, int tcache_id)
 {
   unsigned int t0 = yab_prof_tick();
-  void *r = sh2_translate(sh2, tcache_id);
+  void *r = sh2_translate_batched(sh2, tcache_id);
   yab_prof_c[YP_T_TRANS] += yab_prof_tick() - t0;
   yab_prof_c[YP_TRANS]++;
   return r;
@@ -6179,17 +6237,23 @@ void sh2_drc_wcheck_ram(u32 a, unsigned len, SH2 *sh2)
 {
 #if YAB_PERF_DEEP
   unsigned int t0 = yab_prof_tick();
+  host_instructions_batch_begin();
   sh2_smc_rm_blocks(a, len, 0, 0);
+  host_instructions_batch_end();
   yab_prof_c[YP_T_WCHK] += yab_prof_tick() - t0;
   yab_prof_c[YP_WCHK]++;
 #else
+  host_instructions_batch_begin();
   sh2_smc_rm_blocks(a, len, 0, 0);
+  host_instructions_batch_end();
 #endif
 }
 
 void sh2_drc_wcheck_da(u32 a, unsigned len, SH2 *sh2)
 {
+  host_instructions_batch_begin();
   sh2_smc_rm_blocks(a, len, 1 + sh2->is_slave, 0);
+  host_instructions_batch_end();
 }
 
 int sh2_execute_drc(SH2 *sh2c, int cycles)

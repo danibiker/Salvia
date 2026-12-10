@@ -222,6 +222,7 @@ void SH2Reset(SH2_struct *context)
    // only (see sh2core.h)
    context->frtIcMergedEdges = 0;
    context->frtIcIntOwed = 0;
+   context->frtFtcsrRead = 0;
 
    // Reset Interrupts
    memset((void *)context->interrupts, 0, sizeof(interrupt_struct) * MAX_INTERRUPTS);
@@ -1203,6 +1204,7 @@ u8 FASTCALL OnchipReadByte(u32 addr) {
          return CurrentSH2->onchip.TIER;
       case 0x011:
        // if (CurrentSH2->onchip.FTCSR & 0x80) { LOG("Read FTCSR = 0x80"); }
+         CurrentSH2->frtFtcsrRead |= CurrentSH2->onchip.FTCSR;   /* [yabause] see the FTCSR write */
          return CurrentSH2->onchip.FTCSR;
       case 0x012:         
          return CurrentSH2->onchip.FRC.part.H;
@@ -1458,7 +1460,16 @@ void FASTCALL OnchipWriteByte(u32 addr, u8 val) {
          }
          return;
       case 0x011:
-         CurrentSH2->onchip.FTCSR = (CurrentSH2->onchip.FTCSR & (val & 0xFE)) | (val & 0x1);
+         /* [yabause] A flag is cleared only by writing 0 after it was read as 1 (SH7604 manual): the old code
+            cleared any flag written as 0. Burning Rangers' slave reads FTCSR (ICF 0), the master rings the
+            doorbell (ICF 1) and the slave then writes 0: the new ICF was lost, the slave went to sleep with
+            four jobs posted and the job slots stayed busy for good, so the master stopped handing work to
+            the slave, ran out of VDP1 command space and dropped the far walls and the ceiling. */
+         {
+            const u8 rd = CurrentSH2->frtFtcsrRead & 0x8E;
+            CurrentSH2->onchip.FTCSR = (u8)((CurrentSH2->onchip.FTCSR & 0x8E & ~(rd & ~val)) | (val & 0x1));
+            CurrentSH2->frtFtcsrRead = 0;
+         }
          /* If this clear swallows an ICF behind which a banked (newer) edge
             is hidden, set ICF again and re-raise the interrupt if needed. */
          if (!(CurrentSH2->onchip.FTCSR & 0x80) && CurrentSH2->frtIcMergedEdges > 0) {

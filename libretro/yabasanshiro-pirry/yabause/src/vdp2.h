@@ -407,6 +407,7 @@ extern Vdp2Internal_struct Vdp2Internal;
 extern s64 lastticks;   /* signed, see vdp2.cpp */
 extern int vdp2_is_odd_frame;
 extern Vdp2 Vdp2Lines[270];
+extern Vdp2 * Vdp2LinesRender;   /* [yabause] per-line registers of the frame being drawn */
 
 struct CellScrollData
 {
