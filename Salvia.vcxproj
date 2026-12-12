@@ -8671,7 +8671,9 @@
     <ClCompile Include="src\cheats\cheatmanager.cpp" />
     <ClCompile Include="src\cheats\rdbreader.cpp" />
     <ClCompile Include="src\const\constant.cpp" />
+    <ClCompile Include="src\db\dbupdater.cpp" />
     <ClCompile Include="src\db\romdatabase.cpp" />
+    <ClCompile Include="src\db\romhistory.cpp" />
     <ClCompile Include="src\db\sqlite3.c">
       <CompileAs>CompileAsC</CompileAs>
     </ClCompile>

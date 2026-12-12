@@ -353,6 +353,7 @@ typedef enum {
 		ico_menu_check,
 		ico_menu_error,
 		ico_favorite,
+		ico_history,
 		ico_input_dpad_u,
 		ico_input_dpad_d,
 		ico_input_dpad_l,

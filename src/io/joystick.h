@@ -13,6 +13,10 @@
 //independientemente de como sea fisicamente el dispositivo.
 #define MAX_HAT_POSITIONS 9
 
+//Indica el numer de frames que se mantiene el boton de start pulsado antes de liberarlo. 
+//Se necesita en la xbox porque el boton de start no tiene evento de button down
+#define NUM_HOLD_FRAMES 10
+
 /* Acciones del frontend, en el orden en que salen en el menu de asignacion. La
  * POSICION es lo que manda: es el sufijo de la clave i18n (menu.controls.frontkeyN)
  * y el indice de FRONTEND_BTN_TXT. Anadir SIEMPRE al final.

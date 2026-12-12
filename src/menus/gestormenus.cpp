@@ -174,6 +174,7 @@ void GestorMenus::inicializar(CfgLoader *refConfig, Joystick *joystick) {
 	Menu* menuSearchGamesGuide = new Menu(LanguageManager::instance()->get("menu.guides.title"), face_h_big * 2, this->getW() - marginX, menuRaiz);
 	Menu* parentAchievements = new Menu(LanguageManager::instance()->get("menu.achievement.title"), menuRaiz);
 	Menu* menuUpdater = new Menu(LanguageManager::instance()->get("menu.updater.title"), menuRaiz);
+	menuHistory = new Menu(LanguageManager::instance()->get("menu.history.title"), menuRaiz);
 
 
 	//Rellenamos algunas listas necesarias
@@ -222,6 +223,11 @@ void GestorMenus::inicializar(CfgLoader *refConfig, Joystick *joystick) {
 	menuRaiz->opciones.push_back(new OpcionSubMenu(LanguageManager::instance()->get("menu.achievement.title"), parentAchievements, ico_achievements));
 	menuRaiz->opciones.push_back(submenuSearchGuides);
 	menuRaiz->opciones.push_back(new OpcionSubMenu(LanguageManager::instance()->get("menu.updater.title"), menuUpdater, ico_updater));
+	OpcionSubMenu *submenuHistory = new OpcionSubMenu(LanguageManager::instance()->get("menu.history.title"), menuHistory, ico_history);
+	submenuHistory->callback = &GestorMenus::fillHistoryMenuAction;
+	submenuHistory->context = this;	
+	menuRaiz->opciones.push_back(submenuHistory);
+
 	//Acciones del menu principal para guardar las opciones, volver al juego y salir de Salvia
 	menuRaiz->opciones.push_back(new OpcionExec<CfgLoader>(LanguageManager::instance()->get("menu.main.saveconfig"), &GestorMenus::guardarMainConfig, refConfig, ico_saving, this));
 	menuRaiz->opciones.push_back(new OpcionExec<CONFIG_STATUS>(LanguageManager::instance()->get("menu.main.return"), &GestorMenus::volverEmulacion, &status, ico_resume, this));
@@ -243,6 +249,76 @@ void GestorMenus::inicializar(CfgLoader *refConfig, Joystick *joystick) {
 	todosLosMenus.push_back(menuScrapper);
 	todosLosMenus.push_back(parentAchievements);
 	todosLosMenus.push_back(menuSearchGamesGuide);
+	todosLosMenus.push_back(menuHistory);
+}
+
+std::string GestorMenus::fillHistoryMenuAction(void* inst){
+	GestorMenus* gestorMenus = static_cast<GestorMenus*>(inst);
+	vector<unique_ptr<GameHistory>> listHistory;
+	RomHistory rh;
+
+	gestorMenus->menuHistory->opciones.clear();
+	rh.open();
+	rh.loadHistory(listHistory);
+	std::string lastSystem;
+
+	for (int i=0; i < (int)listHistory.size(); i++){
+		GameHistoryMenu menuElem;
+		menuElem.gameTitle = listHistory[i]->gameTitle;
+		menuElem.longFileName = listHistory[i]->longFileName;
+		menuElem.system = listHistory[i]->system;
+
+		if (lastSystem != menuElem.system){
+			lastSystem = menuElem.system;
+			GameHistoryMenu menuSection;
+			menuSection.gameTitle = listHistory[i]->system.substr(listHistory[i]->system.find("_") + 1);
+			menuSection.longFileName = "";
+			menuSection.system = listHistory[i]->system;
+
+			menuSection.isSection = true;
+			OpcionHistory *historySection = new OpcionHistory(menuSection);
+			historySection->callback = &GestorMenus::removeHistory;
+			historySection->context = inst;
+
+			gestorMenus->menuHistory->opciones.push_back(historySection);
+		}
+
+		OpcionHistory *historyElem = new OpcionHistory(menuElem);
+		historyElem->callback = &GestorMenus::gameLaunchAction;
+		historyElem->context = inst;
+
+		gestorMenus->menuHistory->opciones.push_back(historyElem);
+	}
+	return "";
+}
+
+std::string GestorMenus::gameLaunchAction(void* inst, void* value){
+	GestorMenus* gestorMenus = static_cast<GestorMenus*>(inst);
+	GameHistoryMenu* gameHistoryMenu = static_cast<GameHistoryMenu*>(value);
+
+	if (gameHistoryMenu != NULL){
+		LOG_DEBUG("Launching %s from system %s", gameHistoryMenu->gameTitle.c_str(), gameHistoryMenu->system.c_str());
+		gestorMenus->status = LAUNCH_GAME_HISTORY;
+	}
+		
+	return "";
+}
+
+std::string GestorMenus::removeHistory(void* inst, void* value){
+	GestorMenus* gestorMenus = static_cast<GestorMenus*>(inst);
+	GameHistoryMenu* gameHistoryMenu = static_cast<GameHistoryMenu*>(value);
+
+	if (gameHistoryMenu != NULL){
+		LOG_DEBUG("removing %s from system %s", gameHistoryMenu->gameTitle.c_str(), gameHistoryMenu->system.c_str());
+		RomHistory rh;
+		rh.open();
+		GameHistory gh;
+		gh.system = gameHistoryMenu->system;
+		rh.deleteSystem(gh);
+		fillHistoryMenuAction(inst);
+	}
+
+	return "";
 }
 
 void GestorMenus::poblarMenuLogros(Menu* parentAchievements, CfgLoader *refConfig){
@@ -338,7 +414,15 @@ void GestorMenus::poblarMenuEmulacion(Menu* menuEmulation, CfgLoader *refConfig)
 	listaLang->callback = &GestorMenus::selectLang;
 	listaLang->context  = langMenuData;
 
+	//--------Actualizar base de datos de roms ---------
+	menuEmulation->opciones.push_back(new OpcionExec<CONFIG_STATUS>(LanguageManager::instance()->get("menu.updatedb.start"), &GestorMenus::updateRomDb, &status, ico_resume, this));
 }
+
+std::string GestorMenus::updateRomDb(CONFIG_STATUS *st){
+	*st = UPDATE_DB;
+	return "";
+}
+
 void GestorMenus::poblarMenuUpdater(Menu* menuEntrada, CfgLoader *refConfig){
 	this->menuUpdaterBios = new Menu(LanguageManager::instance()->get("menu.updater.bios"), menuEntrada);
 	todosLosMenus.push_back(this->menuUpdaterBios);
@@ -355,7 +439,6 @@ void GestorMenus::poblarMenuUpdater(Menu* menuEntrada, CfgLoader *refConfig){
 	submenuUpdaterSbi->callback = &GestorMenus::fillSbiMenuAction;
 	submenuUpdaterSbi->context = this;	
 	menuEntrada->opciones.push_back(submenuUpdaterSbi);
-
 }
 
 std::string GestorMenus::fillSbiMenuAction(void* inst){
@@ -1194,6 +1277,8 @@ void GestorMenus::poblarMenuCoreOverrides(Menu *menu, CfgLoader *refConfig){
 	const std::string intScaleTypeTxt = LanguageManager::instance()->get("menu.options.integerscale.type");
 	const std::string syncTypeTxt = LanguageManager::instance()->get("menu.options.sync");
 	const std::string showDirTxt = LanguageManager::instance()->get("menu.options.showdir");
+	const std::string rewindTxt = LanguageManager::instance()->get("menu.options.rewind");
+	const std::string databaseTxt = LanguageManager::instance()->get("menu.options.database");
 	const std::string recursiveFilesTxt = LanguageManager::instance()->get("menu.options.listrecursive");
 	const std::string autoOverrideTxt = LanguageManager::instance()->get("menu.core.overrides.auto");
 
@@ -1263,6 +1348,10 @@ void GestorMenus::poblarMenuCoreOverrides(Menu *menu, CfgLoader *refConfig){
 		menuCore->opciones.push_back(new OpcionBool(recursiveFilesTxt, &refConfig->emulators[i]->config.menu_directory_recursive));
 		//Show directories (no effect if menu_directory_recursive enabled)
 		menuCore->opciones.push_back(new OpcionBool(showDirTxt, &refConfig->emulators[i]->config.menu_show_directories));
+		//Enable rewind
+		menuCore->opciones.push_back(new OpcionBool(rewindTxt, &refConfig->emulators[i]->config.enableRewind));
+		//Enable game database
+		menuCore->opciones.push_back(new OpcionBool(databaseTxt, &refConfig->emulators[i]->config.use_rom_file));
 		//Button to save configuration of the selected core
 		t_save_override *overr = new t_save_override(i, refConfig);
 		menuCore->opciones.push_back(new OpcionExec<t_save_override>(LanguageManager::instance()->get("menu.main.saveconfig"), 
@@ -2430,7 +2519,7 @@ std::string GestorMenus::confirmar(t_option_action *result) {
 		k->lastTimeAsked = SDL_GetTicks();
 		status = POLLING_INPUTS;
 	} else if (opt->tipo == OPC_EXEC || opt->tipo == OPC_SAVESTATE || opt->tipo == OPC_SHOW_TXT || opt->tipo == OPC_SHOW_TXT_VAL 
-		 || opt->tipo == OPC_SHOW_DYNTXT_VAL || opt->tipo == OPC_FAQ_SEARCH || opt->tipo == OPC_FAQ_SELECT) {
+		 || opt->tipo == OPC_SHOW_DYNTXT_VAL || opt->tipo == OPC_FAQ_SEARCH || opt->tipo == OPC_FAQ_SELECT || opt->tipo == OPC_HISTORY) {
 		Opcion* e = (Opcion*)opt;
 		std::string ret = e->ejecutar();
 
@@ -2755,6 +2844,12 @@ void GestorMenus::draw(SDL_Surface *video_page){
 
 		SDL_Color valueColor = Constant::colors[clWhite].sdlColor;
 
+		const int screenPos = listPos - this->iniPos;
+        const int fontHeightRect = screenPos * face_h;
+        const int lineBackground = -1;
+        SDL_Color lineTextColor = listPos == this->curPos ? Constant::colors[clBlack].sdlColor : Constant::colors[clWhite].sdlColor;
+		valueColor = listPos == this->curPos ? Constant::colors[clBlack].sdlColor : valueColor;
+
 		if (option->tipo == OPC_SAVESTATE){
 			drawSavestateWithImage(listPos, (OpcionSavestate *) option, video_page);
 			continue;
@@ -2825,21 +2920,22 @@ void GestorMenus::draw(SDL_Surface *video_page){
 					valueColor = Constant::colors[*OptVal->color].sdlColor;
 				}
 			}
+		} else if (option->tipo == OPC_HISTORY){
+			GameHistoryMenu OptVal = static_cast<GameHistoryMenu>(((OpcionHistory *)option)->valor);
+			if (OptVal.isSection && listPos != this->curPos){
+				lineTextColor = Constant::colors[clBkgMenu].sdlColor;
+			}
+			line = option->titulo.getStr().c_str();
 		} else {
 			line = option->titulo.getStr().c_str();
 		}
 
-		const int screenPos = listPos - this->iniPos;
-        const int fontHeightRect = screenPos * face_h;
-        const int lineBackground = -1;
-        SDL_Color lineTextColor = listPos == this->curPos ? Constant::colors[clBlack].sdlColor : Constant::colors[clWhite].sdlColor;
-		valueColor = listPos == this->curPos ? Constant::colors[clBlack].sdlColor : valueColor;
+		
+        int y = this->getY() + fontHeightRect;
+		SDL_Rect rectElem = {this->getX(), y, this->getW() - marginX, face_h};
 
         //Drawing a faded background selection rectangle
         if (listPos == this->curPos){
-            int y = this->getY() + fontHeightRect;
-			SDL_Rect rectElem = {this->getX(), y, this->getW() - marginX, face_h};
-			
             if (video_page->h >= 480){
 				SDL_BlitSurface(selecAlphaRec, NULL, video_page, &rectElem);
             } else {
@@ -2864,11 +2960,15 @@ void GestorMenus::draw(SDL_Surface *video_page){
 			drawKeys(listPos, (OpcionKey *)option, video_page);
 		} else if (option->tipo == OPC_BOOLEANA){
 			drawBooleanSwitch(listPos, (OpcionBool *)option, video_page);			
+		} else if (option->tipo == OPC_HISTORY){
+			GameHistoryMenu OptVal = static_cast<GameHistoryMenu>(((OpcionHistory *)option)->valor);
+			if (OptVal.isSection){
+				fastline(video_page, rectElem.x, rectElem.y + rectElem.h, rectElem.x + rectElem.w, rectElem.y + rectElem.h, Constant::colors[clBkgMenu].sdlColor);
+			}
 		} else if (!value.empty()){
 			const int pixelDato = Fonts::getSize(fontMenu, value);
 			Fonts::drawTextTransparent(video_page, fontMenu, value.c_str(), this->getX() + this->getW() - marginX - pixelDato - 1, 
                     this->getY() + fontHeightRect, valueColor);
-
 		}
     }
 

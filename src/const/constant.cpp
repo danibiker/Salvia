@@ -99,6 +99,7 @@ const char *ICONS_PATH[] = {"menu_log.png",		// page_white_text
 	"menu_check.png",							// ico_menu_check
 	"menu_error.png",							// ico_menu_error
 	"add-favorite.png",							// ico_favorite
+	"history.png",								// ico_history
 	"input_DPAD-U.png",							// ico_input_dpad_u
 	"input_DPAD-D.png",							// ico_input_dpad_d
 	"input_DPAD-L.png",							// ico_input_dpad_l

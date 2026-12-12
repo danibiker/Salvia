@@ -401,6 +401,33 @@ public:
     }
 };
 
+class GameHistory{
+public:
+	// id de consola
+	std::string system;
+	// Path del fichero
+    std::string longFileName;
+	// Nombre del titulo
+    std::string gameTitle;
+
+	GameHistory(){
+    }
+
+    virtual ~GameHistory(){
+    }
+};
+
+class GameHistoryMenu : public GameHistory {
+public:
+	bool isSection;
+    GameHistoryMenu() : GameHistory() {
+		isSection = false;
+    }
+
+    virtual ~GameHistoryMenu() {
+    }
+}; 
+
 class FileName8_3 {
     std::string shortFN;
     std::string longFN;

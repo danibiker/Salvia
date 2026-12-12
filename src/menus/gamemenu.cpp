@@ -349,6 +349,8 @@ void GameMenu::refreshScreen(ListMenu &listMenu){
 			drawStatusBar(listMenu);
 			//Draw the scrapping process text
 			showScrapProcess(listMenu);
+			//Show the update process
+			showUpdateDbProcess(listMenu);
 			//Horizontal separation line
 			fastline(this->overlay, listMenu.marginX, listMenu.marginY - 1 , overlay->w - listMenu.marginX, listMenu.marginY - 1, menuBars);
 			//Vertical separation line
@@ -396,6 +398,7 @@ void GameMenu::refreshScreen(ListMenu &listMenu){
 		//Show the config menu by default if everything fails
 		configMenus->draw(overlay);
 		showScrapProcess(listMenu);
+		showUpdateDbProcess(listMenu);
     } 
 }
 
@@ -1097,7 +1100,6 @@ void GameMenu::showScrapProcess(ListMenu &listMenu){
 	const SDL_Color &textColor = Constant::colors[clWhite].sdlColor;
 
 	if (Scrapper::isScrapping()){
-		Scrapper::g_status.procesados;
 		std::string str = "Scrapping: " + Constant::TipoToStr(Scrapper::g_status.procesados) + "/" + Constant::TipoToStr(Scrapper::g_status.total); 
 		if (Scrapper::g_status.remainingMedia > 0){
 			str += " - " + LanguageManager::instance()->get("msg.download.media") + " " + Constant::TipoToStr(Scrapper::g_status.remainingMedia);
@@ -1113,6 +1115,20 @@ void GameMenu::showScrapProcess(ListMenu &listMenu){
 	} else if (Scrapper::g_status.abortType == ABORT_SCRAP_END){
 		configMenus->stopScrapping(NULL);
 		Scrapper::g_status.abortType = ABORT_NONE;
+	}
+}
+
+void GameMenu::showUpdateDbProcess(ListMenu &listMenu){
+	TTF_Font *fontsmall = Fonts::getFont(Fonts::FONTSMALL);
+    const int halfWidth = overlay->w / 2;
+	const SDL_Color &textColor = Constant::colors[clWhite].sdlColor;
+
+	if (DbUpdater::isUpdating()){
+		std::string str = LanguageManager::instance()->get("menu.updatedb.updating") + ": " + Constant::TipoToStr(DbUpdater::g_status.procesados) + "/" + Constant::TipoToStr(DbUpdater::g_status.total); 
+		std::string str2 = std::string(DbUpdater::g_status.emuActual);
+
+		Fonts::drawTextTransparent(overlay, fontsmall, str.c_str(), halfWidth + halfWidth / 4, face_h_small < listMenu.marginY ? (listMenu.marginY - face_h_small) / 2 - face_h_small / 2 : 0 , textColor, 0);
+		Fonts::drawTextTransparent(overlay, fontsmall, str2.c_str(), halfWidth + halfWidth / 4, face_h_small < listMenu.marginY ? (listMenu.marginY - face_h_small) / 2 + face_h_small / 2: 0 , textColor, 0);
 	}
 }
 
@@ -1333,18 +1349,15 @@ bool GameMenu::emuCanLaunchGame(){
 * To list the contents of a zip file and be able to load a rom, the name of the zip file
 * should begin with a character "@"
 */
-FILE_STATUS GameMenu::listableZip(ListMenu &listMenu, FILE_NAVIGATION nav){
+FILE_STATUS GameMenu::listableZip(ListMenu &listMenu, FILE_NAVIGATION nav, std::string filename){
 	dirutil dir;
 	ConfigEmu emu = *cfgLoader->getCfgEmu();
 	FILE_STATUS ret = FS_NOZIP_TO_LIST;
 	string romFile;
 	string romFileName;
 
-	if (listMenu.curPos >= 0 && listMenu.curPos < (int)listMenu.filteredGames.size()){
-		auto game = listMenu.filteredGames.at(listMenu.curPos);
-		romFile = game->longFileName;
-		romFileName = dir.getFileName(game->longFileName);
-	}
+	romFile = filename;
+	romFileName = dir.getFileName(filename);
 
 	bool selectedListableZip = !romFile.empty() && !romFileName.empty() && romFileName[0] == '@' && nav == FS_ZIP_CD;
 
@@ -2234,6 +2247,11 @@ void GameMenu::processMessagesAchievements(){
 	if (!getCfgLoader()->configMain[cfg::enableAchievements].valueBool)
 		return;
 
+	//No actualizar logros en pantalla si estamos haciendo rewind
+	if (joystick->hotkeys->isHotkeyPressed(&joystick->inputs, HK_REWIND) != HK_MAX){
+		return;
+	}
+
 	const uint32_t currentTicks = SDL_GetTicks();
 
 	// 2. Solo procesar si realmente ha pasado tiempo (Throttle)
@@ -2532,6 +2550,24 @@ void GameMenu::startScrapping(){
 	LOG_DEBUG("Total of games to scrap: %d", totalGames);
 	if (emuThreadedScrapper.size() > 0){
 		Scrapper::StartScrappingAsync(emuThreadedScrapper, config);
+	}
+}
+
+void GameMenu::updateDb(){
+	std::vector<ConfigEmu> emuThreadedUpdater;
+	int totalCores = 0;
+	for (std::size_t i=0; i < cfgLoader->emulators.size() - 1; i++){
+		if (cfgLoader->emulators[i]->config.use_rom_file) {
+			LOG_DEBUG("updating system %s", cfgLoader->emulators[i]->config.name.c_str());
+			emuThreadedUpdater.push_back(cfgLoader->emulators[i]->config);
+			totalCores++;
+		}
+	}
+
+	Scrapper::g_status.total = totalCores;
+	LOG_DEBUG("Total of cores to update: %d", totalCores);
+	if (emuThreadedUpdater.size() > 0){
+		DbUpdater::StartUpdatingAsync(emuThreadedUpdater);
 	}
 }
 

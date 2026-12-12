@@ -10,6 +10,7 @@
 #include <const/cfgconst.h>
 #include <http/gamefaqs.h>
 #include <io/crccache.h>
+#include <db/romhistory.h>
 
 #include <iostream>
 #include <vector>
@@ -18,13 +19,13 @@
 
 // --- Definicion de tipos de opciones ---
 enum TipoOpcion { OPC_BOOLEANA, OPC_LISTA, OPC_LISTA_REF, OPC_SUBMENU, OPC_INT, OPC_KEY, OPC_EXEC, OPC_SHOW_TXT, OPC_SHOW_TXT_VAL, OPC_SHOW_DYNTXT_VAL, OPC_SHOW_DYNTXT_PROG_VAL, OPC_SAVESTATE, OPC_ACHIEVEMENT, 
-	OPC_FAQ_SEARCH, OPC_FAQ_SELECT, OPC_FAQ_TXT, OPC_SHOW_IMG, OPC_UNDEFINED};
+	OPC_FAQ_SEARCH, OPC_FAQ_SELECT, OPC_FAQ_TXT, OPC_SHOW_IMG, OPC_HISTORY, OPC_UNDEFINED};
 
 /* KEY_JOY_ANALOG: la opcion apunta a una DIRECCION ANALOGICA del core, no a un
  * boton digital. Se lee de mapperCore.analogDst, no de las tres tablas normales. */
 enum TipoKey{KEY_JOY_BTN,KEY_JOY_HAT,KEY_JOY_AXIS, KEY_JOY_ANALOG, KEY_JOY_MAX};
 enum ACTION_ASK{ASK_CARGAR, ASK_GUARDAR, ASK_ELIMINAR, MAX_ASK};
-enum CONFIG_STATUS{NORMAL,POLLING_INPUTS,ASK_SAVESTATES, EXIT_CONFIG, EXIT_EMULATION, START_SCRAPPING, MAX_CONFIG_STATUS};
+enum CONFIG_STATUS{NORMAL,POLLING_INPUTS,ASK_SAVESTATES, EXIT_CONFIG, EXIT_EMULATION, START_SCRAPPING, UPDATE_DB, LAUNCH_GAME_HISTORY, REMOVE_GAME_HISTORY, MAX_CONFIG_STATUS};
 
 const uint8_t BOOT_NO_DISK = 0x01;
 const uint8_t BOOT_WITH_DISK = 0x02;
@@ -101,6 +102,21 @@ public:
 	CallbackValue callback; // Funcion estatica
     void* context;
     OpcionTxt(std::string t) : Opcion(t, OPC_SHOW_TXT), valor(t), callback(NULL), context(NULL) {}
+
+	std::string ejecutar() override {
+		if (callback != NULL) {
+            return callback(context, (void *)&valor); 
+        }
+        return "";
+    }
+};
+
+class OpcionHistory : public Opcion {
+public:
+	GameHistoryMenu valor;
+	CallbackValue callback; // Funcion estatica
+    void* context;
+	OpcionHistory(GameHistoryMenu t) : Opcion(t.gameTitle, OPC_HISTORY), valor(t), callback(NULL), context(NULL) {}
 
 	std::string ejecutar() override {
 		if (callback != NULL) {
@@ -545,6 +561,7 @@ private:
 	Menu* menuGuides;
 	Menu* menuGuideText;
 	Menu *menuOverscan;
+	Menu* menuHistory;
 	OpcionSubMenu* submenuUpdater;
 
 	CONFIG_STATUS status;
@@ -632,6 +649,7 @@ private:
 	std::string salirEmulacion(CONFIG_STATUS *st);
 	std::string startScrapping(CONFIG_STATUS *st);	
 	std::string downloadBios(t_biosForSystem *);
+	std::string updateRomDb(CONFIG_STATUS *st);
 	
 	static DWORD WINAPI biosDownThread(LPVOID lpParam);
 	HANDLE hBiosDownThread;
@@ -723,6 +741,13 @@ public:
 	void prevPage();
 	void volverMenuInicial();
 	void poblarCdList(std::string ruta);
+
+	OpcionHistory* getSelectedHistory(){
+		if (menuHistory->seleccionado >= 0 && menuHistory->seleccionado < (int)menuHistory->opciones.size())
+			return static_cast<OpcionHistory*>(menuHistory->opciones[menuHistory->seleccionado]);
+		else 
+			return NULL;
+	}
 	
 	Image imageFaq;
 	TipoOpcion getMenuType(){
@@ -763,7 +788,10 @@ public:
 	static std::string selectLang(void* inst, void *index, void *values);
 	static std::string selectSync(void* inst, void *index, void *values);
 	static std::string fillBiosMenuAction(void* inst);
+	static std::string fillHistoryMenuAction(void* inst);
 	static std::string fillSbiMenuAction(void* inst);
+	static std::string gameLaunchAction(void* inst, void *value);
+	static std::string removeHistory(void* inst, void* value);
 	static void onUserText(const std::string& text, void* userData);
 	static void onScrapPasswordText(const std::string& text, void* userData);
 	static void onRAUserText(const std::string& text, void* userData);

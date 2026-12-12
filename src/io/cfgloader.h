@@ -87,6 +87,7 @@ public:
     ConfigEmu *getPrevCfgEmu();
 	ConfigEmu *getCfgEmu();
 	ConfigEmu *findCfgEmu(std::string execName);
+	ConfigEmu* setCfgEmuForSystem(std::string system);
 	std::string getCoreCfgPath(bool save=false);
 	//system_opt del core en marcha (ver ConfigEmu::system_opt), o vacio
 	std::string coreSystemOpt();

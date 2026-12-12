@@ -825,6 +825,19 @@ ConfigEmu* CfgLoader::findCfgEmu(std::string execName){
 	return NULL;
 }
 
+ConfigEmu* CfgLoader::setCfgEmuForSystem(std::string system){
+	LOG_DEBUG("Buscando el system %s\n", system.c_str());
+	for (unsigned int i=0; i < emulators.size(); i++){
+		if (emulators.at(i)->config.system.find(system) != std::string::npos){
+			LOG_DEBUG("Ejecutable %s\n", emulators.at(i)->config.executable.c_str());
+			emuCfgPos = i;
+			//menuBeforeExit.emuLoaded = emuCfgPos;
+			return &emulators.at(i)->config;
+		}
+	}
+	return NULL;
+}
+
 std::map<std::string, std::unique_ptr<cfg::t_emu_props> >& CfgLoader::getLibretroParams() {
     // Retorna la referencia al mapa dentro del vector
     return startupLibretroParams;

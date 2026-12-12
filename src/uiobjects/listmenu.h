@@ -120,5 +120,7 @@ class ListMenu : public Object{
         void prevPage();
 		void navigateLetter(int direction);
 		void resizeMarginTop(int addedMargin, int screenH);
+
+		std::string getSelectedFileName();
 };
 

@@ -467,7 +467,7 @@ void initializeMenus(ListMenu &menuData, GameMenu &gameMenu, CfgLoader &cfgLoade
 		menuData.listZipped.setInternalDir(menuBeforeExit.zippedPath);
 		menuData.listZipped.dir = dir.getFolder(menuBeforeExit.zipname);
 		menuData.listZipped.file = dir.getFileName(menuBeforeExit.zipname);
-		gameMenu.listableZip(menuData, FS_ZIP_CD);
+		gameMenu.listableZip(menuData, FS_ZIP_CD, menuData.getSelectedFileName());
 	} else {
 		if (menuBeforeExit.relativePath[0] != '\0'){
 			menuData.listDir.setRelativePath(menuBeforeExit.relativePath);

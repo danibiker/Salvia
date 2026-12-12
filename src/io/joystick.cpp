@@ -1121,7 +1121,7 @@ bool Joystick::pollKeys(int gameStatus){
                     // Solo entramos si el botón pulsado es el mapeado como START. Esto lo hacemos
 					//porque en xbox 360 no hay evento keydown para el boton de start
                     if (isDown && btn == (unsigned int)inputs.mapperCore.getSdlBtn(p, RETRO_DEVICE_ID_JOYPAD_START)) {
-                        startHoldFrames[p] = 3;
+                        startHoldFrames[p] = NUM_HOLD_FRAMES;
                     }
                     #endif
 

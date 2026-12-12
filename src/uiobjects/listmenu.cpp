@@ -1154,3 +1154,12 @@ void ListMenu::resizeMarginTop(int addedMargin, int screenH){
 	this->maxLines = this->getScreenNumLines();
 	this->endPos = (int)this->filteredGames.size() > this->maxLines ? this->iniPos + this->maxLines : this->filteredGames.size();
 }
+
+std::string ListMenu::getSelectedFileName(){
+	std::string filename;
+	if (this->curPos >= 0 && this->curPos < (int)this->filteredGames.size()){
+		auto game = this->filteredGames.at(this->curPos);
+		filename = game->longFileName;
+	}
+	return filename;
+}

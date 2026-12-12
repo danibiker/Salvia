@@ -4,16 +4,98 @@
 #include <SDL_joystick.h>
 #include <io/keyboard.h>
 #include <video/HLSLBackground.h>
+#include <db/romhistory.h>
 
 extern int launchGame(std::string rompath, bool tmpDelete=true);
 extern t_rom_paths romPaths;
 extern GameMenu *gameMenu;
+int saveMenuStatus(ListMenu &listMenu);
+
 std::vector<struct MenuStatus> historyNavigation;
+
+
+int launch(std::string romToLaunch, bool deleteTmpDir, std::string gameTitle){
+	//Launch the game with the proper emulator if the actual is not correct
+	gameMenu->launchProgram(romToLaunch);
+	//Launch the game if the actual emulator is correct
+	if (!romToLaunch.empty()){
+		LOG_DEBUG("Launching rom %s", romToLaunch.c_str());
+		gameMenu->clearOverlay();
+		if (launchGame(romToLaunch, deleteTmpDir)){
+			gameMenu->setEmuStatus(EMU_STARTED);
+
+			//Setting the romname to the Faqs downloader menu
+			if (gameTitle.empty()){
+				gameMenu->configMenus->setGameLoaded(gameTitle);
+			} else {
+				gameMenu->configMenus->setGameLoaded(romToLaunch);
+			}
+		}
+		return 0;
+	}
+	return 1;
+}
+
+void launchGameHistory(ListMenu &listMenu){
+	gameMenu->configMenus->volverMenuInicial();
+	gameMenu->clearOverlay();
+	OpcionHistory* opc = gameMenu->configMenus->getSelectedHistory();
+
+	if (opc != NULL){
+		LOG_DEBUG("About to launch %s from system %s", opc->valor.gameTitle.c_str(), opc->valor.system.c_str());
+		if (gameMenu->getCfgLoader()->setCfgEmuForSystem(opc->valor.system) != NULL){
+			std::string rompath;
+			FILE_STATUS fs = FS_ZIP_EXTRACT_ERROR;
+			std::string lowerLongFilename = opc->valor.longFileName;
+			Constant::lowerCase(&lowerLongFilename);
+
+			if (lowerLongFilename.find("@") != std::string::npos && lowerLongFilename.find(".zip") != std::string::npos){
+				listMenu.listZipped.dir = opc->valor.longFileName.substr(0, opc->valor.longFileName.find("@"));
+				std::string zipAndContent = opc->valor.longFileName.substr(listMenu.listZipped.dir.length());
+				listMenu.listZipped.file = zipAndContent.substr(0, zipAndContent.find_first_of("/\\"));
+				std::string content = zipAndContent.substr(listMenu.listZipped.file.length());
+				std::vector<string> internalPathInZip = Constant::split(content, Constant::getFileSep());
+
+				for (std::size_t i=0; i < internalPathInZip.size(); i++){
+					LOG_DEBUG("path: %s", internalPathInZip.at(i).c_str());
+					if (i < internalPathInZip.size() - 1){
+						listMenu.listZipped.cd(internalPathInZip.at(i));
+					} else {
+						//Uncompress the file selected
+						fs = gameMenu->listableZip(listMenu, FS_ZIP_CD, internalPathInZip.at(i));
+					}
+				}
+
+				if (fs == FS_ZIP_FILE_EXTRACTED){
+					//List the compressed folder contents. We have already filled the internalPath, so we don't need
+					//to specify a filename or directory to scan
+					gameMenu->listableZip(listMenu, FS_ZIP_CD, "");
+					//Set the rompath to the extracted file
+					rompath = listMenu.listZipped.extractedFile;
+				}
+			} else {
+				rompath = opc->valor.longFileName;
+				gameMenu->loadEmuCfg(listMenu);
+			}
+
+			if (!rompath.empty()){
+				saveMenuStatus(listMenu);
+				launch(rompath, true, opc->valor.gameTitle);
+			} else {
+				LOG_DEBUG("File not found %s", rompath.c_str());
+				gameMenu->showSystemMessage(Constant::string_format(LanguageManager::instance()->get("msg.error.history.filenotfound"), rompath.c_str()), 3000);
+			}
+		} else {
+			LOG_DEBUG("Error finding emulator for system %s", opc->valor.system.c_str());
+			gameMenu->showSystemMessage(Constant::string_format(LanguageManager::instance()->get("msg.error.history.systemnotfound"), opc->valor.system.c_str()), 3000);
+		}
+	}
+}
 
 /**
 *
 */
-bool processActions(GameMenu*& gameMenu, t_option_action &optionAction){
+bool processActions(GameMenu*& gameMenu, t_option_action &optionAction, ListMenu &listMenu){
 	bool ret = false;	
 	
 	if (optionAction.option == OPC_SAVESTATE){
@@ -58,6 +140,12 @@ bool processActions(GameMenu*& gameMenu, t_option_action &optionAction){
 		gameMenu->configMenus->volverMenuInicial();
 		gameMenu->clearOverlay();
 		gameMenu->startScrapping();
+	} else if (gameMenu->configMenus->getStatus() == UPDATE_DB){
+		gameMenu->configMenus->volverMenuInicial();
+		gameMenu->clearOverlay();
+		gameMenu->updateDb();
+	} else if (gameMenu->configMenus->getStatus() == LAUNCH_GAME_HISTORY){
+		launchGameHistory(listMenu);
 	} else if (gameMenu->configMenus->getStatus() == EXIT_EMULATION){
 		gameMenu->running = false;
 	} 
@@ -114,7 +202,7 @@ inline int getPressedButton(){
 	return pressedButton;
 }
 
-inline int procesarGeneralConfig(){
+inline int procesarGeneralConfig(ListMenu &listMenu){
 	bool changeInConf = false;
 	const TipoOpcion type = gameMenu->configMenus->getMenuType();
 	
@@ -155,7 +243,7 @@ inline int procesarGeneralConfig(){
 	if (gameMenu->joystick->inputs.getBtnTap(0, JOY_BUTTON_A)){
 		t_option_action optionAction;
 		std::string message = gameMenu->configMenus->confirmar(&optionAction);
-		if (processActions(gameMenu, optionAction)){
+		if (processActions(gameMenu, optionAction, listMenu)){
 			return 1;
 		}
 		if (!message.empty()){
@@ -283,7 +371,7 @@ int procesarAccionesMenu(ListMenu &listMenu){
 	//Boton volver
 	if (gameMenu->joystick->inputs.getBtnTap(0, JOY_BUTTON_B)){
 		if (listMenu.listZipped.cdBack()){
-			gameMenu->listableZip(listMenu, FS_ZIP_CD_BACK);
+			gameMenu->listableZip(listMenu, FS_ZIP_CD_BACK, "");
 		} else if (listMenu.listDir.cdBack()){
 			gameMenu->listableDir(listMenu, FS_DIR_BACK);
 		} else {
@@ -323,7 +411,7 @@ int procesarAccionesMenu(ListMenu &listMenu){
 
 		//Call to listableZip to load a zip with games inside. The name of the file 
 		//should start with the character "@"
-		FILE_STATUS fs = gameMenu->listableZip(listMenu, FS_ZIP_CD);
+		FILE_STATUS fs = gameMenu->listableZip(listMenu, FS_ZIP_CD, listMenu.getSelectedFileName());
 		
 		if (fs == FS_ZIP_NAVIGATION){
 			//Case navigating inside the zip structure	
@@ -340,7 +428,7 @@ int procesarAccionesMenu(ListMenu &listMenu){
 			deleteTmpDir = false;
 		} else {
 			//It's not a zip file. Try to list if it's a directory
-			FILE_STATUS fs = gameMenu->listableDir(listMenu, FS_DIR_CD);
+			fs = gameMenu->listableDir(listMenu, FS_DIR_CD);
 			if (fs == FS_DIR_ISFILE){
 				if (emu->menu_directory_recursive){
 					romToLaunch = listMenu.listDir.file;
@@ -358,22 +446,27 @@ int procesarAccionesMenu(ListMenu &listMenu){
 		//Update the startPlaying counter
 		game->startPlaying = SDL_GetTicks();
 
-		//Launch the game with the proper emulator if the actual is not correct
-		gameMenu->launchProgram(romToLaunch);
-		//Launch the game if the actual emulator is correct
-		if (!romToLaunch.empty()){
-			LOG_DEBUG("Launching rom %s", romToLaunch.c_str());
-			gameMenu->clearOverlay();
-			if (launchGame(romToLaunch, deleteTmpDir)){
-				gameMenu->setEmuStatus(EMU_STARTED);
+		//Saving the history
+		RomHistory rh;
+		rh.open();
+		GameHistory gh;
+		if (!game->gameTitle.empty()){
+			gh.gameTitle = game->gameTitle;
+		} else {
+			gh.gameTitle = dirutil::getFileNameNoExt(romToLaunch);
+		}
 
-				//Setting the romname to the Faqs downloader menu
-				if (!game->gameTitle.empty()){
-					gameMenu->configMenus->setGameLoaded(game->gameTitle);
-				} else {
-					gameMenu->configMenus->setGameLoaded(romToLaunch);
-				}
-			}
+		if (fs == FS_DIR_ISFILE){
+			gh.longFileName = romToLaunch;
+		} else if (fs == FS_ZIP_FILE_EXTRACTED){
+			gh.longFileName = listMenu.listZipped.dir + listMenu.listZipped.file + Constant::getFileSep() 
+				+ listMenu.listZipped.getInternalDir() + dirutil::getFileName(romToLaunch);
+		}
+		
+		gh.system = emu->system;
+		rh.insertGame(gh);
+
+		if (launch(romToLaunch, deleteTmpDir, game->gameTitle) == 0){
 			return 0;
 		}
 	}
@@ -455,7 +548,7 @@ int processInputs(GameMenu*& gameMenu, ListMenu &listMenu, bool generalConfig){
 			procesarOverlayTeclado();
 		} else if (generalConfig){
 			//Se procesan las acciones del menu de configuracion general
-			if (procesarGeneralConfig() == 1)
+			if (procesarGeneralConfig(listMenu) == 1)
 				return 1;
 		} else if (gameMenu->getEmuStatus() == EMU_MENU_FILTER){
 			Menu *menuFilter = gameMenu->configMenus->menuGameFilter;
@@ -645,6 +738,7 @@ void updateMenuOverlay(GameMenu*& gameMenu, ListMenu &listMenu){
 		} 
 		gameMenu->configMenus->draw(gameMenu->overlay);
 		gameMenu->showScrapProcess(listMenu);
+		gameMenu->showUpdateDbProcess(listMenu);
 	}
 }	
 

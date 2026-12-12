@@ -26,6 +26,7 @@
 #include <io/filepackage.h>
 #include "menuassetloader.h"
 #include <io/statesram.h>
+#include <db/dbupdater.h>
 
 #ifdef _XBOX
 	#ifndef SALVIA_GPU_VIDEO
@@ -138,7 +139,7 @@ class GameMenu : public Engine{
 		void processHotkeys(HOTKEYS_LIST, ListMenu &);
 		bool emuCanLaunchGame();
         vector<string> launchProgram(const std::string& fullPathRom);
-		FILE_STATUS listableZip(ListMenu &listMenu, FILE_NAVIGATION nav);
+		FILE_STATUS listableZip(ListMenu &listMenu, FILE_NAVIGATION nav, std::string filename);
 		FILE_STATUS listableDir(ListMenu &listMenu, FILE_NAVIGATION nav);
 		string getSelectedRomFile(const ListMenu &listMenu);
 		FILE_STATUS extractFileFromZip(const std::string& internalPath, const std::string& extractionPath, ZipBrowser& zb, ListMenu &listMenu);
@@ -173,7 +174,10 @@ class GameMenu : public Engine{
 		void showLangSystemMessage(std::string, uint32_t);
 		void showProgressMessage(std::string, float, uint32_t);
 		void startScrapping();
+		void updateDb();
 		void showScrapProcess(ListMenu &listMenu);
+		void showUpdateDbProcess(ListMenu &listMenu);
+
 		void loadGameAchievements(unzippedFileInfo& unzipped);
 		void showAchievementMessage(const std::string &line1Str, const std::string &line2Str, const std::string &line3Str, SDL_Surface *badge);
 		void clearOverlay();
