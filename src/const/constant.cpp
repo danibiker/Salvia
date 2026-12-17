@@ -24,6 +24,7 @@ svColor Constant::colors[clTotalColors] = {
 	{{200, 200, 200}, 255},		//clSwitchEnabled
 	{{77, 77, 77}, 255},		//clSwitchEnabled
 	{{57, 72, 93}, 255},		//clPaleBlue
+	{{32, 82, 108}, 255},		//clDarkBlue
 	{{59,59,59}	 , 255},		//clAskTitle
 	{{69,69,69}	 , 255},		//clAskBg 	
 	{{91,91,91}	 , 255},		//clAskLine 

@@ -398,8 +398,13 @@ public:
 	bool changeAsked; 
 	Uint32 lastTimeAsked;
 	TipoKey tipoKey;
+	std::string coreTrans;
 
-	OpcionKey(std::string t, t_joy_state *pjoyInputs, t_joy_mapper * pjoyMapper, int pgamepadId, int pBtn, TipoKey ptipoKey, std::string desc, int ico = -1): Opcion(t, OPC_KEY){
+	OpcionKey(const std::string &t, t_joy_state *pjoyInputs, t_joy_mapper * pjoyMapper, int pgamepadId, int pBtn, TipoKey ptipoKey, std::string desc, int ico = -1): Opcion(t, OPC_KEY){
+		OpcionKey(t, "", pjoyInputs, pjoyMapper, pgamepadId, pBtn, ptipoKey, desc, ico);
+	}
+
+	OpcionKey(const std::string &t, const std::string &coreTrans, t_joy_state *pjoyInputs, t_joy_mapper * pjoyMapper, int pgamepadId, int pBtn, TipoKey ptipoKey, std::string desc, int ico = -1): Opcion(t, OPC_KEY){
 		btn = pBtn;
 		gamepadId = pgamepadId;
 		tipoKey = ptipoKey;
@@ -410,6 +415,7 @@ public:
 		joyMapper = pjoyMapper;
 		intRef = NULL;
 		this->icon = ico;
+		this->coreTrans = coreTrans;
 	}
 	
 	std::string ejecutar() override {
@@ -562,6 +568,7 @@ private:
 	Menu* menuGuideText;
 	Menu *menuOverscan;
 	Menu* menuHistory;
+	Menu* menuEntrada;
 	OpcionSubMenu* submenuUpdater;
 
 	CONFIG_STATUS status;
@@ -624,6 +631,7 @@ private:
 	void poblarMenuLogros(Menu* parentAchievements, CfgLoader *refConfig);
 	void poblarMenuLightgun(Menu* menuAudio, CfgLoader *refConfig);
 	void poblarMenuUpdater(Menu* menuEntrada, CfgLoader *refConfig);
+	void poblarMenuRetro(CfgLoader *, Joystick *);
 	void checkMultipleSystemCore(CfgLoader *refConfig, Menu *menu, int coreIdx);
 	void addMusicOptionList(CfgLoader *refConfig, int posCore, std::vector<Opcion*> &opciones);
 	void buscarIdiomasMenu(std::string selectedLang);
@@ -683,6 +691,8 @@ public:
 	void poblarJoystickTypes(Joystick *joystick);
 	void poblarMenuOverscan(Menu *menu);
 	void poblarMenuDiscos(int options);
+	void setCoreButtonsDesc(Joystick *);
+
 	inline void parse_sysbios_xml(const std::string& filepath, std::vector<t_bios_data>& biosDatabase);
 	void setGameLoaded(std::string gn){
 		this->gameFaqsMenu.gameName = gn;

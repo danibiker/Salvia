@@ -159,9 +159,9 @@ void SH2HandleInterrupts(SH2_struct *context)
       u32 persr = context->regs.SR.part.I;
       u32 level;
       context->regs.R[15] -= 4;
-      MappedMemoryWriteLong(context->regs.R[15], context->regs.SR.all, NULL);
+      SH2CpuWriteLong(context->regs.R[15], context->regs.SR.all, NULL);
       context->regs.R[15] -= 4;
-      MappedMemoryWriteLong(context->regs.R[15], context->regs.PC, NULL);
+      SH2CpuWriteLong(context->regs.R[15], context->regs.PC, NULL);
       level = context->interrupts[context->NumberOfInterrupts - 1].level;
       if (level == 0x10) {
         context->regs.SR.part.I = 0xF;
@@ -169,7 +169,7 @@ void SH2HandleInterrupts(SH2_struct *context)
       else {
         context->regs.SR.part.I = level;
       }
-      context->regs.PC = MappedMemoryReadLong(context->regs.VBR + (context->interrupts[context->NumberOfInterrupts - 1].vector << 2), NULL);
+      context->regs.PC = SH2CpuReadLong(context->regs.VBR + (context->interrupts[context->NumberOfInterrupts - 1].vector << 2), NULL);
       LOG("[%s] Exception %u, vecnum=%02x, saved PC=0x%08x --- New PC=0x%08x\n", context->isslave?"SH2-S":"SH2-M", 9, context->interrupts[context->NumberOfInterrupts - 1].vector, oldpc, context->regs.PC);
       context->NumberOfInterrupts--;
       context->isIdle = 0;
@@ -284,7 +284,7 @@ static void FASTCALL SH2undecoded(SH2_struct * sh)
    int vectnum;
 
    if (yabsys.extend_backup) {
-       const u32 bupaddr = 0x0007d600; // MappedMemoryReadLong(0x06000358);
+       const u32 bupaddr = 0x0007d600; // SH2CpuReadLong(0x06000358);
        if (sh->regs.PC == bupaddr) {
          LOG("BUP_Init");
          BiosBUPInit(sh);
@@ -309,18 +309,18 @@ static void FASTCALL SH2undecoded(SH2_struct * sh)
 
    // Save regs.SR on stack
    sh->regs.R[15]-=4;
-   MappedMemoryWriteLong(sh->regs.R[15],sh->regs.SR.all, NULL);
+   SH2CpuWriteLong(sh->regs.R[15],sh->regs.SR.all, NULL);
 
    // Save regs.PC on stack
    sh->regs.R[15]-=4;
-   MappedMemoryWriteLong(sh->regs.R[15],sh->regs.PC + 2, NULL);
+   SH2CpuWriteLong(sh->regs.R[15],sh->regs.PC + 2, NULL);
 
    // What caused the exception? The delay slot or a general instruction?
    // 4 for General Instructions, 6 for delay slot
    vectnum = 4; //  Fix me
 
    // Jump to Exception service routine
-   sh->regs.PC = MappedMemoryReadLong(sh->regs.VBR+(vectnum<<2),NULL);
+   sh->regs.PC = SH2CpuReadLong(sh->regs.VBR+(vectnum<<2),NULL);
    sh->cycles++;
 }
 
@@ -441,9 +441,9 @@ static void FASTCALL SH2andm(SH2_struct * sh)
    u32 rcycle=0;
    u32 wcycle=0;
 
-   temp = (s32) MappedMemoryReadByte(sh->regs.GBR + sh->regs.R[0],&rcycle);
+   temp = (s32) SH2CpuReadByte(sh->regs.GBR + sh->regs.R[0],&rcycle);
    temp &= source;
-   MappedMemoryWriteByte((sh->regs.GBR + sh->regs.R[0]),temp,&wcycle);
+   SH2CpuWriteByte((sh->regs.GBR + sh->regs.R[0]),temp,&wcycle);
    sh->regs.PC += 2;
    sh->cycles += 3 + rcycle + wcycle;
 }
@@ -1052,7 +1052,7 @@ static void FASTCALL SH2ldcmgbr(SH2_struct * sh)
    s32 m = INSTRUCTION_B(sh->instruction);
    u32 rcycle = 0;
 
-   sh->regs.GBR = MappedMemoryReadLong(sh->regs.R[m], &rcycle);
+   sh->regs.GBR = SH2CpuReadLong(sh->regs.R[m], &rcycle);
    sh->regs.R[m] += 4;
    sh->regs.PC += 2;
    sh->cycles += 3+ rcycle;
@@ -1065,7 +1065,7 @@ static void FASTCALL SH2ldcmsr(SH2_struct * sh)
   u32 rcycle = 0;
    s32 m = INSTRUCTION_B(sh->instruction);
 
-   sh->regs.SR.all = MappedMemoryReadLong(sh->regs.R[m],&rcycle) & 0x000003F3;
+   sh->regs.SR.all = SH2CpuReadLong(sh->regs.R[m],&rcycle) & 0x000003F3;
    sh->regs.R[m] += 4;
    sh->regs.PC += 2;
    sh->cycles += 3 + rcycle;
@@ -1078,7 +1078,7 @@ static void FASTCALL SH2ldcmvbr(SH2_struct * sh)
   u32 rcycle = 0;
    s32 m = INSTRUCTION_B(sh->instruction);
 
-   sh->regs.VBR = MappedMemoryReadLong(sh->regs.R[m],&rcycle);
+   sh->regs.VBR = SH2CpuReadLong(sh->regs.R[m],&rcycle);
    sh->regs.R[m] += 4;
    sh->regs.PC += 2;
    sh->cycles += 3;
@@ -1129,7 +1129,7 @@ static void FASTCALL SH2ldsmmach(SH2_struct * sh)
 {
   u32 rcycle = 0;
    s32 m = INSTRUCTION_B(sh->instruction);
-   sh->regs.MACH = MappedMemoryReadLong(sh->regs.R[m], &rcycle);
+   sh->regs.MACH = SH2CpuReadLong(sh->regs.R[m], &rcycle);
    sh->regs.R[m] += 4;
    sh->regs.PC += 2;
    sh->cycles += 1 + rcycle;
@@ -1141,7 +1141,7 @@ static void FASTCALL SH2ldsmmacl(SH2_struct * sh)
 {
   u32 rcycle = 0;
    s32 m = INSTRUCTION_B(sh->instruction);
-   sh->regs.MACL = MappedMemoryReadLong(sh->regs.R[m], &rcycle);
+   sh->regs.MACL = SH2CpuReadLong(sh->regs.R[m], &rcycle);
    sh->regs.R[m] += 4;
    sh->regs.PC += 2;
    sh->cycles++;
@@ -1153,7 +1153,7 @@ static void FASTCALL SH2ldsmpr(SH2_struct * sh)
 {
   u32 rcycle = 0;
    s32 m = INSTRUCTION_B(sh->instruction);
-   sh->regs.PR = MappedMemoryReadLong(sh->regs.R[m], &rcycle);
+   sh->regs.PR = SH2CpuReadLong(sh->regs.R[m], &rcycle);
    sh->regs.R[m] += 4;
    sh->regs.PC += 2;
    sh->cycles++;
@@ -1179,9 +1179,9 @@ static void FASTCALL SH2macl(SH2_struct * sh)
   u32 rcycle2 = 0;
 
   u64 a, b, sum;
-  m1 = (s32)MappedMemoryReadLong(sh->regs.R[n],&rcycle1);
+  m1 = (s32)SH2CpuReadLong(sh->regs.R[n],&rcycle1);
   sh->regs.R[n] += 4;
-  m0 = (s32)MappedMemoryReadLong(sh->regs.R[m],&rcycle2);
+  m0 = (s32)SH2CpuReadLong(sh->regs.R[m],&rcycle2);
   sh->regs.R[m] += 4;
 
 #if 1 // fast and better
@@ -1298,9 +1298,9 @@ static void FASTCALL SH2macw(SH2_struct * sh)
 
   s32 b;
   u64 sum;
-  m0 = (s32)MappedMemoryReadWord(sh->regs.R[m],&rcycle1);
+  m0 = (s32)SH2CpuReadWord(sh->regs.R[m],&rcycle1);
   sh->regs.R[m] += 2;
-  m1 = (s32)MappedMemoryReadWord(sh->regs.R[n],&rcycle2);
+  m1 = (s32)SH2CpuReadWord(sh->regs.R[n],&rcycle2);
   sh->regs.R[n] += 2;
 
   b = (s32)m0 * m1;
@@ -1334,9 +1334,9 @@ static void FASTCALL SH2macw(SH2_struct * sh)
    s32 m = INSTRUCTION_C(sh->instruction);
    s32 n = INSTRUCTION_B(sh->instruction);
 
-   tempn=(s32) MappedMemoryReadWord(sh->regs.R[n]);
+   tempn=(s32) SH2CpuReadWord(sh->regs.R[n]);
    sh->regs.R[n]+=2;
-   tempm=(s32) MappedMemoryReadWord(sh->regs.R[m]);
+   tempm=(s32) SH2CpuReadWord(sh->regs.R[m]);
    sh->regs.R[m]+=2;
    templ=sh->regs.MACL;
    tempm=((s32)(s16)tempn*(s32)(s16)tempm);
@@ -1411,7 +1411,7 @@ static void FASTCALL SH2movbl(SH2_struct * sh)
    s32 m = INSTRUCTION_C(sh->instruction);
    s32 n = INSTRUCTION_B(sh->instruction);
 
-   sh->regs.R[n] = (s32)(s8)MappedMemoryReadByte(sh->regs.R[m],&rcycle);
+   sh->regs.R[n] = (s32)(s8)SH2CpuReadByte(sh->regs.R[m],&rcycle);
    sh->regs.PC += 2;
    sh->cycles += 1 + rcycle;
 }
@@ -1424,9 +1424,9 @@ static void FASTCALL SH2movbl0(SH2_struct * sh)
    s32 m = INSTRUCTION_C(sh->instruction);
    s32 n = INSTRUCTION_B(sh->instruction);
 
-   sh->regs.R[n] = (s32)(s8)MappedMemoryReadByte(sh->regs.R[m] + sh->regs.R[0],&rcycle);
+   sh->regs.R[n] = (s32)(s8)SH2CpuReadByte(sh->regs.R[m] + sh->regs.R[0],&rcycle);
    sh->regs.PC += 2;
-   sh->cycles += rcycle;
+   sh->cycles += 1 + rcycle;   /* [yabause] the base cycle was missing */
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -1437,7 +1437,7 @@ static void FASTCALL SH2movbl4(SH2_struct * sh)
    s32 m = INSTRUCTION_C(sh->instruction);
    s32 disp = INSTRUCTION_D(sh->instruction);
 
-   sh->regs.R[0] = (s32)(s8)MappedMemoryReadByte(sh->regs.R[m] + disp,&rcycle);
+   sh->regs.R[0] = (s32)(s8)SH2CpuReadByte(sh->regs.R[m] + disp,&rcycle);
    sh->regs.PC+=2;
    sh->cycles += 1+rcycle;
 }
@@ -1449,7 +1449,7 @@ static void FASTCALL SH2movblg(SH2_struct * sh)
   u32 rcycle = 0;
    s32 disp = INSTRUCTION_CD(sh->instruction);
   
-   sh->regs.R[0] = (s32)(s8)MappedMemoryReadByte(sh->regs.GBR + disp,&rcycle);
+   sh->regs.R[0] = (s32)(s8)SH2CpuReadByte(sh->regs.GBR + disp,&rcycle);
    sh->regs.PC+=2;
    sh->cycles += 1 + rcycle;
 }
@@ -1462,7 +1462,7 @@ static void FASTCALL SH2movbm(SH2_struct * sh)
    s32 m = INSTRUCTION_C(sh->instruction);
    s32 n = INSTRUCTION_B(sh->instruction);
 
-   MappedMemoryWriteByte((sh->regs.R[n] - 1),sh->regs.R[m],&rcycle);
+   SH2CpuWriteByte((sh->regs.R[n] - 1),sh->regs.R[m],&rcycle);
    sh->regs.R[n] -= 1;
    sh->regs.PC += 2;
    sh->cycles += 1 + rcycle;
@@ -1476,7 +1476,7 @@ static void FASTCALL SH2movbp(SH2_struct * sh)
    s32 m = INSTRUCTION_C(sh->instruction);
    s32 n = INSTRUCTION_B(sh->instruction);
 
-   sh->regs.R[n] = (s32)(s8)MappedMemoryReadByte(sh->regs.R[m], &rcycle);
+   sh->regs.R[n] = (s32)(s8)SH2CpuReadByte(sh->regs.R[m], &rcycle);
    if (n != m)
      sh->regs.R[m] += 1;
    sh->regs.PC += 2;
@@ -1491,7 +1491,7 @@ static void FASTCALL SH2movbs(SH2_struct * sh)
    int b = INSTRUCTION_B(sh->instruction);
    int c = INSTRUCTION_C(sh->instruction);
 
-   MappedMemoryWriteByte(sh->regs.R[b], sh->regs.R[c], &cycle);
+   SH2CpuWriteByte(sh->regs.R[b], sh->regs.R[c], &cycle);
    sh->regs.PC += 2;
    sh->cycles += 1 + cycle;
 }
@@ -1501,7 +1501,7 @@ static void FASTCALL SH2movbs(SH2_struct * sh)
 static void FASTCALL SH2movbs0(SH2_struct * sh)
 {
   u32 cycle = 0;
-   MappedMemoryWriteByte(sh->regs.R[INSTRUCTION_B(sh->instruction)] + sh->regs.R[0],
+   SH2CpuWriteByte(sh->regs.R[INSTRUCTION_B(sh->instruction)] + sh->regs.R[0],
                          sh->regs.R[INSTRUCTION_C(sh->instruction)],&cycle);
    sh->regs.PC += 2;
    sh->cycles += 1 + cycle;
@@ -1515,7 +1515,7 @@ static void FASTCALL SH2movbs4(SH2_struct * sh)
    s32 disp = INSTRUCTION_D(sh->instruction);
    s32 n = INSTRUCTION_C(sh->instruction);
 
-   MappedMemoryWriteByte(sh->regs.R[n]+disp,sh->regs.R[0],&cycle);
+   SH2CpuWriteByte(sh->regs.R[n]+disp,sh->regs.R[0],&cycle);
    sh->regs.PC+=2;
    sh->cycles += 1 + cycle;
 }
@@ -1527,7 +1527,7 @@ static void FASTCALL SH2movbsg(SH2_struct * sh)
   u32 cycle = 0;
    s32 disp = INSTRUCTION_CD(sh->instruction);
 
-   MappedMemoryWriteByte(sh->regs.GBR + disp,sh->regs.R[0],&cycle);
+   SH2CpuWriteByte(sh->regs.GBR + disp,sh->regs.R[0],&cycle);
    sh->regs.PC += 2;
    sh->cycles += 1 + cycle;
 }
@@ -1552,7 +1552,7 @@ static void FASTCALL SH2movli(SH2_struct * sh)
    s32 disp = INSTRUCTION_CD(sh->instruction);
    s32 n = INSTRUCTION_B(sh->instruction);
 
-   sh->regs.R[n] = MappedMemoryReadLong(((sh->regs.PC + 4) & 0xFFFFFFFC) + (disp << 2),&cycle);
+   sh->regs.R[n] = SH2CpuReadLong(((sh->regs.PC + 4) & 0xFFFFFFFC) + (disp << 2),&cycle);
    sh->regs.PC += 2;
    sh->cycles += 1 + cycle;
 }
@@ -1562,7 +1562,7 @@ static void FASTCALL SH2movli(SH2_struct * sh)
 static void FASTCALL SH2movll(SH2_struct * sh)
 {
   u32 cycle = 0;
-   sh->regs.R[INSTRUCTION_B(sh->instruction)] = MappedMemoryReadLong(sh->regs.R[INSTRUCTION_C(sh->instruction)], &cycle);
+   sh->regs.R[INSTRUCTION_B(sh->instruction)] = SH2CpuReadLong(sh->regs.R[INSTRUCTION_C(sh->instruction)], &cycle);
    sh->regs.PC += 2;
    sh->cycles += 1 + cycle;
 }
@@ -1572,7 +1572,7 @@ static void FASTCALL SH2movll(SH2_struct * sh)
 static void FASTCALL SH2movll0(SH2_struct * sh)
 {
   u32 cycle = 0;
-   sh->regs.R[INSTRUCTION_B(sh->instruction)] = MappedMemoryReadLong(sh->regs.R[INSTRUCTION_C(sh->instruction)] + sh->regs.R[0], &cycle);
+   sh->regs.R[INSTRUCTION_B(sh->instruction)] = SH2CpuReadLong(sh->regs.R[INSTRUCTION_C(sh->instruction)] + sh->regs.R[0], &cycle);
    sh->regs.PC += 2;
    sh->cycles += 1 + cycle;
 }
@@ -1586,7 +1586,7 @@ static void FASTCALL SH2movll4(SH2_struct * sh)
    s32 disp = INSTRUCTION_D(sh->instruction);
    s32 n = INSTRUCTION_B(sh->instruction);
 
-   sh->regs.R[n] = MappedMemoryReadLong(sh->regs.R[m] + (disp << 2),&cycle);
+   sh->regs.R[n] = SH2CpuReadLong(sh->regs.R[m] + (disp << 2),&cycle);
    sh->regs.PC += 2;
    sh->cycles += 1 + cycle;
 }
@@ -1598,7 +1598,7 @@ static void FASTCALL SH2movllg(SH2_struct * sh)
   u32 cycle = 0;
    s32 disp = INSTRUCTION_CD(sh->instruction);
 
-   sh->regs.R[0] = MappedMemoryReadLong(sh->regs.GBR + (disp << 2),&cycle);
+   sh->regs.R[0] = SH2CpuReadLong(sh->regs.GBR + (disp << 2),&cycle);
    sh->regs.PC+=2;
    sh->cycles += 1+ cycle;
 }
@@ -1611,7 +1611,7 @@ static void FASTCALL SH2movlm(SH2_struct * sh)
    s32 m = INSTRUCTION_C(sh->instruction);
    s32 n = INSTRUCTION_B(sh->instruction);
 
-   MappedMemoryWriteLong(sh->regs.R[n] - 4,sh->regs.R[m],&cycle);
+   SH2CpuWriteLong(sh->regs.R[n] - 4,sh->regs.R[m],&cycle);
    sh->regs.R[n] -= 4;
    sh->regs.PC += 2;
    sh->cycles += 1 + cycle;
@@ -1625,7 +1625,7 @@ static void FASTCALL SH2movlp(SH2_struct * sh)
    s32 m = INSTRUCTION_C(sh->instruction);
    s32 n = INSTRUCTION_B(sh->instruction);
 
-   sh->regs.R[n] = MappedMemoryReadLong(sh->regs.R[m],&cycle);
+   sh->regs.R[n] = SH2CpuReadLong(sh->regs.R[m],&cycle);
    if (n != m) sh->regs.R[m] += 4;
    sh->regs.PC += 2;
    sh->cycles += 1 + cycle;
@@ -1639,9 +1639,9 @@ static void FASTCALL SH2movls(SH2_struct * sh)
    int b = INSTRUCTION_B(sh->instruction);
    int c = INSTRUCTION_C(sh->instruction);
 
-   MappedMemoryWriteLong(sh->regs.R[b], sh->regs.R[c],&cycle);
+   SH2CpuWriteLong(sh->regs.R[b], sh->regs.R[c],&cycle);
    sh->regs.PC += 2;
-   sh->cycles += cycle;
+   sh->cycles += 1 + cycle;   /* [yabause] the base cycle was missing (the recompiler charges it) */
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -1649,7 +1649,7 @@ static void FASTCALL SH2movls(SH2_struct * sh)
 static void FASTCALL SH2movls0(SH2_struct * sh)
 {
   u32 cycle = 0;
-   MappedMemoryWriteLong(sh->regs.R[INSTRUCTION_B(sh->instruction)] + sh->regs.R[0],
+   SH2CpuWriteLong(sh->regs.R[INSTRUCTION_B(sh->instruction)] + sh->regs.R[0],
                          sh->regs.R[INSTRUCTION_C(sh->instruction)], &cycle);
    sh->regs.PC += 2;
    sh->cycles += 1 + cycle;
@@ -1664,7 +1664,7 @@ static void FASTCALL SH2movls4(SH2_struct * sh)
    s32 disp = INSTRUCTION_D(sh->instruction);
    s32 n = INSTRUCTION_B(sh->instruction);
 
-   MappedMemoryWriteLong(sh->regs.R[n]+(disp<<2),sh->regs.R[m],&cycle);
+   SH2CpuWriteLong(sh->regs.R[n]+(disp<<2),sh->regs.R[m],&cycle);
    sh->regs.PC += 2;
    sh->cycles += 1 + cycle;
 }
@@ -1676,7 +1676,7 @@ static void FASTCALL SH2movlsg(SH2_struct * sh)
   u32 cycle = 0;
    s32 disp = INSTRUCTION_CD(sh->instruction);
 
-   MappedMemoryWriteLong(sh->regs.GBR+(disp<<2),sh->regs.R[0],&cycle);
+   SH2CpuWriteLong(sh->regs.GBR+(disp<<2),sh->regs.R[0],&cycle);
    sh->regs.PC+=2;
    sh->cycles += 1 + cycle;
 }
@@ -1698,7 +1698,7 @@ static void FASTCALL SH2movwi(SH2_struct * sh)
    s32 disp = INSTRUCTION_CD(sh->instruction);
    s32 n = INSTRUCTION_B(sh->instruction);
 
-   sh->regs.R[n] = (s32)(s16)MappedMemoryReadWord(sh->regs.PC + (disp<<1) + 4, &cycle);
+   sh->regs.R[n] = (s32)(s16)SH2CpuReadWord(sh->regs.PC + (disp<<1) + 4, &cycle);
    sh->regs.PC+=2;
    sh->cycles += 1+ cycle;
 }
@@ -1711,7 +1711,7 @@ static void FASTCALL SH2movwl(SH2_struct * sh)
    s32 m = INSTRUCTION_C(sh->instruction);
    s32 n = INSTRUCTION_B(sh->instruction);
 
-   sh->regs.R[n] = (s32)(s16)MappedMemoryReadWord(sh->regs.R[m], &cycle);
+   sh->regs.R[n] = (s32)(s16)SH2CpuReadWord(sh->regs.R[m], &cycle);
    sh->regs.PC += 2;
    sh->cycles += 1 + cycle;
 }
@@ -1724,7 +1724,7 @@ static void FASTCALL SH2movwl0(SH2_struct * sh)
    s32 m = INSTRUCTION_C(sh->instruction);
    s32 n = INSTRUCTION_B(sh->instruction);
 
-   sh->regs.R[n] = (s32)(s16)MappedMemoryReadWord(sh->regs.R[m]+sh->regs.R[0], &cycle);
+   sh->regs.R[n] = (s32)(s16)SH2CpuReadWord(sh->regs.R[m]+sh->regs.R[0], &cycle);
    sh->regs.PC+=2;
    sh->cycles += 1 + cycle;
 }
@@ -1737,7 +1737,7 @@ static void FASTCALL SH2movwl4(SH2_struct * sh)
    s32 m = INSTRUCTION_C(sh->instruction);
    s32 disp = INSTRUCTION_D(sh->instruction);
 
-   sh->regs.R[0] = (s32)(s16)MappedMemoryReadWord(sh->regs.R[m]+(disp<<1), &cycle);
+   sh->regs.R[0] = (s32)(s16)SH2CpuReadWord(sh->regs.R[m]+(disp<<1), &cycle);
    sh->regs.PC+=2;
    sh->cycles += 1 + cycle;
 }
@@ -1749,7 +1749,7 @@ static void FASTCALL SH2movwlg(SH2_struct * sh)
   u32 cycle = 0;
    s32 disp = INSTRUCTION_CD(sh->instruction);
 
-   sh->regs.R[0] = (s32)(s16)MappedMemoryReadWord(sh->regs.GBR+(disp<<1), &cycle);
+   sh->regs.R[0] = (s32)(s16)SH2CpuReadWord(sh->regs.GBR+(disp<<1), &cycle);
    sh->regs.PC += 2;
    sh->cycles += 1 + cycle;
 }
@@ -1762,7 +1762,7 @@ static void FASTCALL SH2movwm(SH2_struct * sh)
    s32 m = INSTRUCTION_C(sh->instruction);
    s32 n = INSTRUCTION_B(sh->instruction);
 
-   MappedMemoryWriteWord(sh->regs.R[n] - 2,sh->regs.R[m], &cycle);
+   SH2CpuWriteWord(sh->regs.R[n] - 2,sh->regs.R[m], &cycle);
    sh->regs.R[n] -= 2;
    sh->regs.PC += 2;
    sh->cycles += 1 + cycle;
@@ -1776,7 +1776,7 @@ static void FASTCALL SH2movwp(SH2_struct * sh)
    s32 m = INSTRUCTION_C(sh->instruction);
    s32 n = INSTRUCTION_B(sh->instruction);
 
-   sh->regs.R[n] = (s32)(s16)MappedMemoryReadWord(sh->regs.R[m], &cycle);
+   sh->regs.R[n] = (s32)(s16)SH2CpuReadWord(sh->regs.R[m], &cycle);
    if (n != m)
       sh->regs.R[m] += 2;
    sh->regs.PC += 2;
@@ -1791,7 +1791,7 @@ static void FASTCALL SH2movws(SH2_struct * sh)
    s32 m = INSTRUCTION_C(sh->instruction);
    s32 n = INSTRUCTION_B(sh->instruction);
 
-   MappedMemoryWriteWord(sh->regs.R[n],sh->regs.R[m],&cycle);
+   SH2CpuWriteWord(sh->regs.R[n],sh->regs.R[m],&cycle);
    sh->regs.PC += 2;
    sh->cycles += 1 + cycle;
 }
@@ -1801,7 +1801,7 @@ static void FASTCALL SH2movws(SH2_struct * sh)
 static void FASTCALL SH2movws0(SH2_struct * sh)
 {
   u32 cycle = 0;
-   MappedMemoryWriteWord(sh->regs.R[INSTRUCTION_B(sh->instruction)] + sh->regs.R[0],
+   SH2CpuWriteWord(sh->regs.R[INSTRUCTION_B(sh->instruction)] + sh->regs.R[0],
                          sh->regs.R[INSTRUCTION_C(sh->instruction)], &cycle);
    sh->regs.PC+=2;
    sh->cycles += 1 + cycle;
@@ -1815,7 +1815,7 @@ static void FASTCALL SH2movws4(SH2_struct * sh)
    s32 disp = INSTRUCTION_D(sh->instruction);
    s32 n = INSTRUCTION_C(sh->instruction);
 
-   MappedMemoryWriteWord(sh->regs.R[n]+(disp<<1),sh->regs.R[0],&cycle);
+   SH2CpuWriteWord(sh->regs.R[n]+(disp<<1),sh->regs.R[0],&cycle);
    sh->regs.PC+=2;
    sh->cycles += 1 + cycle;
 }
@@ -1827,7 +1827,7 @@ static void FASTCALL SH2movwsg(SH2_struct * sh)
   u32 cycle = 0;
    s32 disp = INSTRUCTION_CD(sh->instruction);
 
-   MappedMemoryWriteWord(sh->regs.GBR+(disp<<1),sh->regs.R[0],&cycle);
+   SH2CpuWriteWord(sh->regs.GBR+(disp<<1),sh->regs.R[0],&cycle);
    sh->regs.PC+=2;
    sh->cycles += 1 + cycle;
 }
@@ -1941,9 +1941,9 @@ static void FASTCALL SH2orm(SH2_struct * sh)
    s32 temp;
    s32 source = INSTRUCTION_CD(sh->instruction);
 
-   temp = (s32) MappedMemoryReadByte(sh->regs.GBR + sh->regs.R[0],&rcycle);
+   temp = (s32) SH2CpuReadByte(sh->regs.GBR + sh->regs.R[0],&rcycle);
    temp |= source;
-   MappedMemoryWriteByte(sh->regs.GBR + sh->regs.R[0],temp,&wcycle);
+   SH2CpuWriteByte(sh->regs.GBR + sh->regs.R[0],temp,&wcycle);
    sh->regs.PC += 2;
    sh->cycles += 3;
 }
@@ -2056,9 +2056,9 @@ static void FASTCALL SH2rte(SH2_struct * sh)
   u32 wcycle = 0;
    u32 temp;
    temp=sh->regs.PC;
-   sh->regs.PC = MappedMemoryReadLong(sh->regs.R[15], &rcycle);
+   sh->regs.PC = SH2CpuReadLong(sh->regs.R[15], &rcycle);
    sh->regs.R[15] += 4;
-   sh->regs.SR.all = MappedMemoryReadLong(sh->regs.R[15], &wcycle) & 0x000003F3;
+   sh->regs.SR.all = SH2CpuReadLong(sh->regs.R[15], &wcycle) & 0x000003F3;
    sh->regs.R[15] += 4;
    sh->cycles += 4 + rcycle + wcycle;
    SH2delay(sh, temp + 2);
@@ -2234,7 +2234,7 @@ static void FASTCALL SH2stcmgbr(SH2_struct * sh)
   u32 cycle = 0;
    s32 n = INSTRUCTION_B(sh->instruction);
    sh->regs.R[n]-=4;
-   MappedMemoryWriteLong(sh->regs.R[n],sh->regs.GBR,&cycle);
+   SH2CpuWriteLong(sh->regs.R[n],sh->regs.GBR,&cycle);
    sh->regs.PC+=2;
    sh->cycles += 2 + cycle;
 }
@@ -2246,7 +2246,7 @@ static void FASTCALL SH2stcmsr(SH2_struct * sh)
   u32 cycle = 0;
    s32 n = INSTRUCTION_B(sh->instruction);
    sh->regs.R[n]-=4;
-   MappedMemoryWriteLong(sh->regs.R[n],sh->regs.SR.all, &cycle);
+   SH2CpuWriteLong(sh->regs.R[n],sh->regs.SR.all, &cycle);
    sh->regs.PC+=2;
    sh->cycles += 2 + cycle;
 }
@@ -2258,7 +2258,7 @@ static void FASTCALL SH2stcmvbr(SH2_struct * sh)
   u32 cycle = 0;
    s32 n = INSTRUCTION_B(sh->instruction);
    sh->regs.R[n]-=4;
-   MappedMemoryWriteLong(sh->regs.R[n],sh->regs.VBR, &cycle);
+   SH2CpuWriteLong(sh->regs.R[n],sh->regs.VBR, &cycle);
    sh->regs.PC+=2;
    sh->cycles += 2 + cycle;
 }
@@ -2310,7 +2310,7 @@ static void FASTCALL SH2stsmmach(SH2_struct * sh)
   u32 cycle = 0;
    s32 n = INSTRUCTION_B(sh->instruction);
    sh->regs.R[n] -= 4;
-   MappedMemoryWriteLong(sh->regs.R[n],sh->regs.MACH,&cycle);
+   SH2CpuWriteLong(sh->regs.R[n],sh->regs.MACH,&cycle);
    sh->regs.PC+=2;
    sh->cycles += cycle + 1;
 }
@@ -2322,7 +2322,7 @@ static void FASTCALL SH2stsmmacl(SH2_struct * sh)
   u32 cycle = 0;
    s32 n = INSTRUCTION_B(sh->instruction);
    sh->regs.R[n] -= 4;
-   MappedMemoryWriteLong(sh->regs.R[n],sh->regs.MACL, &cycle);
+   SH2CpuWriteLong(sh->regs.R[n],sh->regs.MACL, &cycle);
    sh->regs.PC+=2;
    sh->cycles += cycle + 1;
 }
@@ -2334,7 +2334,7 @@ static void FASTCALL SH2stsmpr(SH2_struct * sh)
   u32 cycle = 0;
    s32 n = INSTRUCTION_B(sh->instruction);
    sh->regs.R[n] -= 4;
-   MappedMemoryWriteLong(sh->regs.R[n],sh->regs.PR, &cycle);
+   SH2CpuWriteLong(sh->regs.R[n],sh->regs.PR, &cycle);
    sh->regs.PC+=2;
    sh->cycles += 1 + cycle;
 }
@@ -2465,7 +2465,7 @@ static void FASTCALL SH2tas(SH2_struct * sh)
    s32 temp;
    s32 n = INSTRUCTION_B(sh->instruction);
 
-   temp=(s32) MappedMemoryReadByte(sh->regs.R[n], &cycle);
+   temp=(s32) SH2CpuReadByteBus(sh->regs.R[n], &cycle);   /* [yabause] TAS: the read bypasses the data cache */
 
    if (temp==0)
       sh->regs.SR.part.T=1;
@@ -2473,7 +2473,7 @@ static void FASTCALL SH2tas(SH2_struct * sh)
       sh->regs.SR.part.T=0;
 
    temp|=0x00000080;
-   MappedMemoryWriteByte(sh->regs.R[n],temp, &wcycle);
+   SH2CpuWriteByte(sh->regs.R[n],temp, &wcycle);
    sh->regs.PC+=2;
    sh->cycles += 4 + cycle + wcycle;
 }
@@ -2490,10 +2490,10 @@ static void FASTCALL SH2trapa(SH2_struct * sh)
    u32 oldpc = sh->regs.PC;
 
    sh->regs.R[15]-=4;
-   MappedMemoryWriteLong(sh->regs.R[15],sh->regs.SR.all, &cycle);
+   SH2CpuWriteLong(sh->regs.R[15],sh->regs.SR.all, &cycle);
    sh->regs.R[15]-=4;
-   MappedMemoryWriteLong(sh->regs.R[15],sh->regs.PC + 2, &wcycle);
-   sh->regs.PC = MappedMemoryReadLong(sh->regs.VBR+(imm<<2), &wcycle2);
+   SH2CpuWriteLong(sh->regs.R[15],sh->regs.PC + 2, &wcycle);
+   sh->regs.PC = SH2CpuReadLong(sh->regs.VBR+(imm<<2), &wcycle2);
 
    //LOG("[%s] Exception %u, vecnum=%u, saved PC=0x%08x --- New PC=0x%08x\n", sh->isslave ? "SH2-S" : "SH2-M", 8, imm, oldpc, sh->regs.PC);
 
@@ -2542,7 +2542,7 @@ static void FASTCALL SH2tstm(SH2_struct * sh)
    u32 rcycle = 0;
    s32 i = INSTRUCTION_CD(sh->instruction);
 
-   temp=(s32) MappedMemoryReadByte(sh->regs.GBR+sh->regs.R[0], &rcycle);
+   temp=(s32) SH2CpuReadByte(sh->regs.GBR+sh->regs.R[0], &rcycle);
    temp&=i;
 
    if (temp==0)
@@ -2585,9 +2585,9 @@ static void FASTCALL SH2xorm(SH2_struct * sh)
    s32 source = INSTRUCTION_CD(sh->instruction);
    s32 temp;
 
-   temp = (s32) MappedMemoryReadByte(sh->regs.GBR + sh->regs.R[0], &rcycle);
+   temp = (s32) SH2CpuReadByte(sh->regs.GBR + sh->regs.R[0], &rcycle);
    temp ^= source;
-   MappedMemoryWriteByte(sh->regs.GBR + sh->regs.R[0],temp, &wcycle);
+   SH2CpuWriteByte(sh->regs.GBR + sh->regs.R[0],temp, &wcycle);
    sh->regs.PC += 2;
    sh->cycles += 3 + rcycle + wcycle;
 }
@@ -2998,11 +2998,11 @@ static INLINE void SH2UBCInterrupt(SH2_struct *context, u32 flag)
    if (15 > context->regs.SR.part.I) // Since UBC's interrupt are always level 15
    {
       context->regs.R[15] -= 4;
-      MappedMemoryWriteLong(context->regs.R[15], context->regs.SR.all,NULL);
+      SH2CpuWriteLong(context->regs.R[15], context->regs.SR.all,NULL);
       context->regs.R[15] -= 4;
-      MappedMemoryWriteLong(context->regs.R[15], context->regs.PC, NULL);
+      SH2CpuWriteLong(context->regs.R[15], context->regs.PC, NULL);
       context->regs.SR.part.I = 15;
-      context->regs.PC = MappedMemoryReadLong(context->regs.VBR + (12 << 2), NULL);
+      context->regs.PC = SH2CpuReadLong(context->regs.VBR + (12 << 2), NULL);
       LOG("interrupt successfully handled\n");
    }
    context->onchip.BRCR |= flag;

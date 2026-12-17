@@ -524,6 +524,11 @@ void YabauseDeInit(void) {
    Cs2DeInit();
    ScuDeInit();
    ScspDeInit();
+   /* [yabause] the queues of the sound thread (YabauseInit), now that it has stopped (ScspDeInit) */
+   YabThreadFreeQueue(q_scsp_frame_start);
+   q_scsp_frame_start = NULL;
+   YabThreadFreeQueue(q_scsp_finish);
+   q_scsp_finish = NULL;
    SmpcDeInit();
    PerDeInit();
    VideoDeInit();

@@ -153,35 +153,49 @@ void sh2drc_ram_written(unsigned int a, unsigned int len);
 #define SLAVE_BIOS_IMASK_WRITE(a, sh2) ((sh2)->is_slave && (a) == 0x06000348u)
 
 /* not static: the write helpers of compiler.c jump here directly for work RAM (YAB_DRC_WRAM_FAST) */
+/* [yabause] A write that leaves the value as it was changes no code, so the check for translated code
+   (WRAM_CODE_CHECK) is skipped then. Burning Rangers patches its own code (06013C80, 0601418E, 06014758,
+   06014AAE...) about 325 times a frame, and 82% of those writes put back the value that is already there:
+   each one removed the block holding that address and the block was translated again (Xbox 360: 140
+   translations and 120 checks a frame, [PROF/DRC] trans and wchk). */
 void REGPARM(3) sh2drc_w_wram8(u32 a, u32 d, SH2 *sh2)
 {
-  WRAM_PTR(a)[MEM_BE2(a & 0xfffff)] = (u8)d;
+  u8 *const p = &WRAM_PTR(a)[MEM_BE2(a & 0xfffff)];
+  const u8 old = *p;
+  *p = (u8)d;
   drc_wait_cycles += WRAM_CYC(a);
   WWR_COUNT(sh2);
-  WRAM_CODE_CHECK(a, 1);
+  if (old != (u8)d)
+    WRAM_CODE_CHECK(a, 1);
   (void)sh2;
 }
 
 void REGPARM(3) sh2drc_w_wram16(u32 a, u32 d, SH2 *sh2)
 {
-  *(u16 *)(WRAM_PTR(a) + (a & 0xfffff)) = (u16)d;
+  u16 *const p = (u16 *)(WRAM_PTR(a) + (a & 0xfffff));
+  const u16 old = *p;
+  *p = (u16)d;
   drc_wait_cycles += WRAM_CYC(a);
   WWR_COUNT(sh2);
-  WRAM_CODE_CHECK(a, 2);
+  if (old != (u16)d)
+    WRAM_CODE_CHECK(a, 2);
   (void)sh2;
 }
 
 void REGPARM(3) sh2drc_w_wram32(u32 a, u32 d, SH2 *sh2)
 {
+  u32 *const p = (u32 *)(WRAM_PTR(a) + (a & 0xfffff));
+  const u32 old = *p;
   if (SLAVE_BIOS_IMASK_WRITE(a, sh2))
   {
     drc_wait_cycles += WRAM_CYC(a);
     return;
   }
-  *(u32 *)(WRAM_PTR(a) + (a & 0xfffff)) = CPU_BE2(d);
+  *p = CPU_BE2(d);
   drc_wait_cycles += WRAM_CYC(a);
   WWR_COUNT(sh2);
-  WRAM_CODE_CHECK(a, 4);
+  if (old != CPU_BE2(d))
+    WRAM_CODE_CHECK(a, 4);
   (void)sh2;
 }
 

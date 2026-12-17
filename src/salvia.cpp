@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <zlib.h>
 
+
 #include <SDL.h>
 #include <SDL_ttf.h>
 #include <SDL_thread.h>
@@ -967,8 +968,7 @@ static bool retro_environment(unsigned cmd, void *data) {
 			return true;
 		}
 
-		case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS:
-			return true;
+		
 
 		case RETRO_ENVIRONMENT_GET_INPUT_BITMASKS:
 			// Al devolver true, le decimos al core: 
@@ -1136,8 +1136,6 @@ static bool retro_environment(unsigned cmd, void *data) {
 			}
 			return true;
 		}
-
-
 
 		// RETRO_ENVIRONMENT_SET_CORE_OPTIONS / _INTL (V1) ──────────────────
 		case RETRO_ENVIRONMENT_SET_CORE_OPTIONS:
@@ -1368,10 +1366,10 @@ static bool retro_environment(unsigned cmd, void *data) {
 					unsigned id = info[i].types[j].id;
 					const char* desc = info[i].types[j].desc;
 					if (desc == NULL) {
-						LOG_DEBUG("Puerto %d: Se recibio un descriptor NULL para el ID %u. Saltando...", i, id);
+						//LOG_DEBUG("Puerto %d: Se recibio un descriptor NULL para el ID %u. Saltando...", i, id);
 						continue; 
 					}
-					LOG_DEBUG("Puerto %d soporta: %s (ID: %u)", i, desc, id);
+					//LOG_DEBUG("Puerto %d soporta: %s (ID: %u)", i, desc, id);
 					port->available_types.push_back(std::make_pair(id, desc));
 				}
 				gameMenu->joystick->getCkeckedJoyTypeIndex(i);
@@ -1379,6 +1377,44 @@ static bool retro_environment(unsigned cmd, void *data) {
 			gameMenu->configMenus->poblarJoystickTypes(gameMenu->joystick);
             return true;
         }
+
+		case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS: {
+			const struct retro_input_descriptor *desc = 
+				(const struct retro_input_descriptor *)data;
+
+			gameMenu->joystick->limpiar_descriptores();
+
+			if (!desc)
+				return false;
+
+			// 2. Contamos cuántos elementos válidos envía el core
+			size_t count = 0;
+			while (desc[count].description != NULL) {
+				count++;
+			}
+
+			if (count == 0)
+				return true;
+
+			// 3. Reservamos memoria para nuestra estructura interna
+			gameMenu->joystick->descs = (t_salvia_input_desc *)calloc(count, sizeof(t_salvia_input_desc));
+			if (!gameMenu->joystick->descs)
+				return false;
+
+			gameMenu->joystick->descs_count = count;
+
+			// 4. Copiamos los datos y duplicamos las cadenas
+			for (size_t i = 0; i < count; i++) {
+				gameMenu->joystick->descs[i].port   = desc[i].port;
+				gameMenu->joystick->descs[i].device = desc[i].device;
+				gameMenu->joystick->descs[i].index  = desc[i].index;
+				gameMenu->joystick->descs[i].id     = desc[i].id;
+				gameMenu->joystick->descs[i].nombre = strdup(desc[i].description);
+				//LOG_DEBUG("port %d, device %d, index %d, id %d, nombre %s", desc[i].port, desc[i].device, desc[i].index, desc[i].id, desc[i].description);
+			}
+			gameMenu->configMenus->setCoreButtonsDesc(gameMenu->joystick);
+			return true;
+		}
 		
 		case RETRO_ENVIRONMENT_SET_AUDIO_BUFFER_STATUS_CALLBACK: {
 			const struct retro_audio_buffer_status_callback *cb = 
@@ -1626,7 +1662,6 @@ static bool retro_environment(unsigned cmd, void *data) {
 			if (cmd < 65572){
 				LOG_DEBUG("Comando no tratado: %s", Constant::TipoToStr(cmd).c_str());
 			}
-			// Para comandos desconocidos como 52 o 65587
 			return false;
 		}
 		    
@@ -3425,6 +3460,10 @@ bool switchDynamicCore(const std::string& core){
 	 *    callback de estado de audio...). */
 	closeGame();
 
+	//Limpiar los descriptores al cargar un core. El evento RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS deberia volver a cargarlos
+	gameMenu->joystick->limpiar_descriptores();
+	gameMenu->configMenus->setCoreButtonsDesc(gameMenu->joystick);
+
 	/* 2. Lo que el core anterior registro para toda la sesion. Son punteros a
 	 *    codigo y datos de su DLL, que se va a descargar. */
 	core_key_callback = nullptr;
@@ -3483,6 +3522,7 @@ bool switchDynamicCore(const std::string& core){
 	gameMenu->configMenus->resetIndexPos();
 	gameMenu->configMenus->poblarJoystickTypes(gameMenu->joystick);
 	gameMenu->configMenus->poblarMenuDiscos(g_currentCoreSupportsNoGame ? BOOT_NO_DISK : BOOT_WITH_DISK);
+
 	return true;
 }
 #endif

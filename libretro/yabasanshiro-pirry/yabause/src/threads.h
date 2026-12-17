@@ -98,6 +98,9 @@ YabEventQueue * YabThreadCreateQueue( int qsize );
 // YabThreadDestoryQueue:
 void YabThreadDestoryQueue( YabEventQueue * queue_t );
 
+// [yabause] YabThreadFreeQueue: frees a queue no thread uses any more, without waiting (thr-rthreads.c)
+void YabThreadFreeQueue( YabEventQueue * queue_t );
+
 // YabAddEventQueue: send event
 void YabAddEventQueue( YabEventQueue * queue_t, int evcode );
 

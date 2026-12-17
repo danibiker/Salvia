@@ -126,8 +126,11 @@ static void VIDYglVdp1EraseWrite(void)
    YglEraseWriteVDP1();
 }
 
+static void VIDYglVdp1WriteFrameBuffer(u32 type, u32 addr, u32 val);   /* [yabause] below */
+void YglV1CpuWriteFlush(void);
 static void VIDYglVdp1FrameChange(void)
 {
+   YglV1CpuWriteFlush();   /* [yabause] dots the CPU wrote, onto the buffer being changed */
    YglFrameChangeVDP1();
 }
 
@@ -179,7 +182,7 @@ VIDOGLVdp1UserClipping,
 VIDOGLVdp1SystemClipping,
 VIDOGLVdp1LocalCoordinate,
 VIDOGLVdp1ReadFrameBuffer,
-NULL,
+VIDYglVdp1WriteFrameBuffer,   /* [yabause] */
 VIDYglVdp1EraseWrite,
 VIDYglVdp1FrameChange,
 VIDOGLVdp2Reset,
@@ -278,6 +281,50 @@ u32 FASTCALL Vdp2ColorRamGetColorCM2(vdp2draw_struct * info, u32 colorindex, int
 
 //////////////////////////////////////////////////////////////////////////////
 
+/* [yabause] The VDP2 takes a sprite dot as transparent only when its whole frame buffer word is 0 (8 bit
+   sprite types: its low byte; with the sprite window on, types 2 to 7: its 15 low bits), not when the
+   colour code left after the priority and colour calculation bits is 0 (Mednafen vdp2_render.cpp,
+   T_DrawSpriteData): a word such as 0x4000 is colour 0 of the palette, opaque. Rayman draws the black
+   frame around the binoculars of its level select with polygons of colour 0x4000 (sprite type 1:
+   priority register 2, colour 0); they were dropped and the picture behind showed through. */
+static int Vdp1PolyColorTransparent(u16 raw)
+{
+   const int type = Vdp2Regs->SPCTL & 0xF;
+   if (type & 0x8)
+      return (raw & 0xFF) == 0;
+   if (raw == 0)
+      return 1;
+   if ((Vdp2Regs->SPCTL & 0x10) && type >= 2 && type <= 7 && (raw & 0x7FFF) == 0)
+      return 1;
+   return 0;
+}
+
+/* [yabause] Polygons, polylines and lines have no texture, but the VDP1 still runs the dot fetch of the colour mode
+   for them, at the end of VDP1 RAM (Mednafen vdp1_line.cpp/vdp1_poly.cpp: TexFetch(0xFFFFFFFF)), and SPD and the end
+   codes then decide whether CMDCOLR is drawn at all. The Need for Speed draws the needles of the dashboard as lines in
+   colour mode 4 without SPD: they show because that RAM holds its power-on pattern (Vdp1Init); taking SPD alone made
+   them transparent, and colour modes 1-5 took the colour from a lookup table, a bank without the low bits or a
+   texture dot instead of CMDCOLR. */
+static int Vdp1PolyFetchTransparent(const vdp1cmd_struct *cmd)
+{
+   const int SPD = (cmd->CMDPMOD & 0x40) != 0;
+   const int ECD = (cmd->CMDPMOD & 0x80) != 0;   /* 1: end codes off */
+   const int mode = (cmd->CMDPMOD >> 3) & 0x7;
+   u32 v;
+   if (mode <= 1)
+   {
+      v = T1ReadWord(Vdp1Ram, 0x7FFFE) & 0xF;
+      return (!ECD && v == 0xF) || (!SPD && v == 0);
+   }
+   if (mode <= 4)
+   {
+      v = T1ReadWord(Vdp1Ram, 0x7FFFE) & 0xFF;
+      return (!ECD && v == 0xFF) || (!SPD && v == 0);
+   }
+   v = T1ReadWord(Vdp1Ram, (mode >= 6) ? 0 : 0x7FFFE);
+   return (!ECD && (v & 0xC000) == 0x4000) || (!SPD && v < 0x4000);
+}
+
 static u32 FASTCALL Vdp1ReadPolygonColor(vdp1cmd_struct *cmd)
 {
 	int shadow = 0;
@@ -296,7 +343,12 @@ static u32 FASTCALL Vdp1ReadPolygonColor(vdp1cmd_struct *cmd)
 
 	VDP1LOG("Making new sprite %08X\n", charAddr);
 
-	Vdp1ReadPriority(cmd, &priority, &colorcl, &nromal_shadow);
+	{
+		/* [yabause] priority and colour calculation of CMDCOLR itself: no lookup table for a polygon */
+		vdp1cmd_struct c0 = *cmd;
+		c0.CMDPMOD &= ~0x38;
+		Vdp1ReadPriority(&c0, &priority, &colorcl, &nromal_shadow);
+	}
 	alpha = 0xF8;
 	if (((Vdp2Regs->CCCTL >> 6) & 0x01) == 0x01)
 	{
@@ -323,7 +375,11 @@ static u32 FASTCALL Vdp1ReadPolygonColor(vdp1cmd_struct *cmd)
 
 	alpha |= priority;
 
-	switch ((cmd->CMDPMOD >> 3) & 0x7)
+	/* [yabause] Transparent as the hardware decides it for a dot without texture (Vdp1PolyFetchTransparent); the
+	   dot is CMDCOLR in every colour mode, so the colour is worked out as for colour mode 0 below. */
+	if (Vdp1PolyFetchTransparent(cmd))
+		return 0x00;
+	switch (0)
 	{
 	case 0:
 	{
@@ -332,8 +388,7 @@ static u32 FASTCALL Vdp1ReadPolygonColor(vdp1cmd_struct *cmd)
 		u32 colorOffset = (Vdp2Regs->CRAOFB & 0x70) << 4;
 
 		// Pixel 1
-		if (!SPD) color = 0x00;
-		else if (MSB) color = (alpha << 24);
+		if (MSB) color = (alpha << 24);
 		else if (colorBank == 0x0000){
 			u32 talpha = 0xF8 - ((colorcl << 3) & 0xF8);
 			talpha |= priority;
@@ -363,193 +418,6 @@ static u32 FASTCALL Vdp1ReadPolygonColor(vdp1cmd_struct *cmd)
 		}
 		break;
 	}
-	case 1:
-	{
-		// 4 bpp LUT mode
-		u16 temp;
-		u32 colorLut = cmd->CMDCOLR * 8;
-		u32 colorOffset = (Vdp2Regs->CRAOFB & 0x70) << 4;
-
-		if (!SPD) color = 0;
-		else{
-			temp = T1ReadWord(Vdp1Ram, colorLut & 0x7FFFF);
-			if (temp & 0x8000)
-			{
-				if (MSB) color = (alpha << 24);
-				else color = SAT2YAB1(alpha, temp);
-			}else if (temp != 0x0000)
-			{
-				Vdp1ProcessSpritePixel(Vdp2Regs->SPCTL & 0xF, &temp, &shadow, &yglm_normalshadow, &priority, &colorcl);
-				if (shadow != 0)
-				{
-					u32 talpha = (u8)0xF8 - (u8)0x80;
-					talpha |= priority;
-					color = (talpha << 24);
-				}
-				else{
-#ifdef WORDS_BIGENDIAN
-					priority = ((u8 *)&Vdp2Regs->PRISA)[priority ^ 1] & 0x7;
-					colorcl = ((u8 *)&Vdp2Regs->CCRSA)[colorcl ^ 1] & 0x1F;
-#else
-					priority = ((u8 *)&Vdp2Regs->PRISA)[priority] & 0x7;
-					colorcl = ((u8 *)&Vdp2Regs->CCRSA)[colorcl] & 0x1F;
-#endif
-					alpha = 0xF8;
-					if (((Vdp2Regs->CCCTL >> 6) & 0x01) == 0x01)
-					{
-						switch ((Vdp2Regs->SPCTL >> 12) & 0x03)
-						{
-						case 0:
-							if (priority <= ((Vdp2Regs->SPCTL >> 8) & 0x07))
-								alpha = 0xF8 - ((colorcl << 3) & 0xF8);
-							break;
-						case 1:
-							if (priority == ((Vdp2Regs->SPCTL >> 8) & 0x07))
-								alpha = 0xF8 - ((colorcl << 3) & 0xF8);
-							break;
-						case 2:
-							if (priority >= ((Vdp2Regs->SPCTL >> 8) & 0x07))
-								alpha = 0xF8 - ((colorcl << 3) & 0xF8);
-							break;
-						case 3:
-						{
-							u16 checkcol = T2ReadWord(Vdp2ColorRam, ((temp + colorOffset) << Vdp2Internal.ColorMode) & 0xFFF);
-							if (checkcol & 0x8000){
-								alpha = 0xF8 - ((colorcl << 3) & 0xF8);
-							}
-						}
-							break;
-						}
-					}
-					alpha |= priority;
-					if (MSB) color = (alpha << 24);
-					else color = Vdp2ColorRamGetColor(temp + colorOffset, alpha);
-				}
-			}else{
-				color = 0x0;
-			}
-		}
-
-		break;
-	}
-	case 2:
-	{
-		// 8 bpp(64 color) Bank mode
-		u32 colorBank = cmd->CMDCOLR & 0xFFC0;
-		u32 colorOffset = (Vdp2Regs->CRAOFB & 0x70) << 4;
-		if (!SPD) color = 0x00;
-		else if (MSB) color = (alpha << 24);
-		else if ( colorBank == nromal_shadow){
-			u32 talpha = (u8)0xF8 - (u8)0x80;
-			talpha |= priority;
-			color = (talpha << 24);
-		}else{
-			const int colorindex = (colorBank) + colorOffset;
-			if (SPCCCS == 0x03){
-				u16 checkcol = T2ReadWord(Vdp2ColorRam, ((colorindex) << Vdp2Internal.ColorMode) & 0xFFF);
-				if (checkcol & 0x8000){
-					u32 talpha = 0xF8 - ((colorcl << 3) & 0xF8);
-					talpha |= priority;
-					color = Vdp2ColorRamGetColor(colorindex, talpha);
-				}
-				else{
-					color = Vdp2ColorRamGetColor(colorindex, alpha);
-				}
-			}
-			else{
-				color = Vdp2ColorRamGetColor(colorindex, alpha);
-			}
-		}
-		break;
-	}
-	case 3:
-	{
-		// 8 bpp(128 color) Bank mode
-		u32 colorBank = cmd->CMDCOLR & 0xFF80;
-		u32 colorOffset = (Vdp2Regs->CRAOFB & 0x70) << 4;
-		if (!SPD) color = 0x00;
-		else if (MSB) color= (alpha << 24);
-		else if (colorBank == nromal_shadow){
-			u32 talpha = (u8)0xF8 - (u8)0x80;
-			talpha |= priority;
-			color = (talpha << 24);
-		}
-		else{
-			const int colorindex = (colorBank)+colorOffset;
-			if (SPCCCS == 0x03){
-				u16 checkcol = T2ReadWord(Vdp2ColorRam, ((colorindex) << Vdp2Internal.ColorMode) & 0xFFF);
-				if (checkcol & 0x8000){
-					u32 talpha = 0xF8 - ((colorcl << 3) & 0xF8);
-					talpha |= priority;
-					color = Vdp2ColorRamGetColor(colorindex, talpha);
-				}
-				else{
-					color = Vdp2ColorRamGetColor(colorindex, alpha);
-				}
-			}
-			else{
-				color = Vdp2ColorRamGetColor(colorindex, alpha);
-			}
-		}
-		break;
-	}
-	case 4:
-	{
-		// 8 bpp(256 color) Bank mode
-		u32 colorBank = cmd->CMDCOLR & 0xFF00;
-		u32 colorOffset = (Vdp2Regs->CRAOFB & 0x70) << 4;
-		if (!SPD) color = 0x00;
-		else if (MSB) color = (alpha << 24);
-		else if (color == nromal_shadow){
-			u32 talpha = (u8)0xF8 - (u8)0x80;
-			talpha |= priority;
-			color = (talpha << 24);
-		}
-		else{
-			const int colorindex = (colorBank)+colorOffset;
-			if (SPCCCS == 0x03){
-				u16 checkcol = T2ReadWord(Vdp2ColorRam, ((colorindex) << Vdp2Internal.ColorMode) & 0xFFF);
-				if (checkcol & 0x8000){
-					u32 talpha = 0xF8 - ((colorcl << 3) & 0xF8);
-					talpha |= priority;
-					color = Vdp2ColorRamGetColor(colorindex, talpha);
-				}
-				else{
-					color = Vdp2ColorRamGetColor(colorindex, alpha);
-				}
-			}
-			else{
-				color = Vdp2ColorRamGetColor(colorindex, alpha);
-			}
-		}
-	}
-		break;
-	case 5:
-	{
-		// 16 bpp Bank mode
-		u32 charAddr = cmd->CMDSRCA * 8;
-		u16 dot = T1ReadWord(Vdp1Ram, charAddr & 0x7FFFF);
-		//if (!(dot & 0x8000) && (Vdp2Regs->SPCTL & 0x20)) printf("mixed mode\n");
-		if (!(dot & 0x8000) && !SPD) color = 0x00;
-		else if ((dot == 0x7FFF) && !END) color = 0x0;
-		else if (MSB) color = (alpha << 24);
-		else if (dot == nromal_shadow){
-			u32 talpha = (u8)0xF8 - (u8)0x80;
-			talpha |= priority;
-			color = (talpha << 24);
-		}else if (SPCCCS == 0x03 && (dot & 0x8000)){
-			u32 talpha = 0xF8 - ((colorcl << 3) & 0xF8);
-			talpha |= priority;
-			color = SAT2YAB1(talpha, dot);
-		}
-		else{
-			color = SAT2YAB1(alpha, dot);
-		}
-	}
-		break;
-	default:
-		VDP1LOG("Unimplemented sprite color mode: %X\n", (cmd->CMDPMOD >> 3) & 0x7);
-		break;
 	}
 
 	return color;
@@ -1628,6 +1496,10 @@ static void Vdp2GenerateWindowInfo(void)
             _Ygl->win0v[6]= Vdp2Regs->WPEX0 >> HShift;
             _Ygl->win0v[7]= Vdp2Regs->WPEY0;
             _Ygl->win0_vertexcnt = 4;
+            /* [yabause] a window that starts past its end is empty (see window 1 below) */
+            if (((Vdp2Regs->WPSX0 & 0x3FF) >> HShift) > ((Vdp2Regs->WPEX0 & 0x3FF) >> HShift) ||
+                (Vdp2Regs->WPSY0 & 0x1FF) > (Vdp2Regs->WPEY0 & 0x1FF))
+               _Ygl->win0_vertexcnt = 0;
 
         }
                
@@ -1780,6 +1652,12 @@ static void Vdp2GenerateWindowInfo(void)
             _Ygl->win1v[6]= Vdp2Regs->WPEX1 >> HShift;
             _Ygl->win1v[7]= Vdp2Regs->WPEY1;
             _Ygl->win1_vertexcnt = 4;            
+            /* [yabause] a window that starts past its end is empty (Mednafen: x >= start && x <= end never
+               holds). Duke Nukem 3D hides the RBG0 sky indoors with W1 = 640,240-0,0; drawn as a quad it
+               covered the whole screen and the sky showed above and below the status bar. */
+            if (((Vdp2Regs->WPSX1 & 0x3FF) >> HShift) > ((Vdp2Regs->WPEX1 & 0x3FF) >> HShift) ||
+                (Vdp2Regs->WPSY1 & 0x1FF) > (Vdp2Regs->WPEY1 & 0x1FF))
+               _Ygl->win1_vertexcnt = 0;
 
         }
 
@@ -2060,7 +1938,7 @@ static void FASTCALL Vdp2DrawCell(vdp2draw_struct *info, YglTexture *texture)
                addr = baseaddr + (j<<1);
                dot = T1ReadWord(Vdp2Ram, addr & 0x7FFFF);
                if (!(dot & 0x8000) && info->transparencyenable) color = 0x00000000;
-               else color = SAT2YAB1(0xFF,dot);
+               else color = SAT2YAB1(info->alpha, dot);   /* [yabause] colour calculation ratio of the layer (was 0xFF: RGB dots never mixed) */
                *texture->textdata++ = info->PostPixelFetchCalc(info, color);
             }
             texture->textdata += texture->w;
@@ -2074,7 +1952,7 @@ static void FASTCALL Vdp2DrawCell(vdp2draw_struct *info, YglTexture *texture)
             u16 dot = T1ReadWord(Vdp2Ram, info->charaddr & 0x7FFFF);
             info->charaddr += 2;
             if (!(dot & 0x8000) && info->transparencyenable) color = 0x00000000;
-            else color = SAT2YAB1(0xFF, dot);
+            else color = SAT2YAB1(info->alpha, dot);   /* [yabause] as above */
             *texture->textdata++ = info->PostPixelFetchCalc(info, color);
          }
          texture->textdata += texture->w;
@@ -2141,6 +2019,145 @@ static void FASTCALL Vdp2DrawCell(vdp2draw_struct *info, YglTexture *texture)
       }
       break;
   }
+}
+
+/* [yabause] One dot of a bitmap screen, as Vdp2DrawCell converts it (column c, row r of the bitmap), read from ram
+   (Vdp2Ram with mask 0x7FFFF, or the rows of Vdp2RasterRender). */
+static INLINE u32 Vdp2BitmapDot(vdp2draw_struct *info, u8 *ram, u32 mask, u32 base, int c, int r)
+{
+   const u32 n = (u32)r * (u32)info->cellw + (u32)c;   /* dot number in the bitmap */
+   u32 color;
+   switch (info->colornumber)
+   {
+   case 0: /* 4 BPP */
+   {
+      const u16 dot = T1ReadWord(ram, (base + ((n >> 2) << 1)) & mask);
+      const u32 v = (dot >> (12 - ((n & 3) << 2))) & 0xF;
+      if (!v && info->transparencyenable) color = 0x00000000;
+      else color = YGLM_CRGC(info->Vdp2ColorRamGetColor, info, info->coloroffset + ((info->paladdr << 4) | v), info->alpha);
+      break;
+   }
+   case 1: /* 8 BPP */
+   {
+      const u16 dot = T1ReadWord(ram, (base + (n & ~1u)) & mask);
+      const u32 v = (n & 1) ? (dot & 0xFF) : (dot >> 8);
+      if (!v && info->transparencyenable) color = 0x00000000;
+      else color = YGLM_CRGC(info->Vdp2ColorRamGetColor, info, info->coloroffset + ((info->paladdr << 4) | v), info->alpha);
+      break;
+   }
+   case 2: /* 16 BPP (palette) */
+   {
+      const u16 dot = T1ReadWord(ram, (base + (n << 1)) & mask);
+      if ((dot == 0) && info->transparencyenable) color = 0x00000000;
+      else color = YGLM_CRGC(info->Vdp2ColorRamGetColor, info, info->coloroffset + dot, info->alpha);
+      break;
+   }
+   case 3: /* 16 BPP (RGB) */
+   {
+      const u16 dot = T1ReadWord(ram, (base + (n << 1)) & mask);
+      if (!(dot & 0x8000) && info->transparencyenable) color = 0x00000000;
+      else color = SAT2YAB1(info->alpha, dot);   /* [yabause] ratio of the layer, as 32 BPP */
+      break;
+   }
+   default: /* 32 BPP */
+   {
+      const u16 dot1 = T1ReadWord(ram, (base + (n << 2)) & mask);
+      const u16 dot2 = T1ReadWord(ram, (base + (n << 2) + 2) & mask);
+      if (!(dot1 & 0x8000) && info->transparencyenable) color = 0x00000000;
+      else color = SAT2YAB2(info->alpha, dot1, dot2);
+      break;
+   }
+   }
+   return info->PostPixelFetchCalc(info, color);
+}
+
+/* [yabause] A bitmap screen without zoom or line scroll is drawn as copies of the whole bitmap (up to 1024x512)
+   placed at the scroll position, but only the dots the screen shows are ever sampled. Converting just those
+   (plus one dot around, wrapping like the copies) gives the same picture: Duke Nukem 3D draws its 3D view in a
+   1024x512 bitmap of NBG0, and converting all of it took about 11 ms per frame on the Xbox 360 for a 320x224
+   view. Returns 0 when the whole bitmap has to be converted (Vdp2DrawCell). */
+static int Vdp2DrawBitmapVisible(vdp2draw_struct *info, YglTexture *texture)
+{
+   const u32 base = (u32)info->charaddr;
+   const int pitch = info->cellw + texture->w;
+   int vw = vdp2width + 2, vh = vdp2height + 2;   /* one dot around the screen */
+   int x0, y0, i, j;
+   if (info->islinescroll || info->coordincx < 1.0f || info->coordincy < 1.0f || info->colornumber > 4 ||
+       info->cellw <= 0 || info->cellh <= 0)
+      return 0;
+   if (info->coordincx != 1.0f || info->coordincy != 1.0f)
+   {
+      /* [yabause] Enlarged (coordincx/y screen dots per bitmap dot). The bitmap loops of Vdp2DrawNBG0/1 place
+         the next copy at (int)(x + cellw * coordincx) * coordincx: while that is past the screen in both
+         directions only the first copy shows, and the screen samples the dots from -x, -y on, vdp2width /
+         coordincx of them across (plus one around). Otherwise the whole bitmap is converted. Burning Rangers
+         shows the fire of its rooms through a 512x256 RGB bitmap of NBG1 at zoom 2: 176x112 of its dots are
+         seen, and all 131072 were converted every frame (a quarter of the Duke Nukem 3D case above). */
+      const int nx = (int)(info->x + info->cellw * info->coordincx);
+      const int ny = (int)(info->y + info->cellh * info->coordincy);
+      if ((float)nx * info->coordincx < (float)vdp2width || (float)ny * info->coordincy < (float)vdp2height)
+         return 0;
+      vw = (int)((float)vdp2width / info->coordincx) + 3;
+      vh = (int)((float)vdp2height / info->coordincy) + 3;
+   }
+   if (vw >= info->cellw && vh >= info->cellh)
+      return 0;
+   /* the copies start at info->x, info->y (0 or negative): screen dot X shows bitmap column (X - info->x) */
+   x0 = ((-info->x - 1) % info->cellw + info->cellw) % info->cellw;
+   y0 = ((-info->y - 1) % info->cellh + info->cellh) % info->cellh;
+   for (i = 0; i < vh && i < info->cellh; i++)
+   {
+      int r = y0 + i, c = x0;
+      u32 *row;
+      if (r >= info->cellh) r -= info->cellh;   /* y0 < cellh and i < cellh: one wrap at most */
+      row = texture->textdata + r * pitch;
+      for (j = 0; j < vw && j < info->cellw; j++)
+      {
+         row[c] = Vdp2BitmapDot(info, Vdp2Ram, 0x7FFFF, base, c, r);
+         if (++c == info->cellw) c = 0;
+      }
+   }
+   return 1;
+}
+
+/* [yabause] Bitmap screen refilled while the beam runs (Vdp2RasterLine in vdp2.cpp, True Pinball): the rows each display
+   line showed, if the capture of layer k (0 = NBG0, 1 = NBG1) belongs to the bitmap drawn now. Not with vertical zoom
+   or line scroll (not captured either). */
+static const Vdp2RasterBitmap *Vdp2BitmapRaster(const vdp2draw_struct *info, int k)
+{
+   const Vdp2RasterBitmap *rb = &Vdp2RasterRender[k];
+   const u32 bits = (info->colornumber == 0) ? 4 : (info->colornumber == 1) ? 8 : (info->colornumber <= 3) ? 16 : 32;
+   if (!rb->on || rb->rows == NULL || info->islinescroll || info->coordincy != 1.0f || rb->lines != vdp2height ||
+       rb->key != VDP2RASTER_KEY(info->charaddr, info->colornumber, info->cellw, info->cellh) ||
+       rb->pitch != (u32)info->cellw * bits / 8)
+      return NULL;
+   return rb;
+}
+
+/* [yabause] Texture of such a layer: row D of the texture is display line D (the caller draws it from y = 0 with
+   cellh = rb->lines). Across, only the dots the screen shows are converted, as in Vdp2DrawBitmapVisible. */
+static void Vdp2DrawBitmapRaster(vdp2draw_struct *info, YglTexture *texture, const Vdp2RasterBitmap *rb)
+{
+   const int pitch = info->cellw + texture->w;
+   int vw = vdp2width + 2, x0, i, j;
+   if (info->coordincx != 1.0f || vw >= info->cellw)
+   {
+      vw = info->cellw;
+      x0 = 0;
+   }
+   else
+      x0 = ((-info->x - 1) % info->cellw + info->cellw) % info->cellw;
+   for (i = 0; i < rb->lines; i++)
+   {
+      u8 *src = rb->rows + (size_t)i * rb->pitch;
+      u32 *row = texture->textdata + i * pitch;
+      int c = x0;
+      for (j = 0; j < vw; j++)
+      {
+         row[c] = Vdp2BitmapDot(info, src, 0xFFFFFFFF, 0, c, 0);
+         if (++c == info->cellw) c = 0;
+      }
+   }
 }
 
 static void Vdp2DrawPatternPos(vdp2draw_struct *info, YglTexture *texture, int x, int y, int cx, int cy  )
@@ -2852,7 +2869,7 @@ static INLINE u32 Vdp2RotationFetchPixel(vdp2draw_struct *info, int x, int y, in
       case 3: // 16 BPP(RGB)
          dot = T1ReadWord(Vdp2Ram, ((info->charaddr + ((y * cellw) + x) * 2) & 0x7FFFF));
          if (!(dot & 0x8000) && info->transparencyenable) return 0x00000000;
-         else return SAT2YAB1(0xFF, dot);
+         else return SAT2YAB1(info->alpha, dot);   /* [yabause] ratio of the layer, as 32 BPP */
       case 4: // 32 BPP
          dot = T1ReadLong(Vdp2Ram, ((info->charaddr + ((y * cellw) + x) * 4) & 0x7FFFF));
          if (!(dot & 0x80000000) && info->transparencyenable) return 0x00000000;
@@ -3199,6 +3216,13 @@ int VIDOGLInit(void)
 void VIDOGLDeInit(void)
 {
    YglDeInit();
+   /* [yabause] the window tables of the lines (Vdp2GenerateWindowInfo) */
+   free(m_vWindinfo0);
+   m_vWindinfo0 = NULL;
+   m_vWindinfo0_size = -1;
+   free(m_vWindinfo1);
+   m_vWindinfo1 = NULL;
+   m_vWindinfo1_size = -1;
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -3445,39 +3469,14 @@ static void v1dump_end(void)
 }
 #endif /* YAB_V1DUMP */
 
-void VIDOGLVdp1DrawStart(void)
+/* [yabause] Colour offset of the sprite layer (vdp1cor/cog/cob, YglRenderFrameBuffer), from CLOFEN/CLOFSL and
+   COA/COB. It was taken only when the VDP1 starts drawing, but the VDP2 applies it when it shows the frame:
+   while the VDP1 draws nothing (manual frame change), the offset of the last drawing stayed. Rayman fades to
+   black (offset -256), writes its picture into the frame buffer with the CPU, stops the VDP1 and sets the
+   offset back to 0: the picture stayed black. Now also taken with the VDP2 registers of each frame
+   (VIDOGLVdp2DrawEnd). */
+static void Vdp1SpriteColorOffset(void)
 {
-   int i;
-   int maxpri;
-   int minpri;
-   u8 *sprprilist = (u8 *)&Vdp2Regs->PRISA;
-#if YAB_V1DUMP
-   v1dump_begin();
-#endif
-
-   if (YglTM->texture == NULL) {
-     glActiveTexture(GL_TEXTURE0);
-     glBindTexture(GL_TEXTURE_2D, _Ygl->texture);
-     glBindBuffer(GL_PIXEL_UNPACK_BUFFER, _Ygl->pixelBufferID);
-     YglTM->texture = (unsigned int*)glMapBufferRange(GL_PIXEL_UNPACK_BUFFER, 0, 2048 * 1024 * 4, GL_MAP_WRITE_BIT);
-	 if (YglTM->texture == NULL){
-		 abort();
-	 }
-   }
-
-   YglCacheReset();
-   
-
-   maxpri = 0x00;
-   minpri = 0x07;   
-   for( i=0; i<8; i++ )
-   {
-      if( (sprprilist[i]&0x07) < minpri ) minpri = (sprprilist[i]&0x07);
-      if( (sprprilist[i]&0x07) > maxpri ) maxpri = (sprprilist[i]&0x07);
-   }
-   _Ygl->vdp1_maxpri = maxpri;
-   _Ygl->vdp1_minpri = minpri;
-
    if (Vdp2Regs->CLOFEN & 0x40)
    {
       // color offset enable
@@ -3514,6 +3513,42 @@ void VIDOGLVdp1DrawStart(void)
    }
    else // color offset disable
       vdp1cor = vdp1cog = vdp1cob = 0;
+}
+
+void VIDOGLVdp1DrawStart(void)
+{
+   int i;
+   int maxpri;
+   int minpri;
+   u8 *sprprilist = (u8 *)&Vdp2Regs->PRISA;
+#if YAB_V1DUMP
+   v1dump_begin();
+#endif
+
+   if (YglTM->texture == NULL) {
+     glActiveTexture(GL_TEXTURE0);
+     glBindTexture(GL_TEXTURE_2D, _Ygl->texture);
+     glBindBuffer(GL_PIXEL_UNPACK_BUFFER, _Ygl->pixelBufferID);
+     YglTM->texture = (unsigned int*)glMapBufferRange(GL_PIXEL_UNPACK_BUFFER, 0, 2048 * 1024 * 4, GL_MAP_WRITE_BIT);
+	 if (YglTM->texture == NULL){
+		 abort();
+	 }
+   }
+
+   YglCacheReset();
+   
+
+   maxpri = 0x00;
+   minpri = 0x07;   
+   for( i=0; i<8; i++ )
+   {
+      if( (sprprilist[i]&0x07) < minpri ) minpri = (sprprilist[i]&0x07);
+      if( (sprprilist[i]&0x07) > maxpri ) maxpri = (sprprilist[i]&0x07);
+   }
+   _Ygl->vdp1_maxpri = maxpri;
+   _Ygl->vdp1_minpri = minpri;
+
+   Vdp1SpriteColorOffset();
 
    YPERF_PUSH(YPERF_V1);   /* [yabause] VDP1 command walk (the sprite kinds are nested buckets) */
    Vdp1DrawCommands(Vdp1Ram, Vdp1Regs, NULL);
@@ -3784,6 +3819,12 @@ void VIDOGLVdp1NormalSpriteDraw(u8 * ram, Vdp1 * regs, u8* back_framebuffer)
       tmp |= 0x00010000;
       sprite.blendmode = 0x80;
    }
+   /* [yabause] shadow (colour calculation 1): the sprite gives only its shape, the VDP1 halves the drawn
+      frame buffer pixels under it and leaves the empty ones (Mednafen vdp1_common.h). Drawn with its
+      program (ygles.c); Duke Nukem 3D showed the texture of its shadows, beige with a red circle, on the
+      floor and under the status bar */
+   else if ((CMDPMOD & 0x7) == 0x1)
+      sprite.blendmode = 0x40;
    
    if((CMDPMOD & 0x8000) != 0)
    {
@@ -3853,10 +3894,16 @@ static int YglmV1SelfClear(vdp1cmd_struct *cmd, int x, int y, int w, int h)
    if (x > 0 || y > 0 || x + w < vdp2width || y + h < vdp2height)
       return 0;
    mode = (pmod >> 3) & 7;
-   if (mode == 1 || mode > 5 || (mode != 5 && cmd->CMDCOLR != 0))
+   if (mode > 5 || (mode != 1 && mode != 5 && cmd->CMDCOLR != 0))
+      return 0;
+   /* [yabause] mode 1 (lookup table): every dot 0 is drawn with entry 0 of the table, which has to be 0x0000. Shining
+      the Holy Ark erases its menus this way every frame (FBCR manual change, no erase): without it the panels of the
+      previous menu stayed in the framebuffer (traces that flickered between the two buffers), and old opaque dots
+      covered RBG0, the green grid of the background. With the user clipping the erase would be partial: not taken. */
+   if (mode == 1 && ((pmod & 0x0400) || T1ReadWord(Vdp1Ram, (cmd->CMDCOLR * 8) & 0x7FFFF) != 0))
       return 0;
    n = ((cmd->CMDSIZE >> 8) & 0x3F) * 8 * (cmd->CMDSIZE & 0xFF);
-   n = (mode == 0) ? n / 2 : ((mode == 5) ? n * 2 : n);
+   n = (mode <= 1) ? n / 2 : ((mode == 5) ? n * 2 : n);   /* [yabause] modes 0 and 1: 4 bits per dot */
    if (n == 0 || n > 4096)
       return 0;
    addr = (cmd->CMDSRCA * 8) & 0x7FFFF;
@@ -4000,6 +4047,12 @@ void VIDOGLVdp1ScaledSpriteDraw(u8 * ram, Vdp1 * regs, u8* back_framebuffer)
       tmp |= 0x00010000;
       sprite.blendmode = 0x80;
    }  
+   /* [yabause] shadow (colour calculation 1): the sprite gives only its shape, the VDP1 halves the drawn
+      frame buffer pixels under it and leaves the empty ones (Mednafen vdp1_common.h). Drawn with its
+      program (ygles.c); Duke Nukem 3D showed the texture of its shadows, beige with a red circle, on the
+      floor and under the status bar */
+   else if ((CMDPMOD & 0x7) == 0x1)
+      sprite.blendmode = 0x40;
    
    // MSB
    if((CMDPMOD & 0x8000) != 0)
@@ -4301,6 +4354,12 @@ void VIDOGLVdp1DistortedSpriteDraw(u8 * ram, Vdp1 * regs, u8* back_framebuffer)
       tmp |= 0x00010000;
       sprite.blendmode = 0x80;
    }   
+   /* [yabause] shadow (colour calculation 1): the sprite gives only its shape, the VDP1 halves the drawn
+      frame buffer pixels under it and leaves the empty ones (Mednafen vdp1_common.h). Drawn with its
+      program (ygles.c); Duke Nukem 3D showed the texture of its shadows, beige with a red circle, on the
+      floor and under the status bar */
+   else if ((CMDPMOD & 0x7) == 0x1)
+      sprite.blendmode = 0x40;
 
    // MSB
    if((CMDPMOD & 0x8000) != 0)
@@ -4361,6 +4420,7 @@ void VIDOGLVdp1DistortedSpriteDraw(u8 * ram, Vdp1 * regs, u8* back_framebuffer)
 void VIDOGLVdp1PolygonDraw(u8 * ram, Vdp1 * regs, u8* back_framebuffer)
 {
    u16 color;
+   u16 rawcolor;   /* [yabause] CMDCOLR as written to the frame buffer (Vdp1PolyColorTransparent) */
    u16 CMDPMOD;
    u8 alpha;
    YglSprite sprite;
@@ -4479,6 +4539,7 @@ void VIDOGLVdp1PolygonDraw(u8 * ram, Vdp1 * regs, u8* back_framebuffer)
    sprite.vertices[7] = (sprite.vertices[7] + Vdp1Regs->localY) * vdp1hratio;
 
    color = T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x6);
+   rawcolor = color;
    CMDPMOD = T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x4);
    sprite.uclipmode = (CMDPMOD >> 9) & 0x03;
    
@@ -4530,7 +4591,7 @@ void VIDOGLVdp1PolygonDraw(u8 * ram, Vdp1 * regs, u8* back_framebuffer)
    
    /* [yabause] 0x8000 is black in RGB mode (SPCTL SPCLMD), not transparent: the windows
       and the shadow of the cars in Sega Rally are black polygons (the shadow with mesh) */
-   if (color == 0 || (color == 0x8000 && !(Vdp2Regs->SPCTL & 0x20)))
+   if (Vdp1PolyColorTransparent(rawcolor) || (rawcolor == 0x8000 && !(Vdp2Regs->SPCTL & 0x20)))
    {
 	  YglQuad(&sprite, &texture, NULL);
       alpha = 0;   
@@ -4664,6 +4725,7 @@ void VIDOGLVdp1PolylineDraw(u8 * ram, Vdp1 * regs, u8* back_framebuffer)
    s16 v[8];
    float line_poygon[8];
    u16 color;
+   u16 rawcolor;   /* [yabause] CMDCOLR as written to the frame buffer (Vdp1PolyColorTransparent) */
    u16 CMDPMOD;
    u8 alpha;
    YglSprite polygon;
@@ -4689,6 +4751,7 @@ void VIDOGLVdp1PolylineDraw(u8 * ram, Vdp1 * regs, u8* back_framebuffer)
    v[7] = Vdp1Regs->localY + VDP1_COORD13(T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x1A));
 
    color = T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x6);
+   rawcolor = color;
    CMDPMOD = T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x4);
    polygon.uclipmode=(CMDPMOD>>9)&0x03;
    
@@ -4766,7 +4829,7 @@ void VIDOGLVdp1PolylineDraw(u8 * ram, Vdp1 * regs, u8* back_framebuffer)
 	   YglQuadGrowShading(&polygon, &texture, NULL, &c);
    }
 
-   if (color == 0)
+   if (Vdp1PolyColorTransparent(rawcolor))   /* [yabause] the whole word, not the colour code */
    {
 	   alpha = 0;
 	   priority = 0;
@@ -4900,6 +4963,7 @@ void VIDOGLVdp1LineDraw(u8 * ram, Vdp1 * regs, u8* back_framebuffer)
 {
    s16 v[4];
    u16 color;
+   u16 rawcolor;   /* [yabause] CMDCOLR as written to the frame buffer (Vdp1PolyColorTransparent) */
    u16 CMDPMOD;
    u8 alpha;
    YglSprite polygon;
@@ -4920,6 +4984,7 @@ void VIDOGLVdp1LineDraw(u8 * ram, Vdp1 * regs, u8* back_framebuffer)
    v[3] = Vdp1Regs->localY + VDP1_COORD13(T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x12));
 
    color = T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x6);
+   rawcolor = color;
    CMDPMOD = T1ReadWord(Vdp1Ram, Vdp1Regs->addr + 0x4);
    polygon.uclipmode=(CMDPMOD>>9)&0x03;
 
@@ -4995,7 +5060,7 @@ void VIDOGLVdp1LineDraw(u8 * ram, Vdp1 * regs, u8* back_framebuffer)
 	   YglQuadGrowShading(&polygon, &texture, NULL, NULL);
    }
    
-   if (color == 0)
+   if (Vdp1PolyColorTransparent(rawcolor))   /* [yabause] the whole word, not the colour code */
    {
       alpha = 0;  
       priority = 0;
@@ -5067,6 +5132,7 @@ static void YglDrawBackLines(void);   /* [yabause] below */
 void VIDOGLVdp2DrawEnd(void)
 {
    YglDrawBackLines();   /* [yabause] per-line back screen */
+   Vdp1SpriteColorOffset();   /* [yabause] the sprite colour offset of this frame, also without VDP1 drawing */
    YPERF_PUSH(YPERF_YR2);
    YglRender();
    YPERF_POP();
@@ -5699,6 +5765,72 @@ static void YglBitmapLineMask(vdp2draw_struct * info, unsigned int * tex, int pi
    }
 }
 
+/* [yabause] Colour calculation with the ratio of the second image (CCCTL bit 9, CCRTMD; Mednafen MixIt): the top image
+   is mixed at the ratio set for the image right under it instead of its own. True Pinball sets it on its title and
+   menus: the texts (sprites, ratio 19) take the ratio 8 of NBG0 under them and NBG0 the ratio 6 of the line colour
+   screen inserted under it. With their own ratios the texts were almost transparent. The image under a layer is
+   taken per layer, not per dot: the highest scroll screen shown under it (lower priority, or the same priority and
+   below it in the order RBG0, NBG0, NBG1, NBG2, NBG3), else the back screen; sprites under a scroll screen are not
+   considered. k: 0 RBG0, 1 NBG0 (or RBG1), 2 NBG1, 3 NBG2, 4 NBG3. */
+static int Vdp2CcLayer(int k, int *prio, int *ratio)
+{
+   const int rbg1 = (Vdp2Regs->BGON & 0x20) != 0;
+   switch (k)
+   {
+   case 0: *prio = Vdp2Regs->PRIR & 0x7; *ratio = Vdp2Regs->CCRR & 0x1F; return (Vdp2Regs->BGON & 0x10) != 0;
+   case 1: *prio = Vdp2Regs->PRINA & 0x7; *ratio = Vdp2Regs->CCRNA & 0x1F; return (Vdp2Regs->BGON & (rbg1 ? 0x20 : 0x1)) != 0;
+   case 2: *prio = (Vdp2Regs->PRINA >> 8) & 0x7; *ratio = (Vdp2Regs->CCRNA >> 8) & 0x1F; return !rbg1 && (Vdp2Regs->BGON & 0x2);
+   case 3: *prio = Vdp2Regs->PRINB & 0x7; *ratio = Vdp2Regs->CCRNB & 0x1F; return !rbg1 && (Vdp2Regs->BGON & 0x4);
+   default: *prio = (Vdp2Regs->PRINB >> 8) & 0x7; *ratio = (Vdp2Regs->CCRNB >> 8) & 0x1F; return !rbg1 && (Vdp2Regs->BGON & 0x8);
+   }
+}
+
+/* Ratio of the image under layer self (k of Vdp2CcLayer, -1 for the sprites, which are over the scroll screens of their
+   priority) shown at priority prio. */
+static int Vdp2CcSecondRatio(int self, int prio)
+{
+   int k, p, r, bestp = 0, bestr = (Vdp2Regs->CCRLB >> 8) & 0x1F;   /* back screen */
+   for (k = 0; k < 5; k++)
+   {
+      if (k == self || !Vdp2CcLayer(k, &p, &r) || p == 0) continue;
+      if (p > prio || (p == prio && self >= 0 && k < self)) continue;
+      if (p > bestp) { bestp = p; bestr = r; }   /* same priority: the first one (the upper) stays */
+   }
+   return bestr;
+}
+
+/* Alpha of a scroll screen with colour calculation (cc) in CCRTMD ratio mode: the ratio of the line colour screen if it
+   is inserted under the layer, else the one of the image under it. */
+static void Vdp2CcRtmd(vdp2draw_struct *info, int self, int cc)
+{
+   int r;
+   if (!cc || (Vdp2Regs->CCCTL & 0x300) != 0x200) return;
+   r = info->linescreen ? (Vdp2Regs->CCRLB & 0x1F) : Vdp2CcSecondRatio(self, info->priority);
+   info->alpha = ((31 - r) << 3) + 0x7;
+}
+
+/* For the drawing of the VDP1 framebuffer (yglshaderes.c). cchi: for each of the 8 sprite ratios the alpha/8 its dots
+   carry in the framebuffer (0xF8 - ratio * 8, see Vdp1ReadPolygonColor), -1 for ratio 0 (no different from no colour
+   calculation). ccrt: with CCRTMD the alpha for the dots with colour calculation per sprite priority (the one of the
+   image under them), else -1. lcalpha: with CCRTMD the alpha of the line colour screen, else -1. */
+void YglSpriteCcUniforms(float *ccrt, float *cchi, float *lcalpha)
+{
+   const u8 *ccrs = (const u8 *)&Vdp2Regs->CCRSA;
+   const int rtmd = (Vdp2Regs->CCCTL & 0x340) == 0x240;   /* sprite colour calculation, ratio mode, CCRTMD */
+   int k;
+   for (k = 0; k < 8; k++)
+   {
+#ifdef WORDS_BIGENDIAN
+      const int r = ccrs[k ^ 1] & 0x1F;
+#else
+      const int r = ccrs[k] & 0x1F;
+#endif
+      cchi[k] = r ? (float)(31 - r) : -1.0f;
+      ccrt[k] = rtmd ? (float)(((31 - Vdp2CcSecondRatio(-1, k)) << 3) + 7) / 255.0f : -1.0f;
+   }
+   *lcalpha = rtmd ? (float)(((31 - (Vdp2Regs->CCRLB & 0x1F)) << 3) + 7) / 255.0f : -1.0f;
+}
+
 static void Vdp2DrawNBG0(void)
 {
    vdp2draw_struct info = { 0 };
@@ -5841,13 +5973,14 @@ static void Vdp2DrawNBG0(void)
    }
 
    info.linescreen = 0;
-   if (Vdp2Regs->LNCLEN & 0x1)
+   if ((Vdp2Regs->LNCLEN & 0x1) && info.blendmode != 0)   /* [yabause] line colour insertion only with colour calculation (Mednafen) */
      info.linescreen = 1;
 
    info.coloroffset = (Vdp2Regs->CRAOFA & 0x7) << 8;
    ReadVdp2ColorOffset(Vdp2Regs,&info, 0x1);
    info.linecheck_mask = 0x01;
    info.priority = Vdp2Regs->PRINA & 0x7;
+   Vdp2CcRtmd(&info, 1, info.blendmode != 0);   /* [yabause] CCRTMD */
 
    /* [yabause] per-line BGON of the bitmap (not in RBG1 mode), see YglBitmapLineEnable */
    lmask = (!(Vdp2Regs->BGON & 0x20) && info.isbitmap) ? YglBitmapLineEnable(0x1, lon) : 0;
@@ -5891,6 +6024,7 @@ static void Vdp2DrawNBG0(void)
       {
          int xx,yy;
          int isCached = 0;
+         const Vdp2RasterBitmap *rb = (Vdp2Regs->BGON & 0x20) ? NULL : Vdp2BitmapRaster(&info, 0);   /* [yabause] */
       
          if(info.islinescroll) // Nights Movie
          {
@@ -5900,6 +6034,7 @@ static void Vdp2DrawNBG0(void)
             info.y = 0;
          }
 
+         if (rb) { info.y = 0; info.cellh = rb->lines; }   /* [yabause] rows of the display lines, Vdp2BitmapRaster */
          yy = info.y;
          while( yy < vdp2height )
          {
@@ -5919,7 +6054,8 @@ static void Vdp2DrawNBG0(void)
                {
                   YglQuad((YglSprite *)&info, &texture,&tmpc);
                   ltex = texture.textdata; lpitch = info.cellw + texture.w;
-                  Vdp2DrawCell(&info, &texture);
+                  if (rb) Vdp2DrawBitmapRaster(&info, &texture, rb);   /* [yabause] refilled during the display */
+                  else if (lmask || !Vdp2DrawBitmapVisible(&info, &texture)) Vdp2DrawCell(&info, &texture);   /* [yabause] */
                   if (lmask) YglBitmapLineMask(&info, ltex, lpitch, lon);   /* [yabause] per-line BGON */
                   isCached = 1;
                }else{
@@ -6018,7 +6154,7 @@ static void Vdp2DrawNBG1(void)
    }
 
    info.linescreen = 0;
-   if (Vdp2Regs->LNCLEN & 0x2)
+   if ((Vdp2Regs->LNCLEN & 0x2) && info.blendmode != 0)   /* [yabause] line colour insertion only with colour calculation (Mednafen) */
      info.linescreen = 1;
 
    info.coloroffset = (Vdp2Regs->CRAOFA & 0x70) << 4;
@@ -6053,6 +6189,7 @@ static void Vdp2DrawNBG1(void)
       
       
    info.priority = (Vdp2Regs->PRINA >> 8) & 0x7;;
+   Vdp2CcRtmd(&info, 2, info.blendmode != 0);   /* [yabause] CCRTMD */
    info.PlaneAddr = (void FASTCALL(*)(void *, int, Vdp2*))&Vdp2NBG1PlaneAddr;
 
    /* [yabause] per-line BGON of the bitmap, see YglBitmapLineEnable */
@@ -6100,6 +6237,7 @@ static void Vdp2DrawNBG1(void)
    {
       int xx,yy;
       int isCached = 0;
+      const Vdp2RasterBitmap *rb = Vdp2BitmapRaster(&info, 1);   /* [yabause] */
       if(info.islinescroll)
       {
           info.sh = (Vdp2Regs->SCXIN1 & 0x7FF);
@@ -6108,6 +6246,7 @@ static void Vdp2DrawNBG1(void)
           info.y = 0;
       }
       
+      if (rb) { info.y = 0; info.cellh = rb->lines; }   /* [yabause] rows of the display lines, Vdp2BitmapRaster */
       yy = info.y;
       while( yy < vdp2height )
       {
@@ -6127,7 +6266,8 @@ static void Vdp2DrawNBG1(void)
             {
                YglQuad((YglSprite *)&info, &texture,&tmpc);
                ltex = texture.textdata; lpitch = info.cellw + texture.w;
-               Vdp2DrawCell(&info, &texture);
+               if (rb) Vdp2DrawBitmapRaster(&info, &texture, rb);   /* [yabause] refilled during the display */
+               else if (lmask || !Vdp2DrawBitmapVisible(&info, &texture)) Vdp2DrawCell(&info, &texture);   /* [yabause] */
                if (lmask) YglBitmapLineMask(&info, ltex, lpitch, lon);   /* [yabause] per-line BGON */
                isCached = 1;
             }else{
@@ -6198,7 +6338,7 @@ static void Vdp2DrawNBG2(void)
    }
 
    info.linescreen = 0;
-   if (Vdp2Regs->LNCLEN & 0x4)
+   if ((Vdp2Regs->LNCLEN & 0x4) && info.blendmode != 0)   /* [yabause] line colour insertion only with colour calculation (Mednafen) */
      info.linescreen = 1;
 
    info.coloroffset = Vdp2Regs->CRAOFA & 0x700;
@@ -6207,6 +6347,7 @@ static void Vdp2DrawNBG2(void)
    info.coordincx = info.coordincy = 1;
 
    info.priority = Vdp2Regs->PRINB & 0x7;;
+   Vdp2CcRtmd(&info, 3, info.blendmode != 0);   /* [yabause] CCRTMD */
    info.PlaneAddr = (void FASTCALL(*)(void *, int, Vdp2*))&Vdp2NBG2PlaneAddr;
 
    if (!(info.enable & Vdp2External.disptoggle) || (info.priority == 0) ||
@@ -6238,6 +6379,20 @@ static void Vdp2DrawNBG2(void)
 }
 
 //////////////////////////////////////////////////////////////////////////////
+
+/* [yabause] Castlevania SOTN (Dracula X) programs the VRAM cycle pattern so that NBG3 reads its pattern
+   names one cell late: the hardware shows in each cell the character of the previous one, i.e. the layer
+   8 dots to the right (vidsoft.c, "dracula x bad cycle setting", reads the character of the previous
+   pattern name; Mednafen shows the same). Drawing NBG3 with its scroll 8 dots less gives that picture.
+   Without it the frames and texts of the menus were 8 dots to the left of the sprites: portraits out of
+   their frames, the name entry cursor off its letter, the boxes of the data select. */
+static int YglNbg3LateFetch(void)
+{
+   return Vdp2Regs->CYCA0L == 0x5566 && Vdp2Regs->CYCA0U == 0x47ff &&
+          Vdp2Regs->CYCA1L == 0xffff && Vdp2Regs->CYCA1U == 0xffff &&
+          Vdp2Regs->CYCB0L == 0x12ff && Vdp2Regs->CYCB0U == 0x03ff &&
+          Vdp2Regs->CYCB1L == 0xffff && Vdp2Regs->CYCB1U == 0xffff;
+}
 
 static void Vdp2DrawNBG3(void)
 {
@@ -6279,7 +6434,7 @@ static void Vdp2DrawNBG3(void)
    }
    
    info.linescreen = 0;
-   if (Vdp2Regs->LNCLEN & 0x8)
+   if ((Vdp2Regs->LNCLEN & 0x8) && info.blendmode != 0)   /* [yabause] line colour insertion only with colour calculation (Mednafen) */
      info.linescreen = 1;
 
    info.coloroffset = (Vdp2Regs->CRAOFA & 0x7000) >> 4;
@@ -6288,6 +6443,7 @@ static void Vdp2DrawNBG3(void)
    info.coordincx = info.coordincy = 1;
 
    info.priority = (Vdp2Regs->PRINB >> 8) & 0x7;
+   Vdp2CcRtmd(&info, 4, info.blendmode != 0);   /* [yabause] CCRTMD */
    info.PlaneAddr = (void FASTCALL (*)(void *, int, Vdp2*))&Vdp2NBG3PlaneAddr;
 
    if (!(info.enable & Vdp2External.disptoggle) || (info.priority == 0) ||
@@ -6311,7 +6467,7 @@ static void Vdp2DrawNBG3(void)
    info.linescrolltbl = 0;
    info.lineinc = 0;   
    info.isverticalscroll = 0;
-   info.x = Vdp2Regs->SCXN3 & 0x7FF;
+   info.x = (Vdp2Regs->SCXN3 - (YglNbg3LateFetch() ? 8 : 0)) & 0x7FF;   /* [yabause] see YglNbg3LateFetch */
    info.y = Vdp2Regs->SCYN3 & 0x7FF;
    if (!YglNbgGpu(&info)) Vdp2DrawMapTest(&info, &texture);   /* [yabause] */
    
@@ -6590,6 +6746,9 @@ static void Vdp2DrawRBG0(void)
    else{
 	   info.alpha = 0xFF;
    }
+   /* [yabause] CCRTMD: the ratio of the image under RBG0 (Vdp2CcRtmd) */
+   if ((Vdp2Regs->CCCTL & 0x410) == 0x10 && (Vdp2Regs->CCCTL & 0x300) == 0x200)
+      info.alpha = ((31 - Vdp2CcSecondRatio(0, info.priority)) << 3) + 0x7;
 
    info.coloroffset = (Vdp2Regs->CRAOFB & 0x7) << 8;
 
@@ -7027,6 +7186,331 @@ vdp2rotationparameter_struct * FASTCALL vdp2RGetParamMode03WithK( vdp2draw_struc
    return NULL;
 }
 
+
+//////////////////////////////////////////////////////////////////////////////
+/* [yabause] CPU writes into the VDP1 frame buffer (VIDCore->Vdp1WriteFrameBuffer). This renderer had
+   none: the CPU copy took them (vdp1.cpp) but the GPU frame buffer, which is displayed, never did.
+   Duke Nukem 3D shows its three opening credits (Deep Water, 3D Realms, Lobotomy) by writing the
+   pictures word by word into the frame buffer, with no VDP1 command and no VDP2 layer: all black.
+   The SH2 thread stores each written dot here, in the colour this renderer gives a VDP1 dot (alpha:
+   priority and colour calculation, as Vdp1ReadTexture); the render thread copies the written dots, and
+   only them, onto the GPU frame buffer before VDP1 draws into it (YglRenderVDP1) and before a frame
+   change (VIDYglVdp1FrameChange), so a sprite drawn over them afterwards stays on top. Both run under
+   the VRAM lock (vdp1.cpp, vdp2.cpp). 16 bits a dot and frame buffers up to 512 x 256 only; 8 bits a
+   dot and the high resolutions stay as they were. */
+u32 Vdp1FrameBufferCpuRead(u32 type, u32 addr);   /* vdp1.cpp */
+int YglBlitRects(u32 srcTexture, u32 targetFbo, const float *pos, const float *uv, int nvert);   /* yglshaderes.c */
+static u32 *v1cw_pix = NULL;     /* written dots, RGBA, line y at row (height - 1 - y) as the GPU frame buffer */
+static u8 *v1cw_mask = NULL;     /* 1: written since the last copy */
+static int v1cw_w = 0, v1cw_h = 0;
+static int v1cw_y0 = 0, v1cw_y1 = -1;   /* lines written */
+static int v1cw_target = -1;     /* GPU frame buffer the writes go to (_Ygl->drawframe) */
+static GLuint v1cw_tex = 0;
+static int v1cw_tex_w = 0, v1cw_tex_h = 0;
+static float *v1cw_pos = NULL, *v1cw_uv = NULL;
+static int v1cw_cap = 0;         /* vertices */
+
+/* colour of a frame buffer word, as the VDP1 texture decode gives a dot (Vdp1ReadTexture: RGB in mode 5,
+   palette dots of the lookup table mode) */
+static u32 Vdp1CpuWordColor(u16 w)
+{
+   int priority = 0, colorcl = 0, shadow = 0;
+   u32 alpha = 0xF8;
+   const int SPCCCS = (Vdp2Regs->SPCTL >> 12) & 0x3;
+   u16 temp = w;
+
+   if (w == 0)
+      return 0;
+   if ((w & 0x8000) && (Vdp2Regs->SPCTL & 0x20))
+   {
+      /* RGB dot with mixed RGB/palette: register 0 (Vdp1ReadPriority) */
+      priority = Vdp2Regs->PRISA & 0x7;
+      colorcl = Vdp2Regs->CCRSA & 0x1F;
+      if (SPCCCS == 3)
+         alpha = 0xF8 - ((colorcl << 3) & 0xF8);
+      else if (((Vdp2Regs->CCCTL >> 6) & 0x01) == 0x01)
+      {
+         const int cond = (Vdp2Regs->SPCTL >> 8) & 0x07;
+         if ((SPCCCS == 0 && priority <= cond) || (SPCCCS == 1 && priority == cond) || (SPCCCS == 2 && priority >= cond))
+            alpha = 0xF8 - ((colorcl << 3) & 0xF8);
+      }
+      alpha |= priority;
+      return SAT2YAB1(alpha, w);   /* one variable: SAT2YAB1 does not parenthesise its arguments */
+   }
+   Vdp1ProcessSpritePixel(Vdp2Regs->SPCTL & 0xF, &temp, &shadow, &yglm_normalshadow, &priority, &colorcl);
+   if (shadow != 0)
+      return (u32)(((0xF8 - 0x80) | priority) << 24);
+#ifdef WORDS_BIGENDIAN
+   priority = ((u8 *)&Vdp2Regs->PRISA)[priority ^ 1] & 0x7;
+   colorcl = ((u8 *)&Vdp2Regs->CCRSA)[colorcl ^ 1] & 0x1F;
+#else
+   priority = ((u8 *)&Vdp2Regs->PRISA)[priority] & 0x7;
+   colorcl = ((u8 *)&Vdp2Regs->CCRSA)[colorcl] & 0x1F;
+#endif
+   {
+      const u32 colorOffset = (Vdp2Regs->CRAOFB & 0x70) << 4;
+      if (((Vdp2Regs->CCCTL >> 6) & 0x01) == 0x01)
+      {
+         const int cond = (Vdp2Regs->SPCTL >> 8) & 0x07;
+         if ((SPCCCS == 0 && priority <= cond) || (SPCCCS == 1 && priority == cond) || (SPCCCS == 2 && priority >= cond))
+            alpha = 0xF8 - ((colorcl << 3) & 0xF8);
+         else if (SPCCCS == 3)
+         {
+            const u16 checkcol = T2ReadWord(Vdp2ColorRam, ((temp + colorOffset) << Vdp2Internal.ColorMode) & 0xFFF);
+            if (checkcol & 0x8000)
+               alpha = 0xF8 - ((colorcl << 3) & 0xF8);
+         }
+      }
+      return Vdp2ColorRamGetColor(temp + colorOffset, alpha | priority);
+   }
+}
+
+static void VIDYglVdp1WriteFrameBuffer(u32 type, u32 addr, u32 val)
+{
+   u16 wd[2];
+   int n, k, x, y;
+
+   if ((Vdp1Regs->TVMR & 0x1) || _Ygl->rwidth > 512 || _Ygl->rheight > 256 || _Ygl->rwidth <= 0 || _Ygl->rheight <= 0)
+      return;
+   if (v1cw_w != _Ygl->rwidth || v1cw_h != _Ygl->rheight)
+   {
+      free(v1cw_pix);
+      free(v1cw_mask);
+      v1cw_w = _Ygl->rwidth;
+      v1cw_h = _Ygl->rheight;
+      v1cw_pix = (u32 *)calloc((size_t)v1cw_w * v1cw_h, sizeof(u32));
+      v1cw_mask = (u8 *)calloc((size_t)v1cw_w * v1cw_h, 1);
+      v1cw_y0 = 0;
+      v1cw_y1 = -1;
+      v1cw_target = -1;
+   }
+   if (v1cw_pix == NULL || v1cw_mask == NULL)
+      return;
+   addr &= 0x3FFFF;
+   y = (int)(addr >> 10);
+   x = (int)((addr & 0x3FF) >> 1);
+   if (type == 0)
+   {
+      /* the CPU copy takes the byte after this call: the word with the new byte */
+      const u16 old = (u16)Vdp1FrameBufferCpuRead(1, addr & ~1u);
+      wd[0] = (addr & 1) ? (u16)((old & 0xFF00) | (val & 0xFF)) : (u16)((old & 0x00FF) | ((val & 0xFF) << 8));
+      n = 1;
+   }
+   else if (type == 1)
+   {
+      wd[0] = (u16)val;
+      n = 1;
+   }
+   else
+   {
+      wd[0] = (u16)(val >> 16);
+      wd[1] = (u16)val;
+      n = 2;
+   }
+   if (y >= v1cw_h)
+      return;
+   for (k = 0; k < n; k++, x++)
+   {
+      int i;
+      if (x >= v1cw_w)
+         break;
+      i = (v1cw_h - 1 - y) * v1cw_w + x;
+      v1cw_pix[i] = Vdp1CpuWordColor(wd[k]);
+      v1cw_mask[i] = 1;
+   }
+   if (v1cw_y1 < v1cw_y0)
+      v1cw_y0 = v1cw_y1 = y;
+   else
+   {
+      if (y < v1cw_y0) v1cw_y0 = y;
+      if (y > v1cw_y1) v1cw_y1 = y;
+   }
+   v1cw_target = _Ygl->drawframe;
+}
+
+/* render thread: the dots written since the last copy onto their GPU frame buffer */
+void YglV1CpuWriteFlush(void)
+{
+   int y, x, r0, r1, nv;
+   float sx, sy;
+
+   if (v1cw_target < 0 || v1cw_y1 < v1cw_y0 || v1cw_pix == NULL)
+      return;
+   glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);   /* with the mapped atlas buffer bound, glTexImage2D fails (GL_INVALID_OPERATION) and the texture stays incomplete */
+   if (v1cw_tex == 0 || v1cw_tex_w != v1cw_w || v1cw_tex_h != v1cw_h)
+   {
+      if (v1cw_tex == 0)
+         glGenTextures(1, &v1cw_tex);
+      glActiveTexture(GL_TEXTURE0);
+      glBindTexture(GL_TEXTURE_2D, v1cw_tex);
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, v1cw_w, v1cw_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+      v1cw_tex_w = v1cw_w;
+      v1cw_tex_h = v1cw_h;
+   }
+   r0 = v1cw_h - 1 - v1cw_y1;   /* texture rows of the written lines */
+   r1 = v1cw_h - 1 - v1cw_y0;
+   glActiveTexture(GL_TEXTURE0);
+   glBindTexture(GL_TEXTURE_2D, v1cw_tex);
+   glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);   /* the pointer is client memory, not an offset into the atlas buffer */
+   glTexSubImage2D(GL_TEXTURE_2D, 0, 0, r0, v1cw_w, r1 - r0 + 1, GL_RGBA, GL_UNSIGNED_BYTE, v1cw_pix + (size_t)r0 * v1cw_w);
+
+   /* a rectangle per run of written dots on a line, positions and texture coordinates from 0 to 2 and 0 to 1 */
+   nv = 0;
+   sx = 2.0f / (float)v1cw_w;
+   sy = 2.0f / (float)v1cw_h;
+   for (y = r0; y <= r1; y++)
+   {
+      u8 *m = v1cw_mask + (size_t)y * v1cw_w;
+      x = 0;
+      while (x < v1cw_w)
+      {
+         int xa;
+         float px0, px1, py0, py1;
+         if (!m[x])
+         {
+            x++;
+            continue;
+         }
+         xa = x;
+         while (x < v1cw_w && m[x])
+            m[x++] = 0;
+         if (nv + 6 > v1cw_cap)
+         {
+            const int cap = v1cw_cap ? v1cw_cap * 2 : 6 * 512;
+            float *p = (float *)realloc(v1cw_pos, (size_t)cap * 2 * sizeof(float));
+            float *u = (float *)realloc(v1cw_uv, (size_t)cap * 2 * sizeof(float));
+            if (p) v1cw_pos = p;
+            if (u) v1cw_uv = u;
+            if (!p || !u)
+               break;
+            v1cw_cap = cap;
+         }
+         px0 = xa * sx; px1 = x * sx;
+         py0 = y * sy;  py1 = (y + 1) * sy;
+         {
+            float vx[6], vy[6];
+            int k;
+            vx[0] = px0; vx[1] = px1; vx[2] = px1; vx[3] = px0; vx[4] = px1; vx[5] = px0;
+            vy[0] = py0; vy[1] = py0; vy[2] = py1; vy[3] = py0; vy[4] = py1; vy[5] = py1;
+            for (k = 0; k < 6; k++)
+            {
+               v1cw_pos[(nv + k) * 2] = vx[k];
+               v1cw_pos[(nv + k) * 2 + 1] = vy[k];
+               v1cw_uv[(nv + k) * 2] = vx[k] * 0.5f;
+               v1cw_uv[(nv + k) * 2 + 1] = vy[k] * 0.5f;
+            }
+         }
+         nv += 6;
+      }
+   }
+   if (nv > 0)
+   {
+      glBindFramebuffer(GL_FRAMEBUFFER, _Ygl->vdp1fbo);
+      glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, _Ygl->vdp1FrameBuff[v1cw_target], 0);
+      glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, _Ygl->rboid_depth);
+      glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, _Ygl->rboid_stencil);
+      if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE)
+      {
+         glDisable(GL_STENCIL_TEST);
+         YglBlitRects(v1cw_tex, _Ygl->vdp1fbo, v1cw_pos, v1cw_uv, nv);
+      }
+      glBindFramebuffer(GL_FRAMEBUFFER, 0);
+   }
+   v1cw_y0 = 0;
+   v1cw_y1 = -1;
+   v1cw_target = -1;
+}
+
+/* [yabause] VDP1 erase (YglEraseWriteVDP1) limited to the erase window EWLR/EWRR, as the VDP1 does
+   (Mednafen vdp1.cpp: lines EWLR..EWRR inclusive, columns from EWLR in groups of 8 words up to EWRR,
+   at least one group and one line). The whole buffer was cleared: Duke Nukem 3D writes its opening
+   credits into the frame buffer once and sets the window to 8 x 2 dots (EWRR = 0001) so the erase at
+   each frame change leaves them, and they were gone two frames later. 1: done here; 0: the window
+   covers the frame buffer, or a mode this does not handle (8 bits a dot, high resolution), and the
+   caller clears it all as before. The frame buffer object is bound by the caller and left unbound. */
+extern u16 Vdp1EraseEWLR, Vdp1EraseEWRR;   /* vdp2.cpp: the erase window latched with the erase of the field */
+static GLuint v1er_tex = 0;
+
+/* [yabause] YglInit: a new GL context (the game launched again, the core reloaded); the texture names
+   and the dots kept belong to the previous one. Without this the second launch drew the opening
+   credits of Duke Nukem 3D black again. */
+void YglV1CpuWriteReset(void)
+{
+   free(v1cw_pix);
+   free(v1cw_mask);
+   free(v1cw_pos);   /* [yabause] and the vertex arrays of the CPU writes */
+   free(v1cw_uv);
+   v1cw_pos = v1cw_uv = NULL;
+   v1cw_cap = 0;
+   v1cw_pix = NULL;
+   v1cw_mask = NULL;
+   v1cw_w = v1cw_h = 0;
+   v1cw_y0 = 0;
+   v1cw_y1 = -1;
+   v1cw_target = -1;
+   v1cw_tex = 0;
+   v1cw_tex_w = v1cw_tex_h = 0;
+   v1er_tex = 0;
+}
+int YglV1EraseWindow(u16 color, u16 alpha)
+{
+   int x0, y0, x1, y1;
+   float pos[12], uv[12];
+   u8 px[4];
+   int k;
+
+   if ((Vdp1Regs->TVMR & 0x1) || _Ygl->rwidth > 512 || _Ygl->rheight > 256 || _Ygl->rwidth <= 0 || _Ygl->rheight <= 0)
+      return 0;
+   x0 = ((Vdp1EraseEWLR >> 9) & 0x3F) << 3;
+   y0 = Vdp1EraseEWLR & 0x1FF;
+   x1 = ((Vdp1EraseEWRR >> 9) & 0x7F) << 3;
+   y1 = Vdp1EraseEWRR & 0x1FF;
+   if (x1 < x0 + 8) x1 = x0 + 8;   /* x from x0 to x1 - 1 */
+   if (y1 < y0) y1 = y0;           /* y from y0 to y1 */
+   if (x0 == 0 && y0 == 0 && x1 >= _Ygl->rwidth && y1 >= _Ygl->rheight - 1)
+      return 0;
+   if (x0 >= _Ygl->rwidth || y0 >= _Ygl->rheight)
+      return 1;
+   if (x1 > _Ygl->rwidth) x1 = _Ygl->rwidth;
+   if (y1 > _Ygl->rheight - 1) y1 = _Ygl->rheight - 1;
+
+   px[0] = (u8)(((color & 0x1F) * 255 + 15) / 31);
+   px[1] = (u8)((((color >> 5) & 0x1F) * 255 + 15) / 31);
+   px[2] = (u8)((((color >> 10) & 0x1F) * 255 + 15) / 31);
+   px[3] = (u8)(alpha & 0xFF);
+   glActiveTexture(GL_TEXTURE0);
+   glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);   /* with the mapped atlas buffer bound, glTexImage2D fails (GL_INVALID_OPERATION) and the texture stays incomplete */
+   if (v1er_tex == 0)
+   {
+      glGenTextures(1, &v1er_tex);
+      glBindTexture(GL_TEXTURE_2D, v1er_tex);
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+   }
+   glBindTexture(GL_TEXTURE_2D, v1er_tex);
+   glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);   /* the pointer is client memory, not an offset into the atlas buffer */
+   glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+
+   /* positions from 0 to 2 over the buffer, from the bottom row (line rheight - 1) up */
+   {
+      const float fx0 = 2.0f * (float)x0 / (float)_Ygl->rwidth;
+      const float fx1 = 2.0f * (float)x1 / (float)_Ygl->rwidth;
+      const float fy0 = 2.0f * (float)(_Ygl->rheight - 1 - y1) / (float)_Ygl->rheight;
+      const float fy1 = 2.0f * (float)(_Ygl->rheight - y0) / (float)_Ygl->rheight;
+      pos[0] = fx0; pos[1] = fy0; pos[2] = fx1; pos[3] = fy0; pos[4] = fx1; pos[5] = fy1;
+      pos[6] = fx0; pos[7] = fy0; pos[8] = fx1; pos[9] = fy1; pos[10] = fx0; pos[11] = fy1;
+   }
+   for (k = 0; k < 12; k++)
+      uv[k] = 0.5f;
+   glDisable(GL_STENCIL_TEST);
+   YglBlitRects(v1er_tex, _Ygl->vdp1fbo, pos, uv, 6);
+   return 1;
+}
 
 #endif
 

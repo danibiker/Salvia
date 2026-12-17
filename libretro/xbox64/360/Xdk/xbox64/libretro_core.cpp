@@ -1221,6 +1221,8 @@ typedef char xbox64_chk_input[
      RETRO_DEVICE_ID_JOYPAD_L      == 10 &&
      RETRO_DEVICE_ID_JOYPAD_R      == 11 &&
      RETRO_DEVICE_ID_JOYPAD_L2     == 12 &&
+     RETRO_DEVICE_ID_JOYPAD_L3     == 14 &&
+     RETRO_DEVICE_ID_JOYPAD_R3     == 15 &&
      RETRO_DEVICE_NONE             ==  0 &&
      RETRO_DEVICE_JOYPAD           ==  1 &&
      RETRO_DEVICE_ANALOG           ==  5 &&
@@ -1230,7 +1232,7 @@ typedef char xbox64_chk_input[
      RETRO_DEVICE_ID_ANALOG_Y      ==  1) ? 1 : -1];
 
 
-/* ★ LOS DESCRIPTORES SON PARA EL USUARIO, no para el core: son los
+/* LOS DESCRIPTORES SON PARA EL USUARIO, no para el core: son los
  * nombres que Salvia ensenya en su pantalla de remapeo.  A y B del N64 van
  * en A y B del RetroPad (xbox/input_n64.c), o sea en A y B del mando. */
 static const struct retro_input_descriptor s_desc[] = {
@@ -1245,6 +1247,10 @@ static const struct retro_input_descriptor s_desc[] = {
     { P, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L,     "L" },                \
     { P, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R,     "R" },                \
     { P, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START, "Start" },            \
+    { P, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_Y,     "C arriba" },     \
+    { P, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,     "C abajo" },      \
+    { P, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L3,    "C izquierda" }, \
+    { P, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R3,    "C derecha" },   \
     { P, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT,                        \
          RETRO_DEVICE_ID_ANALOG_X, "Stick X" },                                      \
     { P, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_LEFT,                        \

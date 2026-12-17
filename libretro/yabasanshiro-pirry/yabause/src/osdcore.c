@@ -108,6 +108,16 @@ void OSDDeInit() {
    if (OSD)
       OSD->DeInit();
    OSD = NULL;
+   {
+      /* [yabause] the texts of the messages still shown (OSDPushMessage) */
+      int i;
+      for (i = 0; i < OSDMSG_COUNT; i++)
+      {
+         free(osdmessages[i].message);
+         osdmessages[i].message = NULL;
+         osdmessages[i].timeleft = 0;
+      }
+   }
 }
 
 int OSDChangeCore(int coreid)

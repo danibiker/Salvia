@@ -166,7 +166,7 @@ void GestorMenus::inicializar(CfgLoader *refConfig, Joystick *joystick) {
     Menu* menuVideo = new Menu(LanguageManager::instance()->get("menu.main.video"), menuRaiz);
 	Menu* menuAudio = new Menu(LanguageManager::instance()->get("menu.main.audio"), menuRaiz);
 	Menu* menuEmulation = new Menu(LanguageManager::instance()->get("menu.main.emulation"), menuRaiz);
-	Menu* menuEntrada = new Menu(LanguageManager::instance()->get("menu.main.input"), menuRaiz);
+	menuEntrada = new Menu(LanguageManager::instance()->get("menu.main.input"), menuRaiz);
 	menuCoreOptions = new Menu(LanguageManager::instance()->get("menu.main.core.options"), menuRaiz);
 	menuCheats = new Menu(LanguageManager::instance()->get("menu.main.cheats"), menuRaiz);
 	menuSavestates = new Menu(LanguageManager::instance()->get("menu.main.saves"), face_h_big, this->getW() / 2 - 2 * marginX, menuRaiz);
@@ -852,23 +852,8 @@ void GestorMenus::poblarMenuPad(Menu* menuEntrada, CfgLoader *refConfig, Joystic
 			: LanguageManager::instance()->get(keyName);
 	}
 
-	for (int controlId = 0; controlId < MAX_PLAYERS; controlId++){
-		std::string controlStr = LanguageManager::instance()->get("menu.options.portcontrols") 
-			+ std::string(" ") + Constant::TipoToStr(controlId + 1) + " " +
-			joystick->inputs.names[controlId];
-
-		Menu* menuControlesPuerto = new Menu(controlStr , menuAssignRetro);
-		addControlerOptions(menuControlesPuerto, controlId, joystick, refConfig);
-		addControlerButtons(menuControlesPuerto, controlId, joystick);
-		menuAssignRetro->opciones.push_back(new OpcionSubMenu(controlStr, menuControlesPuerto, ico_remap));
-		todosLosMenus.push_back(menuControlesPuerto);
-	}
-
-	menuAssignRetro->opciones.push_back(new OpcionTxtAndDynValue(LanguageManager::instance()->get("menu.options.retropadconfig"), CfgLoader::appliedFileJoystick));
-	menuAssignRetro->opciones.push_back(new OpcionExec<Joystick>(LanguageManager::instance()->get("menu.options.savecoreassign"), &GestorMenus::guardarCoreJoysticks, joystick, ico_saving, this));
-	menuAssignRetro->opciones.push_back(new OpcionExec<Joystick>(LanguageManager::instance()->get("menu.options.savegameassign"), &GestorMenus::guardarGameJoysticks, joystick, ico_saving, this));
-	menuAssignRetro->opciones.push_back(new OpcionExec<Joystick>(LanguageManager::instance()->get("menu.options.retropaddefaults"), &GestorMenus::restaurarJoyConfig, joystick, ico_reload, this));
-
+	//Poblar menu del pad
+	poblarMenuRetro(refConfig, joystick);
 	//Poblar menu hotkeys
 	poblarMenuHotkeys(menuHotkeys, joystick);
 	//Poblar menu disparo rapido
@@ -1946,31 +1931,6 @@ std::string GestorMenus::setControllerType(void* inst, void *index, void *values
 	if (!inst || !index || !values) return "";
     t_joyMenuData* joyMenu = static_cast<t_joyMenuData*>(inst);
 	joyMenu->joystick->updateTypes();
-
-	//const int idx = *static_cast<int*>(index);
-	//std::vector<std::string>* labels = static_cast<std::vector<std::string>*>(values);
-	//if (idx < 0 || idx >= (int)labels->size()) return "";
-	//LOG_DEBUG("typeSelected %s", labels->at(idx).c_str());
-	//
-	//for (int i=0; i < MAX_PLAYERS; i++){
-	//	if (joyMenu->joystick->inputs.joyTypeIdx[i] < (int)joyMenu->joystick->g_ports[i].available_types.size()){
-	//		auto joyType = joyMenu->joystick->g_ports[i].available_types[joyMenu->joystick->inputs.joyTypeIdx[i]];
-	//		int optIdx = i;
-	//		if (joyMenu->menu->opciones[optIdx]->tipo == OPC_SUBMENU){
-	//			OpcionSubMenu* submenu = static_cast<OpcionSubMenu*>(joyMenu->menu->opciones[optIdx]);
-	//			//Starting in 1 to not hide the actual joystick selection type
-	//			for (int nButton = 1; nButton < submenu->destino->opciones.size(); ++nButton){
-	//				//if (submenu->destino->opciones[nButton]->tipo == OPC_KEY){								
-	//				//	OpcionKey* key = static_cast<OpcionKey*>(submenu->destino->opciones[nButton]);
-	//				//	key->visible = ((joyType.first & RETRO_DEVICE_MASK) != RETRO_DEVICE_LIGHTGUN);
-	//				//	LOG_DEBUG("turning %s to %s", key->description.c_str(), key->visible ? "on" : "off");
-	//				//}
-	//				submenu->destino->opciones[nButton]->visible = ((joyType.first & RETRO_DEVICE_MASK) != RETRO_DEVICE_LIGHTGUN);
-	//			}
-	//		}
-	//	}
-	//}
-
 	return "";
 }
 
@@ -2324,6 +2284,68 @@ void GestorMenus::poblarMenuRapidFire(Menu* menuRapidFire, Joystick *joystick){
 	}
 }
 
+void GestorMenus::poblarMenuRetro(CfgLoader *refConfig, Joystick *joystick){
+
+	for (int controlId = 0; controlId < MAX_PLAYERS && controlId < (int)menuAssignRetro->opciones.size(); controlId++){
+		 delete ((OpcionSubMenu *)menuAssignRetro->opciones[controlId])->destino;
+		 delete (OpcionSubMenu *)menuAssignRetro->opciones[controlId];
+	}
+	menuAssignRetro->opciones.clear();
+	
+	for (int controlId = 0; controlId < MAX_PLAYERS; controlId++){
+		std::string controlStr = LanguageManager::instance()->get("menu.options.portcontrols") 
+			+ std::string(" ") + Constant::TipoToStr(controlId + 1) + " " +
+			joystick->inputs.names[controlId];
+
+		Menu* menuControlesPuerto = new Menu(controlStr , menuAssignRetro);
+		addControlerOptions(menuControlesPuerto, controlId, joystick, refConfig);
+		addControlerButtons(menuControlesPuerto, controlId, joystick);
+		menuAssignRetro->opciones.push_back(new OpcionSubMenu(controlStr, menuControlesPuerto, ico_remap));
+	}
+
+	menuAssignRetro->opciones.push_back(new OpcionTxtAndDynValue(LanguageManager::instance()->get("menu.options.retropadconfig"), CfgLoader::appliedFileJoystick));
+	menuAssignRetro->opciones.push_back(new OpcionExec<Joystick>(LanguageManager::instance()->get("menu.options.savecoreassign"), &GestorMenus::guardarCoreJoysticks, joystick, ico_saving, this));
+	menuAssignRetro->opciones.push_back(new OpcionExec<Joystick>(LanguageManager::instance()->get("menu.options.savegameassign"), &GestorMenus::guardarGameJoysticks, joystick, ico_saving, this));
+	menuAssignRetro->opciones.push_back(new OpcionExec<Joystick>(LanguageManager::instance()->get("menu.options.retropaddefaults"), &GestorMenus::restaurarJoyConfig, joystick, ico_reload, this));
+}
+
+void GestorMenus::setCoreButtonsDesc(Joystick *joystick){
+	//Each control has one entry on the menuAssignRetro
+	for (int controlId=0; controlId < (int)menuAssignRetro->opciones.size() && controlId < MAX_PLAYERS; controlId++){
+		Opcion *opcion = menuAssignRetro->opciones[controlId];
+		if (opcion->tipo == OPC_SUBMENU){
+			OpcionSubMenu *submenu = static_cast<OpcionSubMenu*>(opcion);
+			//Traversing all the keys assigned to each control in the submenu
+			for (int j=0; submenu != NULL && j < (int)submenu->destino->opciones.size(); j++){
+				Opcion *opcionSub = submenu->destino->opciones[j];
+				//If we found a key
+				if (opcionSub->tipo == OPC_KEY){
+					OpcionKey *key = static_cast<OpcionKey*>(opcionSub);
+					if (key != NULL){
+						//LOG_DEBUG("key titulo: %s", key->titulo.getStr().c_str());
+						std::string val;
+						//try to find what kind of key is to find its core translation
+						if (key->tipoKey == KEY_JOY_ANALOG){
+							int analogIdx = 0;
+							while (configurablePortAnalogs[analogIdx] != key->btn && analogIdx < ANALOG_TARGETS){
+								analogIdx++;
+							}
+							if (analogIdx < ANALOG_TARGETS){
+								const int axis = (analogIdx / 2) % 2; // O '1 - ((analogIdx / 2) % 2)' si 0-1 son Arriba/Abajo
+								val = joystick->find_descriptor(controlId, RETRO_DEVICE_ANALOG, analogIdx / 4, axis);
+							}
+						} else {
+							val = joystick->find_descriptor(controlId, RETRO_DEVICE_JOYPAD, 0, key->btn);
+						}
+						//Set the core button text 
+						key->coreTrans = val;
+					}
+				}
+			}
+		}
+	}
+}
+
 void GestorMenus::addControlerButtons(Menu*& menu, int controlId, Joystick *joystick){
 	int num_port_buttons = sizeof(configurablePortButtons) / sizeof(configurablePortButtons[0]);
 	int num_port_hats = sizeof(configurablePortHats) / sizeof(configurablePortHats[0]);
@@ -2334,27 +2356,24 @@ void GestorMenus::addControlerButtons(Menu*& menu, int controlId, Joystick *joys
 		const std::string text = configurablePortHatsStr[retroBtnIdx];
 		const int retroBtnValue = configurablePortHats[retroBtnIdx];
 		const int ico = ico_input_dpad_u + retroBtnIdx <= ico_input_dpad_r ? ico_input_dpad_u + retroBtnIdx : -1;
+		const std::string val = joystick->find_descriptor(controlId, RETRO_DEVICE_JOYPAD, 0, retroBtnValue);
 
-		/* Solo posiciones de cruceta. Antes esto elegia entre KEY_JOY_AXIS y
-		 * KEY_JOY_HAT segun axisAsPad (con un bug: la condicion era sobre un array,
-		 * o sea siempre cierta). Que el stick mueva la cruceta ya no se expresa
-		 * aqui, sino asignando las direcciones del stick a posiciones de hat. */
-		menu->opciones.push_back(new OpcionKey(text, input, &input->mapperCore, controlId, retroBtnValue, KEY_JOY_HAT, TipoKeyStr[KEY_JOY_HAT], ico));
+		menu->opciones.push_back(new OpcionKey(text, val, input, &input->mapperCore, controlId, retroBtnValue, KEY_JOY_HAT, TipoKeyStr[KEY_JOY_HAT], ico));
 	}
 
 	//Adding the buttons elements
 	for (int sdlBtnIdx=0; sdlBtnIdx < num_port_buttons; sdlBtnIdx++){
-		std::string text = configurablePortButtonsStr[sdlBtnIdx];
+		const std::string text = configurablePortButtonsStr[sdlBtnIdx];
 		const int retroBtnValue = configurablePortButtons[sdlBtnIdx];
-		
 		const int btnIdx = joystick->inputs.mapperCore.getSdlBtn(controlId, retroBtnValue);
 		const int axisIdx = joystick->inputs.mapperCore.getSdlAxis(controlId, retroBtnValue);
 		const int ico = ico_input_btn_d + sdlBtnIdx <= ico_input_r2 ? ico_input_btn_d + sdlBtnIdx : -1;
+		const std::string val = joystick->find_descriptor(controlId, RETRO_DEVICE_JOYPAD, 0, retroBtnValue);
 
 		if (btnIdx > -1 || axisIdx == -1){
-			menu->opciones.push_back(new OpcionKey(text, input, &input->mapperCore, controlId, retroBtnValue, KEY_JOY_BTN, TipoKeyStr[KEY_JOY_BTN], ico));
+			menu->opciones.push_back(new OpcionKey(text, val, input, &input->mapperCore, controlId, retroBtnValue, KEY_JOY_BTN, TipoKeyStr[KEY_JOY_BTN], ico));
 		} else if (axisIdx > -1){
-			menu->opciones.push_back(new OpcionKey(text, input, &input->mapperCore, controlId, retroBtnValue, KEY_JOY_AXIS, TipoKeyStr[KEY_JOY_AXIS], ico));
+			menu->opciones.push_back(new OpcionKey(text, val, input, &input->mapperCore, controlId, retroBtnValue, KEY_JOY_AXIS, TipoKeyStr[KEY_JOY_AXIS], ico));
 		}
 	}
 
@@ -2394,7 +2413,13 @@ void GestorMenus::addControlerButtons(Menu*& menu, int controlId, Joystick *joys
 	for (int analogIdx = 0; analogIdx < ANALOG_TARGETS; analogIdx++){
 		const std::string text = configurablePortAnalogsStr[analogIdx];
 		const int retroBtnValue = configurablePortAnalogs[analogIdx];
-		menu->opciones.push_back(new OpcionKey(text, input, &input->mapperCore, controlId,
+		const int axis = (analogIdx / 2) % 2; // O '1 - ((analogIdx / 2) % 2)' si 0-1 son Arriba/Abajo
+
+		std::string val = joystick->find_descriptor(controlId, RETRO_DEVICE_ANALOG, analogIdx / 4, axis);
+		if (!val.empty()){
+			val = val + (analogIdx % 2 == 0 ? "-" : "+");
+		}
+		menu->opciones.push_back(new OpcionKey(text, val, input, &input->mapperCore, controlId,
 			retroBtnValue, KEY_JOY_ANALOG, TipoKeyStr[KEY_JOY_ANALOG], ico_analog_u + (analogIdx % 4)));
 	}
 }
@@ -2927,7 +2952,7 @@ void GestorMenus::draw(SDL_Surface *video_page){
 			}
 			line = option->titulo.getStr().c_str();
 		} else {
-			line = option->titulo.getStr().c_str();
+			line = option->titulo.getStr();
 		}
 
 		
@@ -2953,11 +2978,23 @@ void GestorMenus::draw(SDL_Surface *video_page){
 			Icons::getInstance().drawIcon(video_page, &dstRect, option->icon);
 		}
 
-		Fonts::drawTextTransparent(video_page, fontMenu, line.c_str(), this->getX() + marginIco + Icons::getInstance().icon_w_add, 
+		SDL_Rect txtRectDrawn = Fonts::drawTextTransparent(video_page, fontMenu, line.c_str(), this->getX() + marginIco + Icons::getInstance().icon_w_add, 
                     this->getY() + fontHeightRect, lineTextColor, lineBackground);
 
-		if (option->tipo == OPC_KEY && !((OpcionKey *)option)->description.empty()){
-			drawKeys(listPos, (OpcionKey *)option, video_page);
+		if (option->tipo == OPC_KEY){
+			//Draw the core translation of the button/joystick
+			OpcionKey *OptVal = static_cast<OpcionKey*>(option);
+			if (txtRectDrawn.w > 0 && OptVal != NULL && !OptVal->coreTrans.empty()){
+				line = "(" + OptVal->coreTrans + ")";
+				Fonts::drawTextTransparent(video_page, fontMenu, line.c_str(), 
+					txtRectDrawn.x + txtRectDrawn.w + 5, 
+					this->getY() + fontHeightRect, Constant::colors[listPos == this->curPos ? clDarkBlue : clBlue].sdlColor, lineBackground);
+			}
+
+			//Draw the assigned pad button
+			if (OptVal != NULL && !OptVal->description.empty())
+				drawKeys(listPos, OptVal, video_page);
+
 		} else if (option->tipo == OPC_BOOLEANA){
 			drawBooleanSwitch(listPos, (OpcionBool *)option, video_page);			
 		} else if (option->tipo == OPC_HISTORY){

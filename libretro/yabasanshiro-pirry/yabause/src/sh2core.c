@@ -67,12 +67,24 @@ void SCITransmitByte(u8);
 void DMATransferCycles(Dmac * dmac, int cycles);
 int DMAProc( int cycles );
 /* If the CPU reads CHCRx while the channel is running (DE=1, TE=0), the DMA is
-   completed at that point, so that a program polling TE does not wait until the
-   end of the time slice. */
+   advanced at that point, so that a program polling TE does not wait until the
+   end of the time slice. [yabause] Each read advances it by DMA_POLL_CYCLES, not
+   to the end: a long transfer (24-bit TCR, up to 16M units) finished in one read
+   stalled the emulator for most of a second (Castlevania SOTN on the Xbox when a
+   vase breaks). A program polling TE still sees it end after a few reads. */
+#define DMA_POLL_CYCLES 0x40000
 static void DmaPollDrive(u32 chcr)
 {
    if ((chcr & 3) != 1) return;   /* only DE=1 and TE=0 */
-   DMAProc(0x7FFFFFFF);
+   DMAProc(DMA_POLL_CYCLES);
+}
+
+/* [yabause] cycles * 1.3 for the channels in module request mode, without overflowing the int: with
+   DMAProc(0x7FFFFFFF) the float result saturated on PowerPC (the whole DMA ran at once) and became a
+   negative value on x86 (the channel stopped), so the Xbox and Windows behaved differently. */
+static INLINE int DmaScaleCycles(int cycles)
+{
+   return (cycles > 0x7FFFFFFF / 13 * 10) ? 0x7FFFFFFF : cycles / 10 * 13 + (cycles % 10) * 13 / 10;
 }
 
 #define OLD_DMA 0
@@ -193,6 +205,7 @@ void SH2Reset(SH2_struct *context)
    int i;
 
    SH2Core->Reset(context);
+   SH2DCachePurgeAll(context);   /* [yabause] data cache empty after reset */
    
    // Reset general registers
    for (i = 0; i < 15; i++)
@@ -1580,6 +1593,7 @@ void FASTCALL OnchipWriteByte(u32 addr, u8 val) {
          return;
       case 0x092:
          CurrentSH2->onchip.CCR = val & 0xCF;
+         if (val & 0x10) SH2DCachePurgeAll(CurrentSH2);   /* [yabause] CCR.CP: purge the data cache */
 		 if (val & 0x10){
 			 cache_clear(&CurrentSH2->onchip.cache);
 		 }
@@ -1700,6 +1714,7 @@ void FASTCALL OnchipWriteWord(u32 addr, u16 val) {
          return;
       case 0x092:
          CurrentSH2->onchip.CCR = val & 0xCF;
+         if (val & 0x10) SH2DCachePurgeAll(CurrentSH2);   /* [yabause] CCR.CP: purge the data cache */
 		 if (val&0x10){
 			 cache_clear( &CurrentSH2->onchip.cache );
 		 }
@@ -2013,6 +2028,229 @@ void FASTCALL OnchipWriteLong(u32 addr, u32 val)  {
 }
 
 //////////////////////////////////////////////////////////////////////////////
+//////////////////////////////////////////////////////////////////////////////
+/* [yabause] SH-2 data cache, after Mednafen's sh7095.inc ("Data only" mode).
+   Virtua Fighter keeps the pointer of its matrix stack (0x060435E8) and the stack itself in cacheable work RAM and
+   uses them from both CPUs at once: each SH-2 works on the copy in its own cache, and the line purges (address array
+   writes) decide when one CPU sees what the other one wrote. Without a cache the master and the slave pushed and popped
+   on the same pointer, the slave computed with the master's matrices, and depending on how the two CPUs interleaved the
+   fighters were thrown across the ring, limbs were drawn apart and the camera pointed at the sky.
+   64 entries x 4 ways of 16-byte lines, 6-bit LRU, two-way mode (CCR.TW), no data replacement (CCR.OD), write-through
+   without allocation, associative purge, address array, CCR.CP. Tags live in AddressArray[way * 64 + entry] (bit 31:
+   invalid), the lines in DataArray at way * 0x400 + entry * 0x10 (the layout of the data array at 0xC0000000) and the
+   LRU bits in DcLru, so save states keep the cache. Only the data accesses of the interpreter use it (SH2Cpu*):
+   instruction fetches (as in Mednafen's "Data only" mode), DMA and the other bus masters read and write memory. The
+   BIOS ROM and the work RAMs are cached; other areas read through a cacheable address go to the bus. */
+#define SH2DC_TAGMASK 0x1FFFFC00u
+#define SH2DC_INVALID 0x80000000u
+#define SH2DC_CACHED(sh, addr) (((addr) >> 29) == 0 && ((sh)->onchip.CCR & 0x01))
+static const u8 sh2dc_lru_and[4] = { 0x07, 0x19, 0x2A, 0x34 };
+static const u8 sh2dc_lru_or[4]  = { 0x00, 0x20, 0x14, 0x0B };
+static const s8 sh2dc_lru_repl[0x40] = {
+   3, 2,-1, 2, 3,-1, 1, 1,-1, 2,-1, 2,-1,-1, 1, 1,
+   3,-1,-1,-1, 3,-1, 1, 1,-1,-1,-1,-1,-1,-1, 1, 1,
+   3, 2,-1, 2, 3,-1,-1,-1,-1, 2,-1, 2,-1,-1,-1,-1,
+   3,-1,-1,-1, 3,-1,-1,-1, 0, 0, 0, 0, 0, 0, 0, 0 };
+/* wait cycles of a line fill and of a single bus read, per area (1 high work RAM, 2 low work RAM, 3 BIOS ROM);
+   Mednafen: SDRAM 7 for the first longword of a burst, low work RAM and ROM per 16-bit access */
+static const u8 sh2dc_fill_cyc[4] = { 0, 7, 56, 64 };
+static const u8 sh2dc_bus_cyc[4]  = { 0, 7, 12, 16 };
+
+void SH2DCachePurgeAll(SH2_struct *context)
+{
+   int i;
+   for (i = 0; i < 0x100; i++)
+      context->AddressArray[i] |= SH2DC_INVALID;
+   for (i = 0; i < 64; i++)
+      context->DcLru[i] = 0;
+}
+
+void SH2DCacheAssocPurge(SH2_struct *context, u32 addr)
+{
+   const u32 tm = addr & SH2DC_TAGMASK, ent = (addr >> 4) & 0x3F;
+   int w;
+   for (w = 0; w < 4; w++)
+      if (context->AddressArray[(w << 6) | ent] == tm)
+         context->AddressArray[(w << 6) | ent] |= SH2DC_INVALID;
+}
+
+static INLINE int SH2DCacheArea(u32 addr)
+{
+   if ((addr & 0x1E000000) == 0x06000000) return 1;   /* high work RAM and its mirror */
+   if ((addr & 0x1FE00000) == 0x00200000) return 2;   /* low work RAM */
+   if ((addr & 0x1FF00000) == 0x00000000) return 3;   /* BIOS ROM */
+   return 0;
+}
+
+static INLINE int SH2DCacheFind(const SH2_struct *sh, u32 addr)
+{
+   const u32 tm = addr & SH2DC_TAGMASK;
+   const u32 *const tag = &sh->AddressArray[(addr >> 4) & 0x3F];
+   if (tag[0x00] == tm) return 0;
+   if (tag[0x40] == tm) return 1;
+   if (tag[0x80] == tm) return 2;
+   if (tag[0xC0] == tm) return 3;
+   return -1;
+}
+
+/* way that holds addr after a read (the line is filled on a miss), or -1 when the read bypasses the cache */
+static int SH2DCacheLine(SH2_struct *sh, u32 addr, int area, u32 *cycle)
+{
+   const u32 ent = (addr >> 4) & 0x3F;
+   int w = SH2DCacheFind(sh, addr);
+   u32 i;
+   if (w < 0)
+   {
+      const u32 ccr = sh->onchip.CCR;
+      if (ccr & 0x04)
+         w = -1;                                   /* OD: no data replacement */
+      else if (ccr & 0x08)
+         w = 3 ^ (sh->DcLru[ent] & 1);             /* two-way mode: ways 2 and 3 */
+      else
+         w = sh2dc_lru_repl[sh->DcLru[ent]];
+      if (w < 0)
+      {
+         if (cycle) *cycle = sh2dc_bus_cyc[area];
+         return -1;
+      }
+      sh->AddressArray[(w << 6) | ent] = addr & SH2DC_TAGMASK;
+      for (i = 0; i < 4; i++)
+         T2WriteLong(sh->DataArray, (w << 10) | (ent << 4) | (i << 2), MappedMemoryReadLong((addr & ~0xFu) + (i << 2), NULL));
+      if (cycle) *cycle = sh2dc_fill_cyc[area];
+   }
+   else if (cycle)
+      *cycle = 0;
+   sh->DcLru[ent] = (sh->DcLru[ent] & sh2dc_lru_and[w]) | sh2dc_lru_or[w];
+   return w;
+}
+
+/* write-through: a hit also updates the line (no allocation on a miss) */
+static INLINE void SH2DCacheWriteHit(SH2_struct *sh, u32 addr, int size, u32 val)
+{
+   const u32 ent = (addr >> 4) & 0x3F;
+   const int w = SH2DCacheFind(sh, addr);
+   if (w < 0) return;
+   sh->DcLru[ent] = (sh->DcLru[ent] & sh2dc_lru_and[w]) | sh2dc_lru_or[w];
+   if (size == 1)
+      T2WriteByte(sh->DataArray, (w << 10) | (addr & 0x3FF), (u8)val);
+   else if (size == 2)
+      T2WriteWord(sh->DataArray, (w << 10) | (addr & 0x3FE), (u16)val);
+   else
+      T2WriteLong(sh->DataArray, (w << 10) | (addr & 0x3FC), val);
+}
+
+/* Mednafen: a cache-through read of high work RAM waits 7 cycles, a write 2 (as the recompiler charges) */
+static INLINE void SH2DCacheReadCost(u32 addr, u32 *cycle)
+{
+   if (cycle && (addr >> 29) == 1 && (addr & 0x1E000000) == 0x06000000)
+      *cycle = 7;
+}
+
+static INLINE void SH2DCacheWriteCost(u32 addr, u32 *cycle)
+{
+   if (cycle && (addr >> 29) == 0)
+   {
+      const int area = SH2DCacheArea(addr);
+      if (area == 1) *cycle = 2;
+      else if (area == 2) *cycle = 7;
+   }
+   else if (cycle && (addr >> 29) == 3)
+      *cycle = 1;   /* address array write: one more cycle, as Mednafen */
+}
+
+u8 FASTCALL SH2CpuReadByte(u32 addr, u32 * cycle)
+{
+   SH2_struct *const sh = CurrentSH2;
+   u8 v;
+   if (SH2DC_CACHED(sh, addr))
+   {
+      const int area = SH2DCacheArea(addr);
+      if (area)
+      {
+         const int w = SH2DCacheLine(sh, addr, area, cycle);
+         if (w >= 0)
+            return T2ReadByte(sh->DataArray, (w << 10) | (addr & 0x3FF));
+         return MappedMemoryReadByte(addr, NULL);
+      }
+   }
+   v = MappedMemoryReadByte(addr, cycle);
+   SH2DCacheReadCost(addr, cycle);
+   return v;
+}
+
+/* TAS.B: the read goes to the bus (Mednafen: ExtBusRead), the write through the cache */
+u8 FASTCALL SH2CpuReadByteBus(u32 addr, u32 * cycle)
+{
+   const u8 v = MappedMemoryReadByte(addr, cycle);
+   if (cycle && (addr >> 29) <= 1 && (addr & 0x1E000000) == 0x06000000)
+      *cycle = 7;
+   return v;
+}
+
+u16 FASTCALL SH2CpuReadWord(u32 addr, u32 * cycle)
+{
+   SH2_struct *const sh = CurrentSH2;
+   u16 v;
+   if (SH2DC_CACHED(sh, addr))
+   {
+      const int area = SH2DCacheArea(addr);
+      if (area)
+      {
+         const int w = SH2DCacheLine(sh, addr, area, cycle);
+         if (w >= 0)
+            return T2ReadWord(sh->DataArray, (w << 10) | (addr & 0x3FE));
+         return MappedMemoryReadWord(addr, NULL);
+      }
+   }
+   v = MappedMemoryReadWord(addr, cycle);
+   SH2DCacheReadCost(addr, cycle);
+   return v;
+}
+
+u32 FASTCALL SH2CpuReadLong(u32 addr, u32 * cycle)
+{
+   SH2_struct *const sh = CurrentSH2;
+   u32 v;
+   if (SH2DC_CACHED(sh, addr))
+   {
+      const int area = SH2DCacheArea(addr);
+      if (area)
+      {
+         const int w = SH2DCacheLine(sh, addr, area, cycle);
+         if (w >= 0)
+            return T2ReadLong(sh->DataArray, (w << 10) | (addr & 0x3FC));
+         return MappedMemoryReadLong(addr, NULL);
+      }
+   }
+   v = MappedMemoryReadLong(addr, cycle);
+   SH2DCacheReadCost(addr, cycle);
+   return v;
+}
+
+void FASTCALL SH2CpuWriteByte(u32 addr, u8 val, u32 * cycle)
+{
+   if (SH2DC_CACHED(CurrentSH2, addr))
+      SH2DCacheWriteHit(CurrentSH2, addr, 1, val);
+   MappedMemoryWriteByte(addr, val, cycle);
+   SH2DCacheWriteCost(addr, cycle);
+}
+
+void FASTCALL SH2CpuWriteWord(u32 addr, u16 val, u32 * cycle)
+{
+   if (SH2DC_CACHED(CurrentSH2, addr))
+      SH2DCacheWriteHit(CurrentSH2, addr, 2, val);
+   MappedMemoryWriteWord(addr, val, cycle);
+   SH2DCacheWriteCost(addr, cycle);
+}
+
+void FASTCALL SH2CpuWriteLong(u32 addr, u32 val, u32 * cycle)
+{
+   if (SH2DC_CACHED(CurrentSH2, addr))
+      SH2DCacheWriteHit(CurrentSH2, addr, 4, val);
+   MappedMemoryWriteLong(addr, val, cycle);
+   SH2DCacheWriteCost(addr, cycle);
+}
+
 
 u32 FASTCALL AddressArrayReadLong(u32 addr) {
 #ifdef CACHE_ENABLE
@@ -2023,7 +2261,11 @@ u32 FASTCALL AddressArrayReadLong(u32 addr) {
    data |= CurrentSH2->onchip.cache.way[way][entry].v << 2;
    return data;
 #else
-   return CurrentSH2->AddressArray[(addr & 0x3FC) >> 2];
+   {   /* [yabause] tag of way CCR.W, valid bit (bit 2), LRU (bits 4-9), as Mednafen */
+      const u32 ent = (addr >> 4) & 0x3F;
+      const u32 t = CurrentSH2->AddressArray[(((CurrentSH2->onchip.CCR >> 6) & 3) << 6) | ent];
+      return (t & SH2DC_TAGMASK) | ((t & SH2DC_INVALID) ? 0 : 4) | ((u32)CurrentSH2->DcLru[ent] << 4);
+   }
 #endif
 }
 
@@ -2037,7 +2279,11 @@ void FASTCALL AddressArrayWriteLong(u32 addr, u32 val)  {
    CurrentSH2->onchip.cache.way[way][entry].v = (addr >> 2) & 1;
    CurrentSH2->onchip.cache.lru[entry] = (val >> 4) & 0x3f;
 #else
-   CurrentSH2->AddressArray[(addr & 0x3FC) >> 2] = val;
+   {   /* [yabause] tag and valid bit from the address, LRU from the data, as Mednafen */
+      const u32 ent = (addr >> 4) & 0x3F;
+      CurrentSH2->AddressArray[(((CurrentSH2->onchip.CCR >> 6) & 3) << 6) | ent] = (addr & SH2DC_TAGMASK) | ((addr & 4) ? 0 : SH2DC_INVALID);
+      CurrentSH2->DcLru[ent] = (val >> 4) & 0x3F;
+   }
 #endif
 }
 
@@ -2305,7 +2551,7 @@ int DMAProc( int cycles ){
    if ( ((CurrentSH2->onchip.CHCR0 & 0x3)==0x01)  && ((CurrentSH2->onchip.CHCR1 & 0x3)==0x01) ) { // both channel wants DMA
       if (CurrentSH2->onchip.DMAOR & 0x8) { // round robin priority
 
-        if ((CurrentSH2->onchip.CHCR0 & 0x08) == 0) { cycles *= 1.3f; } //Dual Chanel
+        if ((CurrentSH2->onchip.CHCR0 & 0x08) == 0) { cycles = DmaScaleCycles(cycles); } //Dual Chanel
 
         DMATransferCycles(&CurrentSH2->dma_ch0, cycles);
         DMATransferCycles(&CurrentSH2->dma_ch1, cycles);
@@ -2314,10 +2560,10 @@ int DMAProc( int cycles ){
       else { // channel 0 > channel 1 priority
 
          if( (CurrentSH2->onchip.CHCR0 & 0x03) == 0x01 ){
-           if ((CurrentSH2->onchip.CHCR0 & 0x08) == 0) { cycles *= 1.3f; } //Dual Chanel
+           if ((CurrentSH2->onchip.CHCR0 & 0x08) == 0) { cycles = DmaScaleCycles(cycles); } //Dual Chanel
            DMATransferCycles(&CurrentSH2->dma_ch0, cycles);
          }else if( (CurrentSH2->onchip.CHCR1 &0x03) == 0x01 ) {
-           if ((CurrentSH2->onchip.CHCR1 & 0x08) == 0) { cycles *= 1.3f; } //Dual Chanel
+           if ((CurrentSH2->onchip.CHCR1 & 0x08) == 0) { cycles = DmaScaleCycles(cycles); } //Dual Chanel
            DMATransferCycles(&CurrentSH2->dma_ch1, cycles);
          }
       }
@@ -2325,11 +2571,11 @@ int DMAProc( int cycles ){
    else { // only one channel wants DMA
 	   if (((CurrentSH2->onchip.CHCR0 & 0x3) == 0x01)) { // DMA for channel 0
 
-       if ((CurrentSH2->onchip.CHCR0 & 0x08) == 0) { cycles *= 1.3f;  } //Dual Chanel
+       if ((CurrentSH2->onchip.CHCR0 & 0x08) == 0) { cycles = DmaScaleCycles(cycles); } //Dual Chanel
        DMATransferCycles(&CurrentSH2->dma_ch0, cycles);
        return 0;
       }else if (((CurrentSH2->onchip.CHCR1 & 0x3) == 0x01)) { // DMA for channel 1
-         if ((CurrentSH2->onchip.CHCR1 & 0x08) == 0) { cycles *= 1.3f; } //Dual Chanel
+         if ((CurrentSH2->onchip.CHCR1 & 0x08) == 0) { cycles = DmaScaleCycles(cycles); } //Dual Chanel
          DMATransferCycles(&CurrentSH2->dma_ch1, cycles);
          return 0;
       }
@@ -2435,7 +2681,7 @@ int getEatClock(u32 src, u32 dst) {
 
 
 
-void DMATransferCycles(Dmac * dmac, int cycles ){
+static void DMATransferCyclesRun(Dmac * dmac, int cycles ){
    int size;
    u32 i = 0;
    int count;
@@ -2449,7 +2695,10 @@ void DMATransferCycles(Dmac * dmac, int cycles ){
       int type = ((*dmac->CHCR & 0x0C00) >> 10);
       int eat = getEatClock(*dmac->SAR, *dmac->DAR);
 
-      dmac->copy_clock += cycles;
+      if (dmac->copy_clock > 0 && cycles > 0x7FFFFFFF - dmac->copy_clock)   /* [yabause] no int overflow */
+         dmac->copy_clock = 0x7FFFFFFF;
+      else
+         dmac->copy_clock += cycles;
       if (dmac->copy_clock < eat) return;
 
       switch(*dmac->CHCR & 0x3000) {
@@ -2473,7 +2722,7 @@ void DMATransferCycles(Dmac * dmac, int cycles ){
 				       MappedMemoryWriteByteNocache(*dmac->DAR, MappedMemoryReadByteNocache(*dmac->SAR));
                *dmac->SAR += srcInc;
                *dmac->DAR += destInc;
-               *dmac->TCR -= 1;
+               *dmac->TCR = (*dmac->TCR - 1) & 0xFFFFFF;   /* [yabause] 24-bit counter: 0 means 0x1000000 units, it does not wrap to 0xFFFFFFFF */
                i++;
                if( *dmac->TCR <= 0 ){
                  LOG("DMA finished");
@@ -2496,7 +2745,7 @@ void DMATransferCycles(Dmac * dmac, int cycles ){
 				      MappedMemoryWriteWordNocache(*dmac->DAR, MappedMemoryReadWordNocache(*dmac->SAR));
                *dmac->SAR += srcInc;
                *dmac->DAR += destInc;
-               *dmac->TCR -= 1;
+               *dmac->TCR = (*dmac->TCR - 1) & 0xFFFFFF;   /* [yabause] 24-bit counter: 0 means 0x1000000 units, it does not wrap to 0xFFFFFFFF */
                i++;
                if( *dmac->TCR <= 0 ){
                   LOG("DMA finished");
@@ -2522,7 +2771,7 @@ void DMATransferCycles(Dmac * dmac, int cycles ){
 				       MappedMemoryWriteLongNocache(*dmac->DAR,val);
                *dmac->DAR += destInc;
                *dmac->SAR += srcInc;
-               *dmac->TCR -= 1;
+               *dmac->TCR = (*dmac->TCR - 1) & 0xFFFFFF;   /* [yabause] 24-bit counter: 0 means 0x1000000 units, it does not wrap to 0xFFFFFFFF */
                i++;
                if( *dmac->TCR <= 0 ){
                  LOG("DMA finished");
@@ -2547,7 +2796,7 @@ void DMATransferCycles(Dmac * dmac, int cycles ){
              MappedMemoryWriteLongNocache(*dmac->DAR, val);
              *dmac->DAR += destInc;
              *dmac->SAR += srcInc;
-             *dmac->TCR -= 1;
+             *dmac->TCR = (*dmac->TCR - 1) & 0xFFFFFF;   /* [yabause] 24-bit counter: 0 means 0x1000000 units, it does not wrap to 0xFFFFFFFF */
              i++;
              if (*dmac->TCR <= 0) {
                LOG("DMA finished");
@@ -2566,6 +2815,30 @@ void DMATransferCycles(Dmac * dmac, int cycles ){
    }
 
 }
+
+#if YAB_DIAG_ENABLED
+void YuiMsg(const char *format, ...);   /* libretro.c */
+/* [yabause] diagnostics: an SH2 DMA step that takes more than 20 ms of host time is reported with its
+   registers before and after (stalls of Castlevania SOTN on the Xbox 360) */
+void DMATransferCycles(Dmac * dmac, int cycles)
+{
+   const u32 chcr = *dmac->CHCR, sar = *dmac->SAR, dar = *dmac->DAR, tcr = *dmac->TCR;
+   const u64 t0 = YabauseGetTicks();
+   u64 dt;
+   DMATransferCyclesRun(dmac, cycles);
+   dt = YabauseGetTicks() - t0;
+   if (yabsys.tickfreq && dt * 1000 > yabsys.tickfreq * 20)
+      YuiMsg("[SH2DMA] slow: %.1f ms, %s, cycles %d, CHCR %04X, SAR %08X->%08X, DAR %08X->%08X, TCR %06X->%06X\n",
+         (double)dt * 1000.0 / (double)yabsys.tickfreq, CurrentSH2->isslave ? "slave" : "master", cycles,
+         (unsigned)chcr, (unsigned)sar, (unsigned)*dmac->SAR, (unsigned)dar, (unsigned)*dmac->DAR,
+         (unsigned)tcr, (unsigned)*dmac->TCR);
+}
+#else
+void DMATransferCycles(Dmac * dmac, int cycles)
+{
+   DMATransferCyclesRun(dmac, cycles);
+}
+#endif
 
 //////////////////////////////////////////////////////////////////////////////
 
@@ -2706,7 +2979,7 @@ static int IcfAfterRaise(int syncCycle, int target_slave)
    Fishing hung at boot that way (target 9 cycles ahead, sent 265 cycles into the future), while
    Last Bronx needs the catch-up. Now the target runs up to the caller's position (at least 32 cycles, see below)
    (capped at 2048) and the cycles are credited to its next regular slice.
-   The interpreter keeps the old way. */
+   The interpreter and the pico DRC keep the old way, but credit the nested cycles through pre_cycle. */
 #ifdef DYNAREC_DEVMIYAX
 extern long long SH2DynCyclesNow(SH2_struct *context);
 extern void SH2DynSyncCredit(SH2_struct *context, u32 n);
@@ -2776,6 +3049,11 @@ void FASTCALL MSH2InputCaptureWriteWord(UNUSED u32 addr, UNUSED u16 data)
          tmpCurrentSH2->depth++;
          SH2Exec(MSH2, syncCycle);
          if (dyn) SH2DynSyncCredit(MSH2, (u32)syncCycle);
+         /* [yabause] interpreter and pico DRC: the nested cycles count against the next regular slice
+            (both Exec paths subtract pre_cycle). Without that the target CPU gained up to a slice per
+            doorbell and the slave of Virtua Fighter ran ahead of the master: fighters thrown across the
+            ring, limbs drawn apart, RING OUT. */
+         else MSH2->pre_cycle += (u32)syncCycle;
          CurrentSH2 = tmpCurrentSH2;
          CurrentSH2->depth--;
       }
@@ -2838,6 +3116,7 @@ void FASTCALL SSH2InputCaptureWriteWord(UNUSED u32 addr, UNUSED u16 data)
          tmpCurrentSH2->depth++;
          SH2Exec(SSH2, syncCycle);
          if (dyn) SH2DynSyncCredit(SSH2, (u32)syncCycle);
+         else SSH2->pre_cycle += (u32)syncCycle;   /* [yabause] see MSH2InputCaptureWriteWord */
          CurrentSH2 = tmpCurrentSH2;
          CurrentSH2->depth--;
       }
@@ -2868,10 +3147,10 @@ int SH2SaveState(SH2_struct *context, FILE *fp)
 
    // Write header
    if (context->isslave == 0)
-      offset = StateWriteHeader(fp, "MSH2", 4);
+      offset = StateWriteHeader(fp, "MSH2", 5);   /* [yabause] 5: data cache LRU bits (DcLru) */
    else
    {
-      offset = StateWriteHeader(fp, "SSH2", 4);
+      offset = StateWriteHeader(fp, "SSH2", 5);
       ywrite(&check, (void *)&yabsys.IsSSH2Running, 1, 1, fp);
    }
 
@@ -2907,6 +3186,7 @@ int SH2SaveState(SH2_struct *context, FILE *fp)
 
    ywrite(&check, (void *)&context->dma_ch0.copy_clock, sizeof(u32), 1, fp);
    ywrite(&check, (void *)&context->dma_ch1.copy_clock, sizeof(u32), 1, fp);
+   ywrite(&check, (void *)context->DcLru, sizeof(u8), 64, fp);
 
    return StateFinishHeader(fp, offset);
 }
@@ -2975,6 +3255,12 @@ int SH2LoadState(SH2_struct *context, FILE *fp, UNUSED int version, int size)
      yread(&check, (void *)&context->dma_ch0.copy_clock, sizeof(u32), 1, fp);
      yread(&check, (void *)&context->dma_ch1.copy_clock, sizeof(u32), 1, fp);
    }
+   /* [yabause] the data cache: AddressArray and DataArray hold it since version 5; older states had other
+      contents there, so their cache starts empty */
+   if (version >= 5)
+     yread(&check, (void *)context->DcLru, sizeof(u8), 64, fp);
+   else
+     SH2DCachePurgeAll(context);
    yabsys.frame_count = 0;
    return size;
 }

@@ -72,6 +72,7 @@ ListMenu::~ListMenu(){
 	//Respetar el orden de limpiado en la destruccion porque sino hay problemas
 	filteredGames.clear();
 	listGames.clear();
+	mameDatabase.clear();
 	if (navPath) SDL_FreeSurface(navPath);
 }
 
@@ -699,32 +700,16 @@ bool ListMenu::compareUniquePtrsFast(const std::unique_ptr<GameFile>& a,
     return a->sortKey < b->sortKey;
 }
 
-DWORD WINAPI HiloDestructor(LPVOID lpParam) {
-    DatosDestruccion* datos = static_cast<DatosDestruccion*>(lpParam);
-    
-    if (datos != NULL) {
-        // Ejecuta la limpieza costosa en este hilo secundario
-        delete datos->vectorVacio; 
-        
-        // Limpiamos la estructura contenedora de parámetros
-        delete datos;
-    }
-    return 0;
-}
-
 void ListMenu::loadMameDatabase(ConfigEmu& emu){
-	static string lastXmlRoute;
 	dirutil dir;
-
 	uint32_t time = SDL_GetTicks();
-	std::unordered_map<std::string, GameData> *vectorVacio = new std::unordered_map<std::string, GameData>();
 
 	//Carga/Verificación de la base de datos
 	if (!emu.mame_roms_xml.empty() && lastXmlRoute != emu.mame_roms_xml)  {
 		std::string mame_xml_path = dirutil::getPathPrefix(emu.mame_roms_xml);
 		lastXmlRoute = emu.mame_roms_xml;
 		// En vez de mameDatabase.clear():
-		mameDatabase.swap(*vectorVacio);
+		mameDatabase.clear();
 		LOG_DEBUG("mameDatabase cleared %d", SDL_GetTicks() - time);
 		time = SDL_GetTicks();
 
@@ -763,42 +748,8 @@ void ListMenu::loadMameDatabase(ConfigEmu& emu){
 		}
     } else if (emu.mame_roms_xml.empty() && mameDatabase.size() > 0){
 		// En vez de mameDatabase.clear():
-		mameDatabase.swap(*vectorVacio);
+		mameDatabase.clear();
 		lastXmlRoute = "";
-	}
-
-	if (!vectorVacio->empty()) {
-		// Reservamos los datos que se enviarán al hilo
-		DatosDestruccion* datos = new DatosDestruccion();
-		datos->vectorVacio = vectorVacio;
-
-		// Creamos el hilo en segundo plano
-		HANDLE hThread = CreateThread(
-			NULL,               // Atributos de seguridad por defecto
-			0,                  // Tamaño de pila por defecto
-			HiloDestructor,     // Función que ejecutará el hilo
-			datos,              // Parámetro enviado a la función
-			CREATE_SUSPENDED,   // Flags de creación (0 de inmediato)
-			NULL                // No necesitamos guardar el ID del hilo
-		);
-
-		if (hThread != NULL) {
-			// OPTIONAL / RECOMENDADO EN XBOX 360:
-			// El procesador de Xbox 360 tiene 3 núcleos físicos (6 hilos de hardware).
-			// Mandamos esta tarea pesada al Núcleo 2 (Hilo de hardware 4) para no perturbar el juego.
-			#ifdef _XBOX
-			XSetThreadProcessor(hThread, IO_THREAD);
-			#endif
-			ResumeThread(hThread);
-			// Cerramos el handle del hilo inmediatamente. 
-			// Esto NO destruye el hilo, solo le dice a la Xbox que libere sus recursos 
-			// automáticamente cuando 'HiloDestructor' termine de ejecutarse (evita memory leaks).
-			//CloseHandle(hThread);
-		} else {
-			// Fallback de seguridad: si el hilo falla al crearse, limpiamos en el hilo principal
-			delete vectorVacio;
-			delete datos;
-		}
 	}
 }
 

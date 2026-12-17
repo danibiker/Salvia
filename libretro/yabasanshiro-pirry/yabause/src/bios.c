@@ -55,6 +55,26 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301  USA
 const u32 tweak_backup_file_addr = 0x06300000;
 const int tweak_backup_file_size = 1024 * 1024 * 8;
 
+/* [yabause] The HLE functions run as the CPU that called them: their writes go through its data cache
+   (write-through, a cached line is updated) like the instructions they replace. Writing memory behind the
+   cache left the caller with stale lines: BUP_Init stored the backup library table at 0x06000354 and the
+   master, which still had the old value cached, jumped to garbage (Virtua Fighter hung on "PREPARE FOR
+   BATTLE"). */
+static void FASTCALL BiosMemWriteByte(u32 addr, u8 val, u32 * cycle)
+{
+   if (CurrentSH2) SH2CpuWriteByte(addr, val, cycle); else MappedMemoryWriteByte(addr, val, cycle);
+}
+
+static void FASTCALL BiosMemWriteWord(u32 addr, u16 val, u32 * cycle)
+{
+   if (CurrentSH2) SH2CpuWriteWord(addr, val, cycle); else MappedMemoryWriteWord(addr, val, cycle);
+}
+
+static void FASTCALL BiosMemWriteLong(u32 addr, u32 val)
+{
+   if (CurrentSH2) SH2CpuWriteLong(addr, val, NULL); else MappedMemoryWriteLongNocache(addr, val);
+}
+
 
 
 /* Detection of unimplemented HLE BIOS vectors. g_bios_game_needs_bios is a sticky flag
@@ -115,33 +135,33 @@ void BiosInit(void)
    int i;
 
    // Setup vectors
-   MappedMemoryWriteLongNocache(0x06000600, 0x002B0009); // rte, nop
-   MappedMemoryWriteLongNocache(0x06000604, 0xE0F0600C); // mov #0xF0, r0; extu.b r0, r0
-   MappedMemoryWriteLongNocache(0x06000608, 0x400E8BFE); // ldc r0, sr; bf
-   MappedMemoryWriteLongNocache(0x0600060C, 0x00090009); // nop
-   MappedMemoryWriteLongNocache(0x06000610, 0x000B0009); // rts, nop
+   BiosMemWriteLong(0x06000600, 0x002B0009); // rte, nop
+   BiosMemWriteLong(0x06000604, 0xE0F0600C); // mov #0xF0, r0; extu.b r0, r0
+   BiosMemWriteLong(0x06000608, 0x400E8BFE); // ldc r0, sr; bf
+   BiosMemWriteLong(0x0600060C, 0x00090009); // nop
+   BiosMemWriteLong(0x06000610, 0x000B0009); // rts, nop
 
    for (i = 0; i < 0x200; i+=4)
    {
-      MappedMemoryWriteLongNocache(0x06000000+i, 0x06000600);
-      MappedMemoryWriteLongNocache(0x06000400+i, 0x06000600);
+      BiosMemWriteLong(0x06000000+i, 0x06000600);
+      BiosMemWriteLong(0x06000400+i, 0x06000600);
       interruptlist[0][i >> 2] = 0x06000600;
       interruptlist[1][i >> 2] = 0x06000600;
    }
 
-   MappedMemoryWriteLongNocache(0x06000010, 0x06000604);
-   MappedMemoryWriteLongNocache(0x06000018, 0x06000604);
-   MappedMemoryWriteLongNocache(0x06000024, 0x06000604);
-   MappedMemoryWriteLongNocache(0x06000028, 0x06000604);
+   BiosMemWriteLong(0x06000010, 0x06000604);
+   BiosMemWriteLong(0x06000018, 0x06000604);
+   BiosMemWriteLong(0x06000024, 0x06000604);
+   BiosMemWriteLong(0x06000028, 0x06000604);
    interruptlist[0][4] = 0x06000604;
    interruptlist[0][6] = 0x06000604;
    interruptlist[0][9] = 0x06000604;
    interruptlist[0][10] = 0x06000604;
 
-   MappedMemoryWriteLongNocache(0x06000410, 0x06000604);
-   MappedMemoryWriteLongNocache(0x06000418, 0x06000604);
-   MappedMemoryWriteLongNocache(0x06000424, 0x06000604);
-   MappedMemoryWriteLongNocache(0x06000428, 0x06000604);
+   BiosMemWriteLong(0x06000410, 0x06000604);
+   BiosMemWriteLong(0x06000418, 0x06000604);
+   BiosMemWriteLong(0x06000424, 0x06000604);
+   BiosMemWriteLong(0x06000428, 0x06000604);
    interruptlist[1][4] = 0x06000604;
    interruptlist[1][6] = 0x06000604;
    interruptlist[1][9] = 0x06000604;
@@ -150,39 +170,39 @@ void BiosInit(void)
    // Scu Interrupts
    for (i = 0; i < 0x38; i+=4)
    {
-      MappedMemoryWriteLongNocache(0x06000100+i, 0x00000400+i);
+      BiosMemWriteLong(0x06000100+i, 0x00000400+i);
       interruptlist[0][0x40+(i >> 2)] = 0x00000400+i;
    }
 
    for (i = 0; i < 0x40; i+=4)
    {
-      MappedMemoryWriteLongNocache(0x06000140+i, 0x00000440+i);
+      BiosMemWriteLong(0x06000140+i, 0x00000440+i);
       interruptlist[0][0x50+(i >> 2)] = 0x00000440+i;
    }
 
    for (i = 0; i < 0x100; i+=4)
-      MappedMemoryWriteLongNocache(0x06000A00+i, 0x06000610);
+      BiosMemWriteLong(0x06000A00+i, 0x06000610);
 
    // Setup Bios Functions
-   MappedMemoryWriteLongNocache(0x06000210, 0x00000210);
-   MappedMemoryWriteLongNocache(0x0600026C, 0x0000026C);
-   MappedMemoryWriteLongNocache(0x06000274, 0x00000274);
-   MappedMemoryWriteLongNocache(0x06000280, 0x00000280);
-   MappedMemoryWriteLongNocache(0x0600029C, 0x0000029C);
-   MappedMemoryWriteLongNocache(0x060002DC, 0x000002DC);
-   MappedMemoryWriteLongNocache(0x06000300, 0x00000300);
-   MappedMemoryWriteLongNocache(0x06000304, 0x00000304);
-   MappedMemoryWriteLongNocache(0x06000310, 0x00000310);
-   MappedMemoryWriteLongNocache(0x06000314, 0x00000314);
-   MappedMemoryWriteLongNocache(0x06000320, 0x00000320);
-   MappedMemoryWriteLongNocache(0x06000324, 0x00000000);
-   MappedMemoryWriteLongNocache(0x06000330, 0x00000330);
-   MappedMemoryWriteLongNocache(0x06000334, 0x00000334);
-   MappedMemoryWriteLongNocache(0x06000340, 0x00000340);
-   MappedMemoryWriteLongNocache(0x06000344, 0x00000344);
-   MappedMemoryWriteLongNocache(0x06000348, 0xFFFFFFFF);
-   MappedMemoryWriteLongNocache(0x06000354, 0x00000000);
-   MappedMemoryWriteLongNocache(0x06000358, 0x00000358);
+   BiosMemWriteLong(0x06000210, 0x00000210);
+   BiosMemWriteLong(0x0600026C, 0x0000026C);
+   BiosMemWriteLong(0x06000274, 0x00000274);
+   BiosMemWriteLong(0x06000280, 0x00000280);
+   BiosMemWriteLong(0x0600029C, 0x0000029C);
+   BiosMemWriteLong(0x060002DC, 0x000002DC);
+   BiosMemWriteLong(0x06000300, 0x00000300);
+   BiosMemWriteLong(0x06000304, 0x00000304);
+   BiosMemWriteLong(0x06000310, 0x00000310);
+   BiosMemWriteLong(0x06000314, 0x00000314);
+   BiosMemWriteLong(0x06000320, 0x00000320);
+   BiosMemWriteLong(0x06000324, 0x00000000);
+   BiosMemWriteLong(0x06000330, 0x00000330);
+   BiosMemWriteLong(0x06000334, 0x00000334);
+   BiosMemWriteLong(0x06000340, 0x00000340);
+   BiosMemWriteLong(0x06000344, 0x00000344);
+   BiosMemWriteLong(0x06000348, 0xFFFFFFFF);
+   BiosMemWriteLong(0x06000354, 0x00000000);
+   BiosMemWriteLong(0x06000358, 0x00000358);
 
    /* Default slave CPU procedure. YabauseStartSlave() reads the slave boot PC from
       HWRAM 0x06000250 on SSHON. Without initialisation the cell is undefined/0 and
@@ -194,15 +214,15 @@ void BiosInit(void)
       slave SP. */
    {
       {
-         MappedMemoryWriteLongNocache(0x06000260, 0x06000D00);
+         BiosMemWriteLong(0x06000260, 0x06000D00);
          // Default Slave CPU proc
-         MappedMemoryWriteLongNocache(0x06000250, 0x06000646);
-         MappedMemoryWriteLongNocache(0x06000640, 0x400e472b);
-         MappedMemoryWriteLongNocache(0x06000644, 0x277aaffe); // 0x06000646 = "bra $" idle loop
-         MappedMemoryWriteLongNocache(0x06000648, 0x00090009);
-         MappedMemoryWriteLongNocache(0x0600064c, 0x06000400);
+         BiosMemWriteLong(0x06000250, 0x06000646);
+         BiosMemWriteLong(0x06000640, 0x400e472b);
+         BiosMemWriteLong(0x06000644, 0x277aaffe); // 0x06000646 = "bra $" idle loop
+         BiosMemWriteLong(0x06000648, 0x00090009);
+         BiosMemWriteLong(0x0600064c, 0x06000400);
          // valid slave stack pointer (see above)
-         MappedMemoryWriteLongNocache(0x060002AC, 0x06001000);
+         BiosMemWriteLong(0x060002AC, 0x06001000);
       }
    }
 }
@@ -218,12 +238,12 @@ static void FASTCALL BiosSetScuInterrupt(SH2_struct * sh)
 
    if (sh->regs.R[5] == 0)
    {
-      MappedMemoryWriteLongNocache(0x06000900+(sh->regs.R[4] << 2), 0x06000610);      
+      BiosMemWriteLong(0x06000900+(sh->regs.R[4] << 2), 0x06000610);      
       sh->cycles += 8;
    }
    else
    {
-      MappedMemoryWriteLongNocache(0x06000900+(sh->regs.R[4] << 2), sh->regs.R[5]);
+      BiosMemWriteLong(0x06000900+(sh->regs.R[4] << 2), sh->regs.R[5]);
       sh->cycles += 9;
    }
 
@@ -257,12 +277,12 @@ static void FASTCALL BiosSetSh2Interrupt(SH2_struct * sh)
 
    if (sh->regs.R[5] == 0)
    {            
-      MappedMemoryWriteLongNocache(sh->regs.VBR+(sh->regs.R[4] << 2), interruptlist[sh->isslave][sh->regs.R[4]]);
+      BiosMemWriteLong(sh->regs.VBR+(sh->regs.R[4] << 2), interruptlist[sh->isslave][sh->regs.R[4]]);
       sh->cycles += 8;
    }
    else
    {
-      MappedMemoryWriteLongNocache(sh->regs.VBR+(sh->regs.R[4] << 2), sh->regs.R[5]);
+      BiosMemWriteLong(sh->regs.VBR+(sh->regs.R[4] << 2), sh->regs.R[5]);
       sh->cycles += 9;
    }
 
@@ -297,13 +317,13 @@ static void FASTCALL BiosSetScuInterruptMask(SH2_struct * sh)
 
    if (!sh->isslave)
    {
-      MappedMemoryWriteLongNocache(0x06000348, sh->regs.R[4]);
-      MappedMemoryWriteLongNocache(0x25FE00A0, sh->regs.R[4]); // Interrupt Mask Register
-	  MappedMemoryWriteLongNocache(0x25FE00A4, sh->regs.R[4]); // Interrupt Mask Register
+      BiosMemWriteLong(0x06000348, sh->regs.R[4]);
+      BiosMemWriteLong(0x25FE00A0, sh->regs.R[4]); // Interrupt Mask Register
+	  BiosMemWriteLong(0x25FE00A4, sh->regs.R[4]); // Interrupt Mask Register
    }
 
    if (!(sh->regs.R[4] & 0x8000)) // double check this
-      MappedMemoryWriteLongNocache(0x25FE00A8, 1); // A-bus Interrupt Acknowledge
+      BiosMemWriteLong(0x25FE00A8, 1); // A-bus Interrupt Acknowledge
 
    sh->cycles += 17;
 
@@ -325,13 +345,13 @@ static void FASTCALL BiosChangeScuInterruptMask(SH2_struct * sh)
    newmask = (MappedMemoryReadLongNocache(0x06000348) & sh->regs.R[4]) | sh->regs.R[5];
    if (!sh->isslave)
    {
-      MappedMemoryWriteLongNocache(0x06000348, newmask);
-      MappedMemoryWriteLongNocache(0x25FE00A0, newmask); // Interrupt Mask Register
-      MappedMemoryWriteLongNocache(0x25FE00A4, (u32)(s16)sh->regs.R[4]); // Interrupt Status Register
+      BiosMemWriteLong(0x06000348, newmask);
+      BiosMemWriteLong(0x25FE00A0, newmask); // Interrupt Mask Register
+      BiosMemWriteLong(0x25FE00A4, (u32)(s16)sh->regs.R[4]); // Interrupt Status Register
    }
 
    if (!(sh->regs.R[4] & 0x8000)) // double check this
-      MappedMemoryWriteLongNocache(0x25FE00A8, 1); // A-bus Interrupt Acknowledge
+      BiosMemWriteLong(0x25FE00A8, 1); // A-bus Interrupt Acknowledge
 
    sh->cycles += 20;
 
@@ -374,7 +394,7 @@ static void FASTCALL BiosGetSemaphore(SH2_struct * sh)
       sh->regs.R[0] = 0;
 
    temp |= 0x80;
-   MappedMemoryWriteByte(0x06000B00 + sh->regs.R[4], temp, NULL);
+   BiosMemWriteByte(0x06000B00 + sh->regs.R[4], temp, NULL);
    
    sh->cycles += 11;
    sh->regs.PC = sh->regs.PR;
@@ -390,7 +410,7 @@ static void FASTCALL BiosClearSemaphore(SH2_struct * sh)
    // check me
    LOG("BiosClearSemaphore\n");
 
-   MappedMemoryWriteByte(0x06000B00 + sh->regs.R[4], 0, NULL);
+   BiosMemWriteByte(0x06000B00 + sh->regs.R[4], 0, NULL);
 
    sh->cycles += 5;
    sh->regs.PC = sh->regs.PR;
@@ -408,14 +428,14 @@ static void FASTCALL BiosChangeSystemClock(SH2_struct * sh)
    LOG("BiosChangeSystemClock\n");
 
    // Set new system clock speed
-   MappedMemoryWriteLongNocache(0x06000324, sh->regs.R[4]);
+   BiosMemWriteLong(0x06000324, sh->regs.R[4]);
 
-   MappedMemoryWriteLongNocache(0x25FE00A8, 0); // Clear A-bus Interrupt ACK
-   MappedMemoryWriteLongNocache(0x25FE00B8, 0); // Clear A-Bus Refresh
+   BiosMemWriteLong(0x25FE00A8, 0); // Clear A-bus Interrupt ACK
+   BiosMemWriteLong(0x25FE00B8, 0); // Clear A-Bus Refresh
    
-   MappedMemoryWriteByte(0xFFFFFE91, 0x80, NULL); // Transition to standby mode
-   MappedMemoryWriteWord(0xFFFFFE80, 0xA51D, NULL); // Set WDT counter
-   MappedMemoryWriteWord(0xFFFFFEE0, 0x8000, NULL); // Set NMI edge select to high
+   BiosMemWriteByte(0xFFFFFE91, 0x80, NULL); // Transition to standby mode
+   BiosMemWriteWord(0xFFFFFE80, 0xA51D, NULL); // Set WDT counter
+   BiosMemWriteWord(0xFFFFFEE0, 0x8000, NULL); // Set NMI edge select to high
 
    if (sh->regs.R[4] == 0)
       SmpcCKCHG320();
@@ -426,24 +446,24 @@ static void FASTCALL BiosChangeSystemClock(SH2_struct * sh)
    for (j = 0; j < 3; j++)
    {
       for (i = 0; i < 7; i++)
-         MappedMemoryWriteLongNocache(0x25FE0000+(j*0xC)+(i*4), 0);
+         BiosMemWriteLong(0x25FE0000+(j*0xC)+(i*4), 0);
    }
 
-   MappedMemoryWriteLongNocache(0x25FE0060, 0); // Clear DMA force stop
-   MappedMemoryWriteLongNocache(0x25FE0080, 0); // Clear DSP Control Port
-   MappedMemoryWriteLongNocache(0x25FE00B0, 0x1FF01FF0); // Reset A-Bus Set
-   MappedMemoryWriteLongNocache(0x25FE00B4, 0x1FF01FF0);
-   MappedMemoryWriteLongNocache(0x25FE00B8, 0x1F); // Reset A-Bus Refresh
-   MappedMemoryWriteLongNocache(0x25FE00A8, 0x1); // Reset A-bus Interrupt ACK
-   MappedMemoryWriteLongNocache(0x25FE0090, 0x3FF); // Reset Timer 0 Compare
-   MappedMemoryWriteLongNocache(0x25FE0094, 0x1FF); // Reset Timer 1 Set Data
-   MappedMemoryWriteLongNocache(0x25FE0098, 0); // Reset Timer 1 Mode
+   BiosMemWriteLong(0x25FE0060, 0); // Clear DMA force stop
+   BiosMemWriteLong(0x25FE0080, 0); // Clear DSP Control Port
+   BiosMemWriteLong(0x25FE00B0, 0x1FF01FF0); // Reset A-Bus Set
+   BiosMemWriteLong(0x25FE00B4, 0x1FF01FF0);
+   BiosMemWriteLong(0x25FE00B8, 0x1F); // Reset A-Bus Refresh
+   BiosMemWriteLong(0x25FE00A8, 0x1); // Reset A-bus Interrupt ACK
+   BiosMemWriteLong(0x25FE0090, 0x3FF); // Reset Timer 0 Compare
+   BiosMemWriteLong(0x25FE0094, 0x1FF); // Reset Timer 1 Set Data
+   BiosMemWriteLong(0x25FE0098, 0); // Reset Timer 1 Mode
 
    mask = MappedMemoryReadLongNocache(0x06000348);
-   MappedMemoryWriteLongNocache(0x25FE00A0, mask); // Interrupt Mask Register
+   BiosMemWriteLong(0x25FE00A0, mask); // Interrupt Mask Register
 
    if (!(mask & 0x8000))
-      MappedMemoryWriteLongNocache(0x25FE00A8, 1); // A-bus Interrupt Acknowledge
+      BiosMemWriteLong(0x25FE00A8, 1); // A-bus Interrupt Acknowledge
 
    sh->regs.PC = sh->regs.PR;
    SH2SetRegisters(sh, &sh->regs);
@@ -693,7 +713,7 @@ static u32 FindSave2(UNUSED u32 device, const char *string, u32 blockoffset, u32
 
 static void DeleteSave(u32 addr, u32 blockoffset, u32 blocksize)
 {
-    MappedMemoryWriteByte(addr + (blockoffset * blocksize * 2) + 0x1, 0x00, NULL);
+    BiosMemWriteByte(addr + (blockoffset * blocksize * 2) + 0x1, 0x00, NULL);
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -819,41 +839,41 @@ void FASTCALL BiosBUPInit(SH2_struct * sh)
    LOG("BiosBUPInit. arg1 = %08X, arg2 = %08X, arg3 = %08X\n", sh->regs.R[4], sh->regs.R[5], sh->regs.R[6]);
 
    // Setup Function table
-   MappedMemoryWriteLongNocache(0x06000354, sh->regs.R[5]);
-   MappedMemoryWriteLongNocache(sh->regs.R[5]+0x00, 0x00000380);
-   MappedMemoryWriteLongNocache(sh->regs.R[5]+0x04, 0x00000384);
-   MappedMemoryWriteLongNocache(sh->regs.R[5]+0x08, 0x00000388);
-   MappedMemoryWriteLongNocache(sh->regs.R[5]+0x0C, 0x0000038C);
-   MappedMemoryWriteLongNocache(sh->regs.R[5]+0x10, 0x00000390);
-   MappedMemoryWriteLongNocache(sh->regs.R[5]+0x14, 0x00000394);
-   MappedMemoryWriteLongNocache(sh->regs.R[5]+0x18, 0x00000398);
-   MappedMemoryWriteLongNocache(sh->regs.R[5]+0x1C, 0x0000039C);
-   MappedMemoryWriteLongNocache(sh->regs.R[5]+0x20, 0x000003A0);
-   MappedMemoryWriteLongNocache(sh->regs.R[5]+0x24, 0x000003A4);
-   MappedMemoryWriteLongNocache(sh->regs.R[5]+0x28, 0x000003A8);
-   MappedMemoryWriteLongNocache(sh->regs.R[5]+0x2C, 0x000003AC);
+   BiosMemWriteLong(0x06000354, sh->regs.R[5]);
+   BiosMemWriteLong(sh->regs.R[5]+0x00, 0x00000380);
+   BiosMemWriteLong(sh->regs.R[5]+0x04, 0x00000384);
+   BiosMemWriteLong(sh->regs.R[5]+0x08, 0x00000388);
+   BiosMemWriteLong(sh->regs.R[5]+0x0C, 0x0000038C);
+   BiosMemWriteLong(sh->regs.R[5]+0x10, 0x00000390);
+   BiosMemWriteLong(sh->regs.R[5]+0x14, 0x00000394);
+   BiosMemWriteLong(sh->regs.R[5]+0x18, 0x00000398);
+   BiosMemWriteLong(sh->regs.R[5]+0x1C, 0x0000039C);
+   BiosMemWriteLong(sh->regs.R[5]+0x20, 0x000003A0);
+   BiosMemWriteLong(sh->regs.R[5]+0x24, 0x000003A4);
+   BiosMemWriteLong(sh->regs.R[5]+0x28, 0x000003A8);
+   BiosMemWriteLong(sh->regs.R[5]+0x2C, 0x000003AC);
 
    // Setup Device list
 
    // First Device
-   MappedMemoryWriteWord(sh->regs.R[6], 1, NULL); // ID
-   MappedMemoryWriteWord(sh->regs.R[6]+0x2, 1, NULL); // Number of partitions
+   BiosMemWriteWord(sh->regs.R[6], 1, NULL); // ID
+   BiosMemWriteWord(sh->regs.R[6]+0x2, 1, NULL); // Number of partitions
 
    // Second Device
    if ((CartridgeArea->cartid & 0xF0) == 0x20)
    {
-      MappedMemoryWriteWord(sh->regs.R[6]+0x4, 2, NULL); // ID
-      MappedMemoryWriteWord(sh->regs.R[6]+0x6, 1, NULL); // Number of partitions
+      BiosMemWriteWord(sh->regs.R[6]+0x4, 2, NULL); // ID
+      BiosMemWriteWord(sh->regs.R[6]+0x6, 1, NULL); // Number of partitions
    }
    else
    {
-      MappedMemoryWriteWord(sh->regs.R[6]+0x4, 0, NULL); // ID
-      MappedMemoryWriteWord(sh->regs.R[6]+0x6, 0, NULL); // Number of partitions
+      BiosMemWriteWord(sh->regs.R[6]+0x4, 0, NULL); // ID
+      BiosMemWriteWord(sh->regs.R[6]+0x6, 0, NULL); // Number of partitions
    }
 
    // Third Device
-   MappedMemoryWriteWord(sh->regs.R[6]+0x08, 0, NULL); // ID
-   MappedMemoryWriteWord(sh->regs.R[6]+0x0A, 0, NULL); // Number of partitions
+   BiosMemWriteWord(sh->regs.R[6]+0x08, 0, NULL); // ID
+   BiosMemWriteWord(sh->regs.R[6]+0x0A, 0, NULL); // Number of partitions
 
    // cycles need to be incremented
 
@@ -939,12 +959,12 @@ static void FASTCALL BiosBUPStatus(SH2_struct * sh)
    aftersize = (((blocksize - 6) * freeblocks) - 30) - needsize;
    if (aftersize < 0) aftersize = 0;
 
-   MappedMemoryWriteLongNocache(sh->regs.R[6], size); // Size of Backup Ram (in bytes)
-   MappedMemoryWriteLongNocache(sh->regs.R[6]+0x4, size / blocksize); // Size of Backup Ram (in blocks)
-   MappedMemoryWriteLongNocache(sh->regs.R[6]+0x8, blocksize); // Size of block
-   MappedMemoryWriteLongNocache(sh->regs.R[6]+0xC, ((blocksize - 6) * freeblocks) - 30); // Free space(in bytes)
-   MappedMemoryWriteLongNocache(sh->regs.R[6]+0x10, freeblocks); // Free space(in blocks)
-   MappedMemoryWriteLongNocache(sh->regs.R[6]+0x14, aftersize / blocksize); // writable block size
+   BiosMemWriteLong(sh->regs.R[6], size); // Size of Backup Ram (in bytes)
+   BiosMemWriteLong(sh->regs.R[6]+0x4, size / blocksize); // Size of Backup Ram (in blocks)
+   BiosMemWriteLong(sh->regs.R[6]+0x8, blocksize); // Size of block
+   BiosMemWriteLong(sh->regs.R[6]+0xC, ((blocksize - 6) * freeblocks) - 30); // Free space(in bytes)
+   BiosMemWriteLong(sh->regs.R[6]+0x10, freeblocks); // Free space(in blocks)
+   BiosMemWriteLong(sh->regs.R[6]+0x14, aftersize / blocksize); // writable block size
 
    // cycles need to be incremented
 
@@ -1032,12 +1052,12 @@ static void FASTCALL BiosBUPWrite(SH2_struct * sh)
    // Create save
    workaddr = addr + (blocktbl[0] * blocksize * 2);
 
-   MappedMemoryWriteByte(workaddr+0x1, 0x80, NULL);
+   BiosMemWriteByte(workaddr+0x1, 0x80, NULL);
 
    // Copy over filename
    for (i = workaddr+0x9; i < ((workaddr+0x9) + (11 * 2)); i+=2)
    {
-      MappedMemoryWriteByte(i, MappedMemoryReadByte(sh->regs.R[5], NULL), NULL);
+      BiosMemWriteByte(i, MappedMemoryReadByte(sh->regs.R[5], NULL), NULL);
       sh->regs.R[5]++;
    }
 
@@ -1046,12 +1066,12 @@ static void FASTCALL BiosBUPWrite(SH2_struct * sh)
    // Copy over comment
    for (i = workaddr+0x21; i < ((workaddr+0x21) + (10 * 2)); i+=2)
    {
-      MappedMemoryWriteByte(i, MappedMemoryReadByte(sh->regs.R[5], NULL), NULL);
+      BiosMemWriteByte(i, MappedMemoryReadByte(sh->regs.R[5], NULL), NULL);
       sh->regs.R[5]++;
    }
 
    // Copy over language
-   MappedMemoryWriteByte(workaddr+0x1F, MappedMemoryReadByte(sh->regs.R[5],NULL), NULL);
+   BiosMemWriteByte(workaddr+0x1F, MappedMemoryReadByte(sh->regs.R[5],NULL), NULL);
    sh->regs.R[5]++;
 
    sh->regs.R[5]++;
@@ -1059,14 +1079,14 @@ static void FASTCALL BiosBUPWrite(SH2_struct * sh)
    // Copy over date
    for (i = workaddr+0x35; i < ((workaddr+0x35) + (4 * 2)); i+=2)
    {
-      MappedMemoryWriteByte(i, MappedMemoryReadByte(sh->regs.R[5], NULL), NULL);
+      BiosMemWriteByte(i, MappedMemoryReadByte(sh->regs.R[5], NULL), NULL);
       sh->regs.R[5]++;
    }
 
    // Copy over data size
    for (i = workaddr+0x3D; i < ((workaddr+0x3D) + (4 * 2)); i+=2)
    {
-      MappedMemoryWriteByte(i, MappedMemoryReadByte(sh->regs.R[5], NULL), NULL);
+      BiosMemWriteByte(i, MappedMemoryReadByte(sh->regs.R[5], NULL), NULL);
       sh->regs.R[5]++;
    }
 
@@ -1074,8 +1094,8 @@ static void FASTCALL BiosBUPWrite(SH2_struct * sh)
    workaddr += 0x45;
    for (i = 1; i < savesize; i++)
    {
-      MappedMemoryWriteByte(workaddr, (u8)(blocktbl[i] >> 8), NULL);
-      MappedMemoryWriteByte(workaddr + 2, (u8)blocktbl[i], NULL);
+      BiosMemWriteByte(workaddr, (u8)(blocktbl[i] >> 8), NULL);
+      BiosMemWriteByte(workaddr + 2, (u8)blocktbl[i], NULL);
       LOG("write block %08X,%d,%04X", workaddr, i, blocktbl[i]);
       workaddr += 4;
       if (((workaddr-1) & ((blocksize << 1) - 1)) == 0) {
@@ -1086,7 +1106,7 @@ static void FASTCALL BiosBUPWrite(SH2_struct * sh)
    }
 
    // Write 2 blank bytes so we now how large the table size is next time
-   MappedMemoryWriteByte(workaddr, 0, NULL);
+   BiosMemWriteByte(workaddr, 0, NULL);
    workaddr+=2;
    if (((workaddr - 1) & ((blocksize << 1) - 1)) == 0) {
      blockswritten++;
@@ -1094,7 +1114,7 @@ static void FASTCALL BiosBUPWrite(SH2_struct * sh)
      LOG("BiosBUPWrite %d, block move %08X, %d/%d", __LINE__, workaddr, blockswritten, savesize);
    }
 
-   MappedMemoryWriteByte(workaddr, 0, NULL);
+   BiosMemWriteByte(workaddr, 0, NULL);
    workaddr+=2;
    if (((workaddr - 1) & ((blocksize << 1) - 1)) == 0) {
      blockswritten++;
@@ -1134,7 +1154,7 @@ static void FASTCALL BiosBUPWrite(SH2_struct * sh)
    while (datasize > 0)
    {
       const u8 val = MappedMemoryReadByte(sh->regs.R[6], NULL);
-      MappedMemoryWriteByte(workaddr, val, NULL);
+      BiosMemWriteByte(workaddr, val, NULL);
       //fputc(val,fp);
       
       //LOG("write block=%d, baddr = %08X, %08X, %02X", blockswritten, blocktbl[blockswritten], workaddr, MappedMemoryReadByte(sh->regs.R[6]));
@@ -1279,30 +1299,30 @@ static void FASTCALL BiosBUPDirectory(SH2_struct * sh)
       // Copy over filename
       for (i4 = block+0x9; i4 < ((block+0x9) + (11 * 2)); i4+=2)
       {
-         MappedMemoryWriteByte(sh->regs.R[7], MappedMemoryReadByte(i4, NULL), NULL);
+         BiosMemWriteByte(sh->regs.R[7], MappedMemoryReadByte(i4, NULL), NULL);
          sh->regs.R[7]++;
       }
-      MappedMemoryWriteByte(sh->regs.R[7], 0, NULL);
+      BiosMemWriteByte(sh->regs.R[7], 0, NULL);
       sh->regs.R[7]++;
 
       // Copy over comment
       for (i4 = block+0x21; i4 < ((block+0x21) + (10 * 2)); i4+=2)
       {
-         MappedMemoryWriteByte(sh->regs.R[7], MappedMemoryReadByte(i4, NULL), NULL);
+         BiosMemWriteByte(sh->regs.R[7], MappedMemoryReadByte(i4, NULL), NULL);
          sh->regs.R[7]++;
       }
 
       // Copy over language
-      MappedMemoryWriteByte(sh->regs.R[7], MappedMemoryReadByte(block+0x1F, NULL), NULL);
+      BiosMemWriteByte(sh->regs.R[7], MappedMemoryReadByte(block+0x1F, NULL), NULL);
       sh->regs.R[7]++;
 
-      MappedMemoryWriteByte(sh->regs.R[7], 0, NULL);
+      BiosMemWriteByte(sh->regs.R[7], 0, NULL);
       sh->regs.R[7]++;
 
       // Copy over date
       for (i4 = block+0x35; i4 < ((block+0x35) + (4 * 2)); i4+=2)
       {
-         MappedMemoryWriteByte(sh->regs.R[7], MappedMemoryReadByte(i4, NULL), NULL);
+         BiosMemWriteByte(sh->regs.R[7], MappedMemoryReadByte(i4, NULL), NULL);
          sh->regs.R[7]++;
       }
 
@@ -1312,13 +1332,13 @@ static void FASTCALL BiosBUPDirectory(SH2_struct * sh)
          u8 data;
          datasize <<= 8;
          data = MappedMemoryReadByte(i4, NULL);
-         MappedMemoryWriteByte(sh->regs.R[7], data, NULL);
+         BiosMemWriteByte(sh->regs.R[7], data, NULL);
          datasize |= data;
          sh->regs.R[7]++;
       }
 
       // Calculate block size from the data size, and then copy it over
-      MappedMemoryWriteWord(sh->regs.R[7], (u16)(((datasize + 0x1D) / (blocksize - 6)) + 1), NULL);
+      BiosMemWriteWord(sh->regs.R[7], (u16)(((datasize + 0x1D) / (blocksize - 6)) + 1), NULL);
       sh->regs.R[7] += 4;
    }
 
@@ -1430,10 +1450,10 @@ static void ConvertMonthAndDay(u32 data, u32 monthaddr, u32 dayaddr, int type)
    if (data < monthtbl[0])
    {
       // Month
-      MappedMemoryWriteByte(monthaddr, 1, NULL);
+      BiosMemWriteByte(monthaddr, 1, NULL);
 
       // Day
-      MappedMemoryWriteByte(dayaddr, (u8)(data + 1), NULL);
+      BiosMemWriteByte(dayaddr, (u8)(data + 1), NULL);
       return;
    }
 
@@ -1446,21 +1466,21 @@ static void ConvertMonthAndDay(u32 data, u32 monthaddr, u32 dayaddr, int type)
    if (type == 1)
    {
       // Month
-      MappedMemoryWriteByte(monthaddr, (u8)(i + 1), NULL);
+      BiosMemWriteByte(monthaddr, (u8)(i + 1), NULL);
 
       // Day
       if ((i + 1) == 2)
-         MappedMemoryWriteByte(dayaddr, (u8)(data - monthtbl[(i - 1)] + 1),NULL);
+         BiosMemWriteByte(dayaddr, (u8)(data - monthtbl[(i - 1)] + 1),NULL);
       else
-         MappedMemoryWriteByte(dayaddr, (u8)(data - monthtbl[(i - 1)]),NULL);
+         BiosMemWriteByte(dayaddr, (u8)(data - monthtbl[(i - 1)]),NULL);
    }
    else
    {
       // Month
-      MappedMemoryWriteByte(monthaddr, (u8)(i + 1),NULL);
+      BiosMemWriteByte(monthaddr, (u8)(i + 1),NULL);
       
       // Day
-      MappedMemoryWriteByte(dayaddr, (u8)(data - monthtbl[(i - 1)] + 1),NULL);
+      BiosMemWriteByte(dayaddr, (u8)(data - monthtbl[(i - 1)] + 1),NULL);
    }
 }
 
@@ -1527,18 +1547,18 @@ static void FASTCALL BiosBUPGetDate(SH2_struct * sh)
    date = sh->regs.R[4];
 
    // Time
-   MappedMemoryWriteByte(sh->regs.R[5]+3, (u8)((date % 0x5A0) / 0x3C),NULL);
+   BiosMemWriteByte(sh->regs.R[5]+3, (u8)((date % 0x5A0) / 0x3C),NULL);
 
    // Minute
-   MappedMemoryWriteByte(sh->regs.R[5]+4, (u8)(date % 0x3C),NULL);
+   BiosMemWriteByte(sh->regs.R[5]+4, (u8)(date % 0x3C),NULL);
 
    div = date / 0x5A0;
 
    // Week
    if (div > 0xAB71)
-      MappedMemoryWriteByte(sh->regs.R[5]+5, (u8)((div + 1) % 7),NULL);
+      BiosMemWriteByte(sh->regs.R[5]+5, (u8)((div + 1) % 7),NULL);
    else
-      MappedMemoryWriteByte(sh->regs.R[5]+5, (u8)((div + 2) % 7),NULL);
+      BiosMemWriteByte(sh->regs.R[5]+5, (u8)((div + 2) % 7),NULL);
 
    yearremainder = div % 0x5B5;
 
@@ -1554,7 +1574,7 @@ static void FASTCALL BiosBUPGetDate(SH2_struct * sh)
    }
 
    // Year
-   MappedMemoryWriteByte(sh->regs.R[5], (u8)(((div / 0x5B5) * 4) + yearoffset),NULL);
+   BiosMemWriteByte(sh->regs.R[5], (u8)(((div / 0x5B5) * 4) + yearoffset),NULL);
    
    sh->regs.PC = sh->regs.PR;
    SH2SetRegisters(sh, &sh->regs);
@@ -1619,34 +1639,34 @@ static void FASTCALL BiosHandleScuInterrupt(SH2_struct * sh, int vector)
 
    // Save R0-R7, PR, GBR, and old Interrupt mask to stack
    sh->regs.R[15] -= 4;
-   MappedMemoryWriteLongNocache(sh->regs.R[15], sh->regs.R[0]);
+   BiosMemWriteLong(sh->regs.R[15], sh->regs.R[0]);
    sh->regs.R[15] -= 4;
-   MappedMemoryWriteLongNocache(sh->regs.R[15], sh->regs.R[1]);
+   BiosMemWriteLong(sh->regs.R[15], sh->regs.R[1]);
    sh->regs.R[15] -= 4;
-   MappedMemoryWriteLongNocache(sh->regs.R[15], sh->regs.R[2]);
+   BiosMemWriteLong(sh->regs.R[15], sh->regs.R[2]);
    sh->regs.R[15] -= 4;
-   MappedMemoryWriteLongNocache(sh->regs.R[15], sh->regs.R[3]);
+   BiosMemWriteLong(sh->regs.R[15], sh->regs.R[3]);
    sh->regs.R[15] -= 4;
-   MappedMemoryWriteLongNocache(sh->regs.R[15], MappedMemoryReadLongNocache(0x06000348));
+   BiosMemWriteLong(sh->regs.R[15], MappedMemoryReadLongNocache(0x06000348));
    sh->regs.R[15] -= 4;
-   MappedMemoryWriteLongNocache(sh->regs.R[15], sh->regs.R[4]);
+   BiosMemWriteLong(sh->regs.R[15], sh->regs.R[4]);
    sh->regs.R[15] -= 4;
-   MappedMemoryWriteLongNocache(sh->regs.R[15], sh->regs.R[5]);
+   BiosMemWriteLong(sh->regs.R[15], sh->regs.R[5]);
    sh->regs.R[15] -= 4;
-   MappedMemoryWriteLongNocache(sh->regs.R[15], sh->regs.R[6]);
+   BiosMemWriteLong(sh->regs.R[15], sh->regs.R[6]);
    sh->regs.R[15] -= 4;
-   MappedMemoryWriteLongNocache(sh->regs.R[15], sh->regs.R[7]);
+   BiosMemWriteLong(sh->regs.R[15], sh->regs.R[7]);
    sh->regs.R[15] -= 4;
-   MappedMemoryWriteLongNocache(sh->regs.R[15], sh->regs.PR);
+   BiosMemWriteLong(sh->regs.R[15], sh->regs.PR);
    sh->regs.R[15] -= 4;
-   MappedMemoryWriteLongNocache(sh->regs.R[15], sh->regs.GBR);
+   BiosMemWriteLong(sh->regs.R[15], sh->regs.GBR);
 
    // Set SR according to vector
    sh->regs.SR.all = (u32)sh2masklist[vector - 0x40];
 
    // Write new Interrupt mask value   
-   MappedMemoryWriteLongNocache(0x06000348, MappedMemoryReadLongNocache(0x06000348) | scumasklist[vector - 0x40]);
-   MappedMemoryWriteLongNocache(0x25FE00A0, MappedMemoryReadLongNocache(0x06000348) | scumasklist[vector - 0x40]);
+   BiosMemWriteLong(0x06000348, MappedMemoryReadLongNocache(0x06000348) | scumasklist[vector - 0x40]);
+   BiosMemWriteLong(0x25FE00A0, MappedMemoryReadLongNocache(0x06000348) | scumasklist[vector - 0x40]);
 
    // Set PR to our Interrupt Return handler
    sh->regs.PR = 0x00000480;
@@ -1686,8 +1706,8 @@ static void FASTCALL BiosHandleScuInterruptReturn(SH2_struct * sh)
    // Return SR back to normal
    sh->regs.SR.all = 0xF0;
    oldmask = MappedMemoryReadLongNocache(sh->regs.R[15]);
-   MappedMemoryWriteLongNocache(0x06000348, oldmask);
-   MappedMemoryWriteLongNocache(0x25FE00A0, oldmask);
+   BiosMemWriteLong(0x06000348, oldmask);
+   BiosMemWriteLong(0x25FE00A0, oldmask);
    sh->regs.R[15] += 4;
    sh->regs.R[3] = MappedMemoryReadLongNocache(sh->regs.R[15]);
    sh->regs.R[15] += 4;
@@ -2329,13 +2349,13 @@ int BiosBUPImport( u32 device, saveinfo_struct * saveinfo, const char * buf, int
    // Create save
    workaddr = addr + (blocktbl[0] * blocksize * 2);
 
-   MappedMemoryWriteByte(workaddr+0x1, 0x80,NULL);
+   BiosMemWriteByte(workaddr+0x1, 0x80,NULL);
 
    // Copy over filename
    rindex = 0;
    for (i = workaddr+0x9; i < ((workaddr+0x9) + (11 * 2)); i+=2)
    {
-      MappedMemoryWriteByte(i, saveinfo->filename[rindex], NULL);
+      BiosMemWriteByte(i, saveinfo->filename[rindex], NULL);
       rindex++;
    }
 
@@ -2343,34 +2363,34 @@ int BiosBUPImport( u32 device, saveinfo_struct * saveinfo, const char * buf, int
    rindex = 0;
    for (i = workaddr+0x21; i < ((workaddr+0x21) + (10 * 2)); i+=2)
    {
-      MappedMemoryWriteByte(i, saveinfo->comment[rindex], NULL);
+      BiosMemWriteByte(i, saveinfo->comment[rindex], NULL);
       rindex++;
    }
 
    // Copy over language
-   MappedMemoryWriteByte(workaddr+0x1F, saveinfo->language, NULL);
+   BiosMemWriteByte(workaddr+0x1F, saveinfo->language, NULL);
   
   // Copy over date
-  MappedMemoryWriteByte(workaddr+0x35, (saveinfo->date>>24)&0xFF, NULL);
-  MappedMemoryWriteByte(workaddr+0x37, (saveinfo->date>>16)&0xFF, NULL);
-  MappedMemoryWriteByte(workaddr+0x39, (saveinfo->date>>8)&0xFF, NULL);
-  MappedMemoryWriteByte(workaddr+0x3B, saveinfo->date&0xFF, NULL);
+  BiosMemWriteByte(workaddr+0x35, (saveinfo->date>>24)&0xFF, NULL);
+  BiosMemWriteByte(workaddr+0x37, (saveinfo->date>>16)&0xFF, NULL);
+  BiosMemWriteByte(workaddr+0x39, (saveinfo->date>>8)&0xFF, NULL);
+  BiosMemWriteByte(workaddr+0x3B, saveinfo->date&0xFF, NULL);
 
 
   // Copy over data size 
-  MappedMemoryWriteByte(workaddr+0x3D, (saveinfo->datasize>>24)&0xFF, NULL);
-  MappedMemoryWriteByte(workaddr+0x3F, (saveinfo->datasize>>16)&0xFF, NULL);
-  MappedMemoryWriteByte(workaddr+0x41, (saveinfo->datasize>>8)&0xFF, NULL);
-  MappedMemoryWriteByte(workaddr+0x43, saveinfo->datasize&0xFF, NULL);
+  BiosMemWriteByte(workaddr+0x3D, (saveinfo->datasize>>24)&0xFF, NULL);
+  BiosMemWriteByte(workaddr+0x3F, (saveinfo->datasize>>16)&0xFF, NULL);
+  BiosMemWriteByte(workaddr+0x41, (saveinfo->datasize>>8)&0xFF, NULL);
+  BiosMemWriteByte(workaddr+0x43, saveinfo->datasize&0xFF, NULL);
 
    // write the block table
    workaddr += 0x45;
 
    for (i = 1; i < savesize; i++)
    {
-      MappedMemoryWriteByte(workaddr, (u8)(blocktbl[i] >> 8), NULL);
+      BiosMemWriteByte(workaddr, (u8)(blocktbl[i] >> 8), NULL);
       workaddr+=2;
-      MappedMemoryWriteByte(workaddr, (u8)blocktbl[i], NULL);
+      BiosMemWriteByte(workaddr, (u8)blocktbl[i], NULL);
       workaddr+=2;
 
       if (((workaddr-1) & ((blocksize << 1) - 1)) == 0)
@@ -2382,7 +2402,7 @@ int BiosBUPImport( u32 device, saveinfo_struct * saveinfo, const char * buf, int
    }
 
    // Write 2 blank bytes so we now how large the table size is next time
-   MappedMemoryWriteByte(workaddr, 0, NULL);
+   BiosMemWriteByte(workaddr, 0, NULL);
    workaddr+=2;
    if (((workaddr - 1) & ((blocksize << 1) - 1)) == 0)
    {
@@ -2391,7 +2411,7 @@ int BiosBUPImport( u32 device, saveinfo_struct * saveinfo, const char * buf, int
      workaddr = addr + (blocktbl[blockswritten] * blocksize * 2) + 9;
    }
 
-   MappedMemoryWriteByte(workaddr, 0, NULL);
+   BiosMemWriteByte(workaddr, 0, NULL);
    workaddr+=2;
    if (((workaddr - 1) & ((blocksize << 1) - 1)) == 0)
    {
@@ -2407,7 +2427,7 @@ int BiosBUPImport( u32 device, saveinfo_struct * saveinfo, const char * buf, int
    rindex=0;
    while (datasize > 0)
    {
-      MappedMemoryWriteByte(workaddr, buf[rindex], NULL);
+      BiosMemWriteByte(workaddr, buf[rindex], NULL);
       //fputc(MappedMemoryReadByte(sh->regs.R[6]),fp);
       
       //LOG("write block=%d, baddr = %08X, %08X, %02X", blockswritten, blocktbl[blockswritten], workaddr, MappedMemoryReadByte(sh->regs.R[6]));
@@ -2497,7 +2517,7 @@ static void FASTCALL BiosBUPRead(SH2_struct * sh)
    while (datasize > 0)
    {
      const u8 val = MappedMemoryReadByte(tableaddr, NULL);
-      MappedMemoryWriteByte(sh->regs.R[6], val, NULL);
+      BiosMemWriteByte(sh->regs.R[6], val, NULL);
       //fputc(val,fp);
       datasize--;
       sh->regs.R[6]++;

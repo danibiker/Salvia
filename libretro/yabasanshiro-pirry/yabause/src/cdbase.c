@@ -1752,6 +1752,14 @@ static void ISOCDReadThreadStop(void)
    }
    iso_ar_started = 0;
    memset(iso_ch, 0, sizeof(iso_ch));
+   /* [yabause] the thread has stopped: its locks and queue go too (ISOCDReadThreadStart makes them again).
+      Salvia loads the core again for every game, and they were left behind each time. */
+   YabThreadFreeMutex(iso_file_mtx);
+   iso_file_mtx = NULL;
+   YabThreadFreeMutex(iso_state_mtx);
+   iso_state_mtx = NULL;
+   YabThreadFreeQueue(iso_ar_queue);
+   iso_ar_queue = NULL;
 }
 
 #define ISO_LOCK(m)   do { if (iso_ar_running) YabThreadLock(m); } while (0)

@@ -161,10 +161,10 @@ void retro_set_environment(retro_environment_t cb)
 #if defined(DYNAREC_DEVMIYAX) || defined(SH2_PICODRC)
       { "yabasanshiro_sh2coretype", "SH2 Core (restart); dynarec|interpreter" },
       { "yabasanshiro_sh2_idleskip", "SH2 idle loop skip (dynarec); enabled|disabled" },
-#if defined(YAB_YGL_RENDER)
+#endif
+#if defined(YAB_YGL_RENDER)   /* [yabause] ygl_master renderer, with any SH2 core (Windows uses the interpreter) */
       { "yabasanshiro_vdp1_gpu", "VDP1 textures decoded on the GPU; enabled|disabled" },
       { "yabasanshiro_vdp2_gpu", "VDP2 layers decoded on the GPU; enabled|disabled" },
-#endif
 #endif
 #ifdef ALLOW_POLYGON_MODE
       { "yabasanshiro_polygon_mode", "Polygon Mode; perspective_correction|gpu_tesselation|cpu_tesselation" },
@@ -1905,6 +1905,7 @@ void retro_unload_game(void)
    YabauseDeInit();
 #if defined(YAB_YGL_RENDER)
    YglSubRelease();
+   YglSubDetach();   /* [yabause] everything the renderer made on the device (glsub_d3d9.cpp) */
 #endif
    renderer_running = false;
    yab_state_size = 0;   /* [yabause] */

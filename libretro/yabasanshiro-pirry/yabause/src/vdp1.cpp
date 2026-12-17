@@ -338,6 +338,12 @@ extern "C" u32 Vdp1FrameBufferCpuRead(u32 type, u32 addr) {
    return T1ReadWord(Vdp1FrameBuffer[Vdp1External.current_frame], addr);
 }
 
+/* [yabause] a word of the CPU copy of the draw buffer (other 0) or of the displayed one (other 1): the VDP1
+   shadow (vidsoft.c) starts from these copies */
+extern "C" u16 Vdp1FrameBufferCpuWord(int other, u32 addr) {
+   return T1ReadWord(Vdp1FrameBuffer[Vdp1External.current_frame ^ (other ? 1 : 0)], addr & 0x3FFFE);
+}
+
 
 //////////////////////////////////////////////////////////////////////////////
 
@@ -398,6 +404,17 @@ extern "C" int Vdp1Init(void) {
    if ((Vdp1Ram = T1MemoryInit(0x80000)) == NULL)
       return -1;
 
+   /* [yabause] Power-on contents of VDP1 RAM, as Mednafen has them (vdp1.cpp, Reset when powering up): 0x8000 every 16
+      words, else 0xAAAA and 0x5555. They are not zero: polygons and lines take their transparency from a dot fetch at the
+      end of this RAM (Vdp1PolyFetchTransparent, ygl_master/vidogl.c), and The Need for Speed draws the needles of its
+      dashboard that way. T1MemoryInit cleared it, and the needles were never drawn. */
+   {
+      u32 i;
+      for (i = 0; i < 0x40000; i++)
+         T1WriteWord(Vdp1Ram, i << 1, ((i & 0xF) == 0) ? 0x8000 : ((i & 1) ? 0x5555 : 0xAAAA));
+   }
+   Vdp1RamSnapAllNew();   /* [yabause] the snapshot of the previous session (core loaded again) is stale */
+
    /* The render pointer initially points at the real RAM; a snapshot buffer is allocated too. */
    Vdp1RamRender = Vdp1Ram;
    if (Vdp1RamSnap == NULL) Vdp1RamSnap = T1MemoryInit(0x80000);
@@ -422,6 +439,7 @@ extern "C" int Vdp1Init(void) {
 //////////////////////////////////////////////////////////////////////////////
 
 extern "C" void Vdp1DeInit(void) {
+   VIDSoftShadowDeInit();   /* [yabause] the lists and buffers of the VDP1 shadow (vidsoft.c) */
    if (Vdp1Regs)
       free(Vdp1Regs);
    Vdp1Regs = NULL;

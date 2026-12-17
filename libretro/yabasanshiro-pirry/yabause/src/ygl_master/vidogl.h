@@ -39,6 +39,8 @@ int YglSubAttach(void *device);
 void *YglSubOutputTexture(unsigned *width, unsigned *height, int *changed);
 /* YglSubRelease: gives the device back to the frontend (end of retro_run) */
 void YglSubRelease(void);
+/* YglSubDetach: the end of a game, releases all it made on the device (retro_unload_game) */
+void YglSubDetach(void);
 #endif
 
 #endif

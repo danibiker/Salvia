@@ -270,6 +270,12 @@ extern int GlWidth;
 extern int vdp1cor;
 extern int vdp1cog;
 extern int vdp1cob;
+extern int yglm_v1shadow_ok;   /* [yabause] yglshaderes.c: the VDP1 shadow program compiled */
+void YglV1CpuWriteFlush(void);   /* [yabause] vidogl.c */
+int YglV1EraseWindow(u16 color, u16 alpha);   /* [yabause] vidogl.c */
+void YglV1CpuWriteReset(void);   /* [yabause] vidogl.c */
+void YglBlitResetPrograms(void);   /* [yabause] yglshaderes.c */
+extern u16 Vdp1EraseEWLR, Vdp1EraseEWRR, Vdp1EraseEWDR;   /* [yabause] vdp2.cpp: erase window and colour of the field */
 
 
 #define STD_Q2 (1.0f)
@@ -501,10 +507,11 @@ int YglCalcTextureQ(
 
 //////////////////////////////////////////////////////////////////////////////
 
+/* [yabause] The atlas is the mapped pixel buffer of YglGLInit, which YglInit calls right after: the 8 MB
+   (2048x1024) block this took for it was overwritten by the mapping and lost at every game. */
 void YglTMInit(unsigned int w, unsigned int h) {
    YglTM = (YglTextureManager *) malloc(sizeof(YglTextureManager));
-   YglTM->texture = (unsigned int *) malloc(sizeof(unsigned int) * w * h);
-   memset(YglTM->texture,0,sizeof(unsigned int) * w * h);
+   YglTM->texture = NULL;
    YglTM->width = w;
    YglTM->height = h;
 
@@ -517,13 +524,13 @@ void YglTMInit(unsigned int w, unsigned int h) {
 static unsigned int yglm_tm_allocs = 0, yglm_tm_uploaded = 0;
 
 void YglTMDeInit(void) {
-   //free(YglTM->texture);
-    if( YglTM->texture != NULL ) {
-        glUnmapBuffer (GL_PIXEL_UNPACK_BUFFER);
-        YglTM->texture = NULL;
-    }
-
+   if (YglTM == NULL)
+      return;
+   /* [yabause] the mapping belongs to the pixel buffer: unmap it bound (the buffer bound then was
+      another one, or none) */
+   YglTMUnmap();
    free(YglTM);
+   YglTM = NULL;
 }
 
 //////////////////////////////////////////////////////////////////////////////
@@ -588,6 +595,16 @@ u32 Vdp1FrameBufferCpuRead(u32 type, u32 addr);   /* [yabause] vdp1.cpp */
 static unsigned int v1rb_t0;   /* [yabause] start of the frame buffer read back (YP_T_V1RB) */
 #endif
 void VIDOGLVdp1ReadFrameBuffer(u32 type, u32 addr, void * out) {
+  /* [yabause] a word VDP1 cannot have drawn comes from the CPU copy without turning the shadow on (see
+     VIDSoftShadowOutside, vidsoft.c: Castlevania SOTN item graphics, stalls and invisible items) */
+  if (VIDSoftShadowOutside(addr))
+  {
+    if (type == 1)
+      *(u16 *)out = (u16)Vdp1FrameBufferCpuRead(1, addr);
+    else if (type == 2)
+      *(u32 *)out = Vdp1FrameBufferCpuRead(2, addr);
+    return;
+  }
   /* [yabause] reads come from the VDP1 shadow frame buffer (exact words, see VIDSoftShadowEnable) */
   if (!g_v1shadow) VIDSoftShadowEnable();   /* drawn in software up to this read (vidsoft.c): no GPU read back */
   if (g_v1shadow) { VIDSoftShadowRead(type, addr, out); return; }
@@ -889,6 +906,10 @@ int YglInit(int width, int height, unsigned int depth) {
 
    YGLLOG("YglInit(%d,%d,%d);",width,height,depth );
 
+   /* [yabause] the GL objects of the previous context (a game launched again) are gone: forget their names */
+   YglV1CpuWriteReset();
+   YglBlitResetPrograms();
+
    YglTMInit(width, height);
 
    if ((_Ygl = (Ygl *) malloc(sizeof(Ygl))) == NULL)
@@ -944,6 +965,7 @@ int YglInit(int width, int height, unsigned int depth) {
    _Ygl->drawframe = 0;
    _Ygl->readframe = 1;
 
+   glDeleteTextures(2,_Ygl->vdp1FrameBuff);   /* [yabause] YglGLInit has just made two: they were left behind */
    glGenTextures(2,_Ygl->vdp1FrameBuff);
    glBindTexture(GL_TEXTURE_2D,_Ygl->vdp1FrameBuff[0]);
    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, GlWidth, GlHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE,NULL);
@@ -1010,6 +1032,7 @@ void YglDeInit(void) {
    unsigned int i,j;
 
    YglTMDeInit();
+   YglV1CpuWriteReset();   /* [yabause] CPU write buffers of the VDP1 frame buffer (vidogl.c) */
 
    if (_Ygl)
    {
@@ -1034,6 +1057,7 @@ void YglDeInit(void) {
       }
 
       free(_Ygl);
+      _Ygl = NULL;
    }
 
 }
@@ -1431,6 +1455,201 @@ static void YglV1ParamWrite(float * v)
       memset(v, 0, sizeof(float) * 24);
 }
 
+/* [yabause] The VDP1 draws a distorted sprite by stepping its edges A-D and B-C together and filling
+   the lines between them (Mednafen vdp1_sprite.cpp): the texture follows the bilinear mapping of the
+   four corners. The q coordinates (YglCalcTextureQ) draw the perspective mapping instead; both are close
+   while the quad is near a parallelogram, but when one edge is much shorter than the opposite one the
+   perspective mapping gives most of the quad to the first texels, stretched into stripes (Duke Nukem 3D:
+   the top of a wall at a grazing angle, an edge of 1 pixel against 29, q ratio 18). Such quads are split
+   into affine cells whose corners move from the perspective position (q ratio up to YGLM_BIL_R0) to the
+   bilinear one (YGLM_BIL_R1 and beyond), so the picture changes continuously when the camera moves.
+   Large quads with two equal corners (triangles) take the bilinear mapping too: their q are all 1 and
+   the two triangles split them at an arbitrary diagonal. Sizes: YGLM_BIL_EMIN, YGLM_BIL_CELL. */
+#define YGLM_BIL_R0 4.0f
+#define YGLM_BIL_R1 8.0f
+#define YGLM_BIL_N  4      /* most cells a side */
+#define YGLM_BIL_EMIN 8.0f /* least |A - B + C - D| in pixels */
+#define YGLM_BIL_CELL 12.0f /* least cell side in pixels */
+
+/* homography of the unit square onto the quad A (0,0), B (1,0), C (1,1), D (0,1) (Heckbert): the
+   perspective mapping the q coordinates draw. 0 if the quad is not convex */
+static int YglQuadHomography(const float *v, float *hm)
+{
+   const float sx = v[0] - v[2] + v[4] - v[6], sy = v[1] - v[3] + v[5] - v[7];
+   float dx1, dx2, dy1, dy2, den, g, h;
+   if (IS_ZERO(sx) && IS_ZERO(sy))
+   {
+      g = h = 0.0f;
+   }
+   else
+   {
+      dx1 = v[2] - v[4]; dx2 = v[6] - v[4];
+      dy1 = v[3] - v[5]; dy2 = v[7] - v[5];
+      den = dx1 * dy2 - dx2 * dy1;
+      if (IS_ZERO(den))
+         return 0;
+      g = (sx * dy2 - dx2 * sy) / den;
+      h = (dx1 * sy - sx * dy1) / den;
+   }
+   if (1.0f + g <= 0.001f || 1.0f + h <= 0.001f || 1.0f + g + h <= 0.001f)
+      return 0;
+   hm[0] = v[2] - v[0] + g * v[2]; hm[1] = v[6] - v[0] + h * v[6]; hm[2] = v[0];
+   hm[3] = v[3] - v[1] + g * v[3]; hm[4] = v[7] - v[1] + h * v[7]; hm[5] = v[1];
+   hm[6] = g; hm[7] = h;
+   return 1;
+}
+
+static float YglLen(float x1, float y1, float x2, float y2)
+{
+   return (float)sqrt((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1));
+}
+
+/* Splits the quad just written (the last 6 vertices of the program, q not applied yet) when its
+   mapping must be bilinear. 0: written as cells with q = 1; -1: nothing done, apply q as before */
+static int YglQuadBilinear(YglProgram *program, const float *v, const float *q)
+{
+   const int base = program->currentQuad - 12;
+   texturecoordinate_struct tc[4], *tp;
+   float col[4][4], a2[4], hm[8], w, mn, mx, ex, ey, *pos, *va, *vb;
+   float lu, lv;
+   int Nu, Nv, need, i, j, k, c, tri, has_a2;
+   static const int corner[4] = { 0, 1, 2, 5 };    /* vertices A, B, C, D of the two triangles */
+   static const int cellv[6] = { 0, 1, 2, 0, 2, 3 };
+
+   if (base < 0)
+      return -1;
+   tri = 0;
+   for (i = 0; i < 4; i++)
+   {
+      j = (i + 1) & 3;
+      if (v[i * 2] == v[j * 2] && v[i * 2 + 1] == v[j * 2 + 1])
+         tri = 1;
+   }
+   if (tri)
+      w = 1.0f;
+   else
+   {
+      mn = mx = q[0];
+      for (i = 1; i < 4; i++)
+      {
+         if (q[i] < mn) mn = q[i];
+         if (q[i] > mx) mx = q[i];
+      }
+      if (mn <= 0.0f)
+         w = 1.0f;
+      else if (mx <= YGLM_BIL_R0 * mn)
+         return -1;
+      else if (mx >= YGLM_BIL_R1 * mn)
+         w = 1.0f;
+      else
+         w = (mx / mn - YGLM_BIL_R0) / (YGLM_BIL_R1 - YGLM_BIL_R0);
+   }
+   if (w < 1.0f && !YglQuadHomography(v, hm))
+      w = 1.0f;
+
+   /* cells: the bilinear mapping differs from an affine one by |A - B + C - D| / 4 at the centre at
+      most, so quads under YGLM_BIL_EMIN keep the two triangles. Cells of at least YGLM_BIL_CELL pixels a
+      side: the Xbox 360 GPU shades pixels in groups (2x2 quads, vectors of 64) and small triangles waste
+      most of the work (cells of 2-3 pixels made Fighters Megamix drop below 60 fps). The two directions
+      are split apart, so a wedge (Duke Nukem 3D, 47 x 29 pixels) still gets 3 x 2 cells */
+   ex = v[0] - v[2] + v[4] - v[6];
+   ey = v[1] - v[3] + v[5] - v[7];
+   if (ex * ex + ey * ey < YGLM_BIL_EMIN * YGLM_BIL_EMIN)
+      return -1;
+   lu = YglLen(v[0], v[1], v[2], v[3]);
+   lv = YglLen(v[6], v[7], v[4], v[5]);
+   if (lv > lu) lu = lv;
+   Nu = (int)(lu / YGLM_BIL_CELL);
+   lu = YglLen(v[0], v[1], v[6], v[7]);
+   lv = YglLen(v[2], v[3], v[4], v[5]);
+   if (lv > lu) lu = lv;
+   Nv = (int)(lu / YGLM_BIL_CELL);
+   if (Nu > YGLM_BIL_N) Nu = YGLM_BIL_N;
+   if (Nv > YGLM_BIL_N) Nv = YGLM_BIL_N;
+   if (Nu < 1) Nu = 1;
+   if (Nv < 1) Nv = 1;
+   if (Nu * Nv < 2)
+      return -1;
+   need = 12 * Nu * Nv;
+
+   /* the corners as written: texture coordinates (flips included), gouraud colours, GPU decode */
+   tp = (texturecoordinate_struct *)(program->textcoords + base * 2);
+   va = program->vertexAttribute + base * 2;
+   for (i = 0; i < 4; i++)
+   {
+      tc[i] = tp[corner[i]];
+      for (c = 0; c < 4; c++)
+         col[i][c] = va[corner[i] * 4 + c];
+   }
+   has_a2 = (program->vertexAttribute2 != NULL);
+   for (c = 0; c < 4; c++)
+      a2[c] = has_a2 ? program->vertexAttribute2[base * 2 + c] : 0.0f;
+
+   if (base + need > program->maxQuad)
+   {
+      while (base + need > program->maxQuad)
+         program->maxQuad += 12 * 128;
+      program->quads = (float *)realloc(program->quads, program->maxQuad * sizeof(float));
+      program->textcoords = (float *)realloc(program->textcoords, program->maxQuad * sizeof(float) * 2);
+      program->vertexAttribute = (float *)realloc(program->vertexAttribute, program->maxQuad * sizeof(float) * 2);
+      program->vertexAttribute2 = (float *)realloc(program->vertexAttribute2, program->maxQuad * sizeof(float) * 2);
+      YglCacheReset();
+      if (program->quads == NULL || program->textcoords == NULL || program->vertexAttribute == NULL)
+      {
+         yglm_bad("bilinear split", base, program->maxQuad);
+         program->currentQuad = 0;
+         return 0;
+      }
+   }
+
+   pos = program->quads + base;
+   tp = (texturecoordinate_struct *)(program->textcoords + base * 2);
+   va = program->vertexAttribute + base * 2;
+   vb = (has_a2 && program->vertexAttribute2 != NULL) ? program->vertexAttribute2 + base * 2 : NULL;
+   for (j = 0; j < Nv; j++)
+   {
+      for (i = 0; i < Nu; i++)
+      {
+         for (k = 0; k < 6; k++)
+         {
+            const int cv = cellv[k];
+            const float u = (float)(i + ((cv == 1 || cv == 2) ? 1 : 0)) / (float)Nu;
+            const float t = (float)(j + ((cv == 2 || cv == 3) ? 1 : 0)) / (float)Nv;
+            const float w0 = (1.0f - u) * (1.0f - t), w1 = u * (1.0f - t), w2 = u * t, w3 = (1.0f - u) * t;
+            float x = w0 * v[0] + w1 * v[2] + w2 * v[4] + w3 * v[6];
+            float y = w0 * v[1] + w1 * v[3] + w2 * v[5] + w3 * v[7];
+            if (w < 1.0f)
+            {
+               const float d = hm[6] * u + hm[7] * t + 1.0f;
+               const float px = (hm[0] * u + hm[1] * t + hm[2]) / d;
+               const float py = (hm[3] * u + hm[4] * t + hm[5]) / d;
+               x = px + w * (x - px);
+               y = py + w * (y - py);
+            }
+            pos[0] = x;
+            pos[1] = y;
+            pos += 2;
+            tp->s = w0 * tc[0].s + w1 * tc[1].s + w2 * tc[2].s + w3 * tc[3].s;
+            tp->t = w0 * tc[0].t + w1 * tc[1].t + w2 * tc[2].t + w3 * tc[3].t;
+            tp->r = tc[0].r;
+            tp->q = 1.0f;
+            tp++;
+            for (c = 0; c < 4; c++)
+               va[c] = w0 * col[0][c] + w1 * col[1][c] + w2 * col[2][c] + w3 * col[3][c];
+            va += 4;
+            if (vb != NULL)
+            {
+               for (c = 0; c < 4; c++)
+                  vb[c] = a2[c];
+               vb += 4;
+            }
+         }
+      }
+   }
+   program->currentQuad = base + need;
+   return 0;
+}
+
 int YglQuadGrowShading(YglSprite * input, YglTexture * output, float * colors,YglCache * c) {
    unsigned int x, y;
    YglProgram *program;
@@ -1447,6 +1666,10 @@ int YglQuadGrowShading(YglSprite * input, YglTexture * output, float * colors,Yg
    }else if( input->blendmode == 0x80 )
    {
       prg = PG_VFP1_GOURAUDSAHDING_HALFTRANS;
+   }
+   else if( input->blendmode == 0x40 && yglm_v1shadow_ok )
+   {
+      prg = PG_VFP1_GOURAUDSAHDING_SHADOW;   /* [yabause] VDP1 shadow (yglshaderes.c) */
    }
 
    if (input->linescreen){
@@ -1595,6 +1818,8 @@ int YglQuadGrowShading(YglSprite * input, YglTexture * output, float * colors,Yg
    if( input->dst == 1 )
    {
       YglCalcTextureQ(input->vertices,q);
+      if (YglQuadBilinear(program, input->vertices, q) == 0)
+         return 0;   /* [yabause] split into bilinear cells (YglQuadBilinear) */
 
       tmp[0].s *= q[0];
       tmp[0].t *= q[0];
@@ -1987,6 +2212,10 @@ void YglCacheQuadGrowShading(YglSprite * input, float * colors,YglCache * cache)
    {
       prg = PG_VFP1_GOURAUDSAHDING_HALFTRANS;
    }
+   else if( input->blendmode == 0x40 && yglm_v1shadow_ok )
+   {
+      prg = PG_VFP1_GOURAUDSAHDING_SHADOW;   /* [yabause] VDP1 shadow (yglshaderes.c) */
+   }
 
    if (input->linescreen){
      prg = PG_LINECOLOR_INSERT;
@@ -2081,6 +2310,8 @@ void YglCacheQuadGrowShading(YglSprite * input, float * colors,YglCache * cache)
    if( input->dst == 1 )
    {
       YglCalcTextureQ(input->vertices,q);
+      if (YglQuadBilinear(program, input->vertices, q) == 0)
+         return;   /* [yabause] split into bilinear cells (YglQuadBilinear) */
       tmp[0].s *= q[0];
       tmp[0].t *= q[0];
       tmp[1].s *= q[1];
@@ -2129,6 +2360,8 @@ void YglRenderVDP1(void) {
      glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
    }
    YGLLOG("YglRenderVDP1 %d, PTMR = %d\n", _Ygl->drawframe, Vdp1Regs->PTMR);
+
+   YglV1CpuWriteFlush();   /* [yabause] dots the CPU wrote into this buffer first (vidogl.c) */
 
    level = &(_Ygl->levels[_Ygl->depth]);
    glDisable(GL_STENCIL_TEST);
@@ -2258,7 +2491,7 @@ void YglRenderVDP1(void) {
           if( level->prg[j].vaid != 0 ) {
              glVertexAttribPointer(level->prg[j].vaid,4, GL_FLOAT, GL_FALSE, 0, level->prg[j].vertexAttribute);
           }
-          if (level->prg[j].vertexAttribute2 != NULL && (level->prg[j].prgid == PG_VFP1_GOURAUDSAHDING || level->prg[j].prgid == PG_VFP1_GOURAUDSAHDING_HALFTRANS))   /* [yabause] */
+          if (level->prg[j].vertexAttribute2 != NULL && (level->prg[j].prgid == PG_VFP1_GOURAUDSAHDING || level->prg[j].prgid == PG_VFP1_GOURAUDSAHDING_HALFTRANS || level->prg[j].prgid == PG_VFP1_GOURAUDSAHDING_SHADOW))   /* [yabause] */
              glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, 0, level->prg[j].vertexAttribute2);
 			    glDrawArrays(GL_TRIANGLES, 0, level->prg[j].currentQuad/2);
           level->prg[j].currentQuad = 0;
@@ -2352,7 +2585,7 @@ void YglEraseWriteVDP1(void)
      }
 #endif
 
-     color = Vdp1Regs->EWDR;
+     color = Vdp1EraseEWDR;   /* [yabause] latched with the erase of this field (vdp2.cpp) */
      priority = 0;
 
      if (color & 0x8000)
@@ -2378,8 +2611,13 @@ void YglEraseWriteVDP1(void)
      }
      alpha |= priority;
 
-     glClearColor((color & 0x1F) / 31.0f, ((color >> 5) & 0x1F) / 31.0f, ((color >> 10) & 0x1F) / 31.0f, alpha / 255.0f);
-     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+     /* [yabause] only the erase window (YglV1EraseWindow, vidogl.c); depth and stencil all of it */
+     glClear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+     if (!YglV1EraseWindow(color, alpha))
+     {
+       glClearColor((color & 0x1F) / 31.0f, ((color >> 5) & 0x1F) / 31.0f, ((color >> 10) & 0x1F) / 31.0f, alpha / 255.0f);
+       glClear(GL_COLOR_BUFFER_BIT);
+     }
 
    }
    glBindFramebuffer(GL_FRAMEBUFFER, 0);

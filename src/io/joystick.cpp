@@ -64,6 +64,9 @@ Joystick::Joystick(){
 		dpadIsAxis[p] = false;
 	}
 	infoButtonsDirty = true;
+
+	descs = NULL;
+	descs_count = 0;
 }
 
 /**
@@ -1490,4 +1493,26 @@ void Joystick::loadRetroJoyIni(){
 		std::string rutaIni = Constant::getAppDir() + Constant::getFileSep() + RETROPAD_INI;
 		loadButtonsRetro(rutaIni);
 	}
+}
+
+void Joystick::limpiar_descriptores(void) {
+    if (descs) {
+        for (size_t i = 0; i < descs_count; i++) {
+            free(descs[i].nombre); // Liberamos cada strdup
+        }
+        free(descs);
+        descs = NULL;
+        descs_count = 0;
+    }
+}
+
+std::string Joystick::find_descriptor(int port, int device, int index, int id) {
+	if (descs) {
+        for (size_t i = 0; i < descs_count; i++) {
+            if (descs[i].port == port && descs[i].device == device && descs[i].index == index && descs[i].id == id){
+				return descs[i].nombre;
+			}
+        }
+	}
+	return "";
 }

@@ -48,8 +48,7 @@ bool RomDatabase::open(const std::string& dbPath) {
         "    cloneof TEXT,"
         "    romof TEXT,"
         "    sourcefile TEXT,"
-        "    manufacturer TEXT,"
-        "    description TEXT"
+        "    manufacturer TEXT"
         ");"
         "CREATE TABLE IF NOT EXISTS games ("
         "    id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -106,8 +105,8 @@ bool RomDatabase::insertGame(const GameFile& game) {
     // 1. Insertar GameData si existe
     if (hasGameData) {
         const char* sqlData = 
-            "INSERT INTO game_data (year, cloneof, romof, sourcefile, manufacturer, description) "
-            "VALUES (?, ?, ?, ?, ?, ?);";
+            "INSERT INTO game_data (year, cloneof, romof, sourcefile, manufacturer) "
+            "VALUES (?, ?, ?, ?, ?);";
 
         sqlite3_stmt* stmtData = NULL;
         if (sqlite3_prepare_v2(m_db, sqlData, -1, &stmtData, NULL) != SQLITE_OK) {
@@ -119,7 +118,6 @@ bool RomDatabase::insertGame(const GameFile& game) {
         sqlite3_bind_text(stmtData, 3, game.gameData.romof, -1, SQLITE_STATIC);
         sqlite3_bind_text(stmtData, 4, game.gameData.sourcefile, -1, SQLITE_STATIC);
         sqlite3_bind_text(stmtData, 5, game.gameData.manufacturer, -1, SQLITE_STATIC);
-        sqlite3_bind_text(stmtData, 6, game.gameData.description, -1, SQLITE_STATIC);
 
         if (sqlite3_step(stmtData) != SQLITE_DONE) {
             sqlite3_finalize(stmtData);
@@ -183,7 +181,7 @@ bool RomDatabase::loadGamesFiltered(
     std::string sql = 
 		"SELECT g.system_id, g.long_file_name, g.game_title, g.file_type, "
 		"       g.is_favorite, g.play_time, "
-		"       d.id, d.year, d.cloneof, d.romof, d.sourcefile, d.manufacturer, d.description "
+		"       d.id, d.year, d.cloneof, d.romof, d.sourcefile, d.manufacturer "
 		"FROM games g "
 		"LEFT JOIN game_data d ON g.game_data_id = d.id "
 		"WHERE g.system_id = ? ";
@@ -266,10 +264,6 @@ std::unique_ptr<GameFile> RomDatabase::readGameRow(sqlite3_stmt* stmt) {
 
         const unsigned char* manuf = sqlite3_column_text(stmt, 11);
         if (manuf) gd->setManufacturer(reinterpret_cast<const char*>(manuf));
-
-        const unsigned char* desc = sqlite3_column_text(stmt, 12);
-        if (desc) gd->setDescription(reinterpret_cast<const char*>(desc));
-
     }
 
     return gf; // VS2010 aplica move semantics automáticamente al retornar un local unique_ptr

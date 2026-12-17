@@ -38,6 +38,7 @@ class ListMenu : public Object{
 		int face_h_big;
 		int face_h_small;
 		vector<unique_ptr<GameFile>> listGames;
+		string lastXmlRoute;
 
 		static void appendSegment(std::string& path, const std::string& seg) {
 			if (seg.empty()) return;

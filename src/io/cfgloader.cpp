@@ -667,7 +667,7 @@ void CfgLoader::loadEmuConfig(std::string emuname){
 					} else if (key.compare("music_file") == 0){
 						cfgEmu->config.music_file = value;
 					} else if (key.compare("use_rom_file") == 0){
-						cfgEmu->config.use_rom_file = value.compare("yes") == 0 ? true : false;
+						cfgEmu->config.use_rom_file = value.compare("no") == 0 ? false : true;
 					} else if (key.compare("rom_directory") == 0){
 						cfgEmu->config.rom_directory = value;
 					} else if (key.compare("rom_extension") == 0){
@@ -719,7 +719,7 @@ void CfgLoader::loadEmuConfig(std::string emuname){
 					} else if (key.compare("path_replace") == 0){
 						cfgEmu->config.path_replace = value;
 					} else if (key.compare("enable_rewind") == 0){
-						cfgEmu->config.enableRewind = value.compare("yes") == 0 ? true : false;
+						cfgEmu->config.enableRewind = value.compare("no") == 0 ? false : true;
 					}
 				}
 			}             
@@ -1257,7 +1257,7 @@ std::string CfgLoader::saveCoreOverrideParams(int emuIdx){
         {"use_rom_file", "A ROM file is a list of ROMs to be used."
 		"\n#If set to \"no\", the ROMs in the rom directory are scanned."
 		"\n# If set to \"yes\", a ROM file (which is basically a list of ROMs) is used"
-		"\n# instead of attempting to scan. The default is \"no\"."
+		"\n# instead of attempting to scan. The default is \"yes\"."
 		"\n# ROM files are useful for ROMs merged with MAME, where the actual"
 		"\n# ROM names are buried inside a ZIP file.", &ConfigEmu::use_rom_file},
         {"use_extension", "Use the extension when starting the game: \"yes\" or \"no\""
@@ -1270,7 +1270,7 @@ std::string CfgLoader::saveCoreOverrideParams(int emuIdx){
         {"menu_show_directories", "Show directories in the game list", &ConfigEmu::menu_show_directories},
 		{"menu_directory_recursive", "List directory contents recursively", &ConfigEmu::menu_directory_recursive},
         {"chd", "CHD disc images can be loaded: their RetroAchievements hash is calculated from them", &ConfigEmu::chd},
-		{"enable_rewind", "Enables libretro rewind", &ConfigEmu::enableRewind},
+		{"enable_rewind", "Enables libretro rewind. The default is \"yes\"", &ConfigEmu::enableRewind},
         //{"generalConfig", &ConfigEmu::generalConfig}
     };
 

@@ -97,6 +97,7 @@ enum
    PG_VDP2_DRAWFRAMEBUFF_ADDCOLOR,
    PG_VDP2_NBGCELL,   /* [yabause] NBG layer in cell mode decoded on the GPU (one quad per layer) */
    PG_VDP2_RBGCELL,   /* [yabause] rotation screen in cell mode decoded on the GPU */
+   PG_VFP1_GOURAUDSAHDING_SHADOW,   /* [yabause] VDP1 shadow sprites (yglshaderes.c) */
    PG_MAX,
 };
 
@@ -274,6 +275,8 @@ extern float yglm_v1shadow;
 extern int yglm_v1p_on, yglm_v1gpu_used;
 u32 * YglGetLineColorPointer();
 void YglSetLineColor(u32 * pbuf, int size);
+/* [yabause] colour calculation ratio of the second image (CCRTMD) and line colour insertion, vidogl.c */
+void YglSpriteCcUniforms(float *ccrt, float *cchi, float *lcalpha);
 
 int Ygl_uniformWindow(void * p );
 int YglProgramInit();

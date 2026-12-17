@@ -5618,6 +5618,12 @@ ScspDeInit (void)
   if (SoundRam)
     T2MemoryDeInit (SoundRam);
   SoundRam = NULL;
+
+  /* [yabause] what ScspInit and scsp_init took besides the sound RAM */
+  free(ScspInternalVars);
+  ScspInternalVars = NULL;
+  YabThreadFreeMutex(g_scsp_mtx);
+  g_scsp_mtx = NULL;
 }
 
 //////////////////////////////////////////////////////////////////////////////

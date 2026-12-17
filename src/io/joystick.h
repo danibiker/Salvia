@@ -170,6 +170,14 @@ struct t_frontend_info_btn{
 	bool mergeNext;
 };
 
+typedef struct {
+    unsigned port;
+    unsigned device;
+    unsigned index;
+    unsigned id;
+    char *nombre; // Copia propia del string
+} t_salvia_input_desc;
+
 class Joystick{
     public:
         Joystick();
@@ -231,6 +239,11 @@ class Joystick{
 		bool infoButtonsDirty;
 		void clearRetroJoyIni();
 		void loadRetroJoyIni();
+
+		void limpiar_descriptores(void);
+		std::string find_descriptor(int port, int device, int index, int id);
+		t_salvia_input_desc *descs;
+		std::size_t descs_count;
 
     private:
 

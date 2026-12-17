@@ -52,6 +52,18 @@ extern "C" {
 extern u8 * Vdp2Ram;
 /* VDP2 RAM as read by the render thread (same as Vdp2Ram) */
 extern u8 * Vdp2RamRender;
+/* [yabause] Bitmap screen refilled while the beam runs (Vdp2RasterLine, vdp2.cpp): the bitmap row every
+   display line showed, copied on that line. [0] = NBG0, [1] = NBG1. Valid for the layer whose bitmap
+   matches key; row D (display line D, both fields in double-density interlace) at rows + D * pitch. */
+typedef struct {
+   int on;
+   u32 key;
+   u32 pitch;
+   int lines;
+   u8 *rows;
+} Vdp2RasterBitmap;
+#define VDP2RASTER_KEY(addr, cn, w, h) ((u32)(addr) | ((u32)(cn) << 20) | ((u32)((w) > 512) << 24) | ((u32)((h) > 256) << 25))
+extern Vdp2RasterBitmap Vdp2RasterRender[2];
 #ifdef __cplusplus
 extern "C" {
 #endif

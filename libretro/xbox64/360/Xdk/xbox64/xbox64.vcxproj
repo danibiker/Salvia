@@ -271,8 +271,8 @@
     <ClCompile>
       <Optimization>Disabled</Optimization>
       <AdditionalIncludeDirectories>..\..\..\xbox\win32;..\..\..\;..\..\..\source;..\..\..\xbox;..\..\..\xbox\compat;..\..\..\xenon\gxshim;..\..\..\..\..\libs\zlib;$(ProjectDir);$(DXSDK_DIR)Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>LIBRETRO;_DEBUG;WIN32;_LIB;_CRT_SECURE_NO_WARNINGS;PPC_DYNAREC;GLN64_GX;USE_EXPANSION;NO_ASM;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
+      <PreprocessorDefinitions>LIBRETRO;NDEBUG;WIN32;_LIB;_CRT_SECURE_NO_WARNINGS;PPC_DYNAREC;GLN64_GX;USE_EXPANSION;NO_ASM;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <!-- OBLIGATORIO.  Sin esto el XDK compila TODOS los .c como C++ y el
            nucleo no pasa: C++ no tiene declaracion implicita de funcion
            (_isnan, strcasecmp, memalign...), no convierte void* a T* sin
@@ -299,6 +299,8 @@
       <TreatWarningAsError>false</TreatWarningAsError>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <ProgramDataBaseFileName>$(IntDir)vc$(PlatformToolsetVersion).pdb</ProgramDataBaseFileName>
+      <StringPooling>false</StringPooling>
+      <FloatingPointModel>Fast</FloatingPointModel>
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Xbox 360'">
@@ -358,6 +360,7 @@
       <TreatWarningAsError>false</TreatWarningAsError>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <ProgramDataBaseFileName>$(IntDir)vc$(PlatformToolsetVersion).pdb</ProgramDataBaseFileName>
+      <FloatingPointModel>Fast</FloatingPointModel>
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Xbox 360'">
@@ -414,12 +417,30 @@
          emiten es PowerPC.  Windows va solo con el interprete puro
          (xbox\xbox64_fase.h pone XBOX64_DYNAREC a 0 y dynarec_ausente.c los
          sustituye). -->
-    <ClCompile Include="..\..\..\source\r4300\ppc\MIPS-to-PPC.c">     <CompileAs>CompileAsCpp</CompileAs><ExcludedFromBuild Condition="'$(Platform)'=='Win32'">true</ExcludedFromBuild></ClCompile>
-    <ClCompile Include="..\..\..\source\r4300\ppc\Recompile.c">       <CompileAs>CompileAsCpp</CompileAs><ExcludedFromBuild Condition="'$(Platform)'=='Win32'">true</ExcludedFromBuild></ClCompile>
-    <ClCompile Include="..\..\..\source\r4300\ppc\Wrappers.c">        <CompileAs>CompileAsCpp</CompileAs><ExcludedFromBuild Condition="'$(Platform)'=='Win32'">true</ExcludedFromBuild></ClCompile>
-    <ClCompile Include="..\..\..\source\r4300\ppc\FuncTree.c">        <CompileAs>CompileAsCpp</CompileAs><ExcludedFromBuild Condition="'$(Platform)'=='Win32'">true</ExcludedFromBuild></ClCompile>
-    <ClCompile Include="..\..\..\source\r4300\ppc\Register-Cache.c">  <CompileAs>CompileAsCpp</CompileAs><ExcludedFromBuild Condition="'$(Platform)'=='Win32'">true</ExcludedFromBuild></ClCompile>
-    <ClCompile Include="..\..\..\source\r4300\Recomp-Cache-Heap.c">   <CompileAs>CompileAsCpp</CompileAs><ExcludedFromBuild Condition="'$(Platform)'=='Win32'">true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="..\..\..\source\r4300\ppc\MIPS-to-PPC.c">
+      <CompileAs>CompileAsCpp</CompileAs>
+      <ExcludedFromBuild Condition="'$(Platform)'=='Win32'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\r4300\ppc\Recompile.c">
+      <CompileAs>CompileAsCpp</CompileAs>
+      <ExcludedFromBuild Condition="'$(Platform)'=='Win32'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\r4300\ppc\Wrappers.c">
+      <CompileAs>CompileAsCpp</CompileAs>
+      <ExcludedFromBuild Condition="'$(Platform)'=='Win32'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\r4300\ppc\FuncTree.c">
+      <CompileAs>CompileAsCpp</CompileAs>
+      <ExcludedFromBuild Condition="'$(Platform)'=='Win32'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\r4300\ppc\Register-Cache.c">
+      <CompileAs>CompileAsCpp</CompileAs>
+      <ExcludedFromBuild Condition="'$(Platform)'=='Win32'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\r4300\Recomp-Cache-Heap.c">
+      <CompileAs>CompileAsCpp</CompileAs>
+      <ExcludedFromBuild Condition="'$(Platform)'=='Win32'">true</ExcludedFromBuild>
+    </ClCompile>
     <!-- gc_memory -->
     <ClCompile Include="..\..\..\source\gc_memory\tlb.c" />
     <ClCompile Include="..\..\..\source\gc_memory\memory.c" />
@@ -446,20 +467,48 @@
          su dynarec, por el mismo motivo.
          ★ Y decora los nombres: los 4 simbolos que salen de aqui hacia C
          llevan `extern "C"` en plugin.c, donde esta el porque. -->
-    <ClCompile Include="..\..\..\source\rsp_hle\alist.c">        <CompileAs>CompileAsCpp</CompileAs></ClCompile>
-    <ClCompile Include="..\..\..\source\rsp_hle\alist_audio.c">  <CompileAs>CompileAsCpp</CompileAs></ClCompile>
-    <ClCompile Include="..\..\..\source\rsp_hle\alist_naudio.c"> <CompileAs>CompileAsCpp</CompileAs></ClCompile>
-    <ClCompile Include="..\..\..\source\rsp_hle\alist_nead.c">   <CompileAs>CompileAsCpp</CompileAs></ClCompile>
-    <ClCompile Include="..\..\..\source\rsp_hle\audio.c">        <CompileAs>CompileAsCpp</CompileAs></ClCompile>
-    <ClCompile Include="..\..\..\source\rsp_hle\cicx105.c">      <CompileAs>CompileAsCpp</CompileAs></ClCompile>
-    <ClCompile Include="..\..\..\source\rsp_hle\hle.c">          <CompileAs>CompileAsCpp</CompileAs></ClCompile>
-    <ClCompile Include="..\..\..\source\rsp_hle\hvqm.c">         <CompileAs>CompileAsCpp</CompileAs></ClCompile>
-    <ClCompile Include="..\..\..\source\rsp_hle\jpeg.c">         <CompileAs>CompileAsCpp</CompileAs></ClCompile>
-    <ClCompile Include="..\..\..\source\rsp_hle\memory.c">       <CompileAs>CompileAsCpp</CompileAs></ClCompile>
-    <ClCompile Include="..\..\..\source\rsp_hle\mp3.c">          <CompileAs>CompileAsCpp</CompileAs></ClCompile>
-    <ClCompile Include="..\..\..\source\rsp_hle\musyx.c">        <CompileAs>CompileAsCpp</CompileAs></ClCompile>
-    <ClCompile Include="..\..\..\source\rsp_hle\re2.c">          <CompileAs>CompileAsCpp</CompileAs></ClCompile>
-    <ClCompile Include="..\..\..\source\rsp_hle\plugin.c">       <CompileAs>CompileAsCpp</CompileAs></ClCompile>
+    <ClCompile Include="..\..\..\source\rsp_hle\alist.c">
+      <CompileAs>CompileAsCpp</CompileAs>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\rsp_hle\alist_audio.c">
+      <CompileAs>CompileAsCpp</CompileAs>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\rsp_hle\alist_naudio.c">
+      <CompileAs>CompileAsCpp</CompileAs>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\rsp_hle\alist_nead.c">
+      <CompileAs>CompileAsCpp</CompileAs>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\rsp_hle\audio.c">
+      <CompileAs>CompileAsCpp</CompileAs>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\rsp_hle\cicx105.c">
+      <CompileAs>CompileAsCpp</CompileAs>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\rsp_hle\hle.c">
+      <CompileAs>CompileAsCpp</CompileAs>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\rsp_hle\hvqm.c">
+      <CompileAs>CompileAsCpp</CompileAs>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\rsp_hle\jpeg.c">
+      <CompileAs>CompileAsCpp</CompileAs>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\rsp_hle\memory.c">
+      <CompileAs>CompileAsCpp</CompileAs>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\rsp_hle\mp3.c">
+      <CompileAs>CompileAsCpp</CompileAs>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\rsp_hle\musyx.c">
+      <CompileAs>CompileAsCpp</CompileAs>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\rsp_hle\re2.c">
+      <CompileAs>CompileAsCpp</CompileAs>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\rsp_hle\plugin.c">
+      <CompileAs>CompileAsCpp</CompileAs>
+    </ClCompile>
     <!-- fileBrowser: se conserva la interfaz; el backend es nuestro -->
     <ClCompile Include="..\..\..\source\fileBrowser\fileBrowser.c" />
     <!-- ==================================================================
@@ -472,45 +521,123 @@
          ★★ `__GX__;__LINUX__` VAN POR FICHERO, no en el
          ItemDefinitionGroup: el porque esta en la cabecera de este
          fichero, y ponerlos globales seria que los viera el nucleo. -->
-    <ClCompile Include="..\..\..\source\glN64_GX\glN64.cpp">        <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\OpenGL.cpp">       <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\N64.cpp">          <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\RSP.cpp">          <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\VI.cpp">           <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\Textures.cpp">     <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\FrameBuffer.cpp">  <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\Combiner.cpp">     <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\gDP.cpp">          <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\gSP.cpp">          <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\GBI.cpp">          <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\DepthBuffer.cpp">  <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\DepthCopy.cpp">    <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\CRC.cpp">          <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\2xSAI.cpp">        <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\TEV_combiner.cpp"> <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\RDP.cpp">          <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\F3D.cpp">          <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\F3DEX.cpp">        <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\F3DEX2.cpp">       <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\L3D.cpp">          <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\L3DEX.cpp">        <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\L3DEX2.cpp">       <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\S2DEX.cpp">        <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\S2DEX2.cpp">       <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\F3DPD.cpp">        <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\F3DDKR.cpp">       <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\F3DCBFD.cpp">      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\F3DFLX2.cpp">      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\F3DGOLDEN.cpp">    <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\F3DZEX2.cpp">      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\ZSortBOSS.cpp">    <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\F5Rogue.cpp">      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\F3DBETA.cpp">      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\F3DSETA.cpp">      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\F3DEX095.cpp">     <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\Turbo3D.cpp">      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\F3DAM.cpp">        <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\glN64_GX\F3DEX2ACCLAIM.cpp"><PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\glN64.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\OpenGL.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\N64.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\RSP.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\VI.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\Textures.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\FrameBuffer.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\Combiner.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\gDP.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\gSP.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\GBI.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\DepthBuffer.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\DepthCopy.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\CRC.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\2xSAI.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\TEV_combiner.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\RDP.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\F3D.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\F3DEX.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\F3DEX2.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\L3D.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\L3DEX.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\L3DEX2.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\S2DEX.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\S2DEX2.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\F3DPD.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\F3DDKR.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\F3DCBFD.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\F3DFLX2.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\F3DGOLDEN.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\F3DZEX2.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\ZSortBOSS.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\F5Rogue.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\F3DBETA.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\F3DSETA.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\F3DEX095.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\Turbo3D.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\F3DAM.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\glN64_GX\F3DEX2ACCLAIM.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
     <!-- ==================================================================
          FASE 6: Rice_GX.  Los 29 objetos de `Makefile.Rice` de Wii64, en su
          mismo orden.  Los 140 ficheros de source/Rice_GX/ son VERBATIM, byte
@@ -520,15 +647,33 @@
          adaptar vive fuera: xenon/rice_rename.h y el shim GX.
          ★ `XBOX64_PLUGIN_RICE` es el unico define que no sale de Wii64; el
          porque, arriba. -->
-    <ClCompile Include="..\..\..\source\Rice_GX\OGLGraphicsContext.cpp"><PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\Rice_GX\Debugger.cpp">          <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\Rice_GX\Video.cpp">             <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\Rice_GX\Config.cpp">            <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\Rice_GX\GraphicsContext.cpp">   <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\Rice_GX\TextureFilters.cpp">    <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\Rice_GX\DeviceBuilder.cpp">     <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\Rice_GX\Render.cpp">            <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\Rice_GX\RSP_Parser.cpp">        <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\OGLGraphicsContext.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\Debugger.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\Video.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\Config.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\GraphicsContext.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\TextureFilters.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\DeviceBuilder.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\Render.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\RSP_Parser.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
     <!-- ★★★ /callcap RETIRADO EL 2026-09-29, Y NO SE VUELVE A PONER SIN
          RESOLVER LO DE ABAJO.  Costo una violacion de acceso en el dynarec:
          el compilador inserta la llamada al gancho en la ENTRADA de cada
@@ -551,25 +696,63 @@
          transformacion de vertices en RenderBase.cpp y el CRC de texturas
          en TextureManager.cpp.  Ampliar la lista DESPUES de ver el coste
          de la propia instrumentacion en el informe [CAP]. -->
-    <ClCompile Include="..\..\..\source\Rice_GX\TextureManager.cpp">    <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\Rice_GX\RenderBase.cpp">        <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\Rice_GX\FrameBuffer.cpp">       <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\Rice_GX\Texture.cpp">           <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\Rice_GX\OGLRender.cpp">         <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\Rice_GX\OGLTexture.cpp">        <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\Rice_GX\TEVBlender.cpp">        <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\Rice_GX\TEVCombiner.cpp">       <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\Rice_GX\OGLExtRender.cpp">      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\Rice_GX\blender.cpp">           <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\Rice_GX\math.cpp">              <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\Rice_GX\Combiner.cpp">          <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\Rice_GX\RSP_S2DEX.cpp">         <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\Rice_GX\RenderExt.cpp">         <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\Rice_GX\ConvertImageGX.cpp">    <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\Rice_GX\DecodedMux.cpp">        <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\Rice_GX\RenderTexture.cpp">     <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\Rice_GX\OGLDecodedMux.cpp">     <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="..\..\..\source\Rice_GX\OGLRenderExt.cpp">      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\TextureManager.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\RenderBase.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\FrameBuffer.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\Texture.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\OGLRender.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\OGLTexture.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\TEVBlender.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\TEVCombiner.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\OGLExtRender.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\blender.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\math.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\Combiner.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\RSP_S2DEX.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\RenderExt.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\ConvertImageGX.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\DecodedMux.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\RenderTexture.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\OGLDecodedMux.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClCompile Include="..\..\..\source\Rice_GX\OGLRenderExt.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
     <!-- El objeto 29 de Makefile.Rice, y el unico que NO esta en Rice_GX/.
          Casi se queda fuera del port por eso.  Lo pide TextureFilters.cpp:36
          para las texturas de alta resolucion, y no es codigo muerto: la rama
@@ -592,7 +775,9 @@
 
          La regla, entonces: los 29 objetos de Makefile.Rice comparten
          entorno de macros.  Cualquier cabecera compartida depende de ello. -->
-    <ClCompile Include="..\..\..\source\TextureArchive\ArchiveReader.cpp"><PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
+    <ClCompile Include="..\..\..\source\TextureArchive\ArchiveReader.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;XBOX64_PLUGIN_RICE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
     <!-- El shim GX->D3D9 y la entrega de frame.
          ★ Solo gln64_config.cpp lleva __GX__: es el unico del shim que
          incluye cabeceras del plugin (OpenGL.h, Textures.h, Config.h,
@@ -601,7 +786,9 @@
     <ClCompile Include="..\..\..\xenon\gx_d3d9.cpp" />
     <ClCompile Include="..\..\..\xenon\gx_d3d9_tev.cpp" />
     <ClCompile Include="..\..\..\xenon\gln64_glue.cpp" />
-    <ClCompile Include="..\..\..\xenon\gln64_config.cpp">           <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
+    <ClCompile Include="..\..\..\xenon\gln64_config.cpp">
+      <PreprocessorDefinitions>__GX__;__LINUX__;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
     <ClCompile Include="..\..\..\xenon\video_handoff.cpp" />
     <!-- La cola de ordenes D3D (el grabador), portada del shim DirectX de
          Xenon64. Etapa 2 del renderizado con hilo al estilo de mupen64plus:
@@ -642,7 +829,9 @@
     <!-- Fase 3: los tres simbolos de libgcc que el dynarec llama desde el
          codigo que emite. Va como C (sin CompileAs) para que los nombres
          salgan sin decorar, que es como los pide MIPS-to-PPC.c. -->
-    <ClCompile Include="..\..\..\xbox\libgcc_ppc.c"><ExcludedFromBuild Condition="'$(Platform)'=='Win32'">true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="..\..\..\xbox\libgcc_ppc.c">
+      <ExcludedFromBuild Condition="'$(Platform)'=='Win32'">true</ExcludedFromBuild>
+    </ClCompile>
     <!-- Fase 2: la adopcion del device.  Es C++ porque d3d9_grabador.h
          declara una clase. -->
     <ClCompile Include="..\..\..\xbox\gfx_host.cpp" />

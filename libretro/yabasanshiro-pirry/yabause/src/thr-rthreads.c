@@ -159,6 +159,14 @@ void YabThreadWait(unsigned int id)
    t->thd = NULL;
    t->running = 0;
    t->started = 0;
+   /* [yabause] its lock and condition too (YabThreadStart makes them again): Salvia loads the core again
+      for every game, and each thread used left two of them behind */
+   if (t->lock)
+      slock_free(t->lock);
+   t->lock = NULL;
+   if (t->cond)
+      scond_free(t->cond);
+   t->cond = NULL;
 }
 
 void YabThreadYield(void)
@@ -259,6 +267,21 @@ void YabThreadDestoryQueue( YabEventQueue * queue_t )
    while (queue->size == queue->capacity)
       scond_wait(queue->cond_full, queue->mutex);
    slock_unlock(queue->mutex);
+   scond_free(queue->cond_full);
+   scond_free(queue->cond_empty);
+   slock_free(queue->mutex);
+   free(queue->buffer);
+   free(queue);
+}
+
+/* [yabause] Frees a queue no thread uses any more, whatever it still holds: YabThreadDestoryQueue first waits
+   for room in it, which never comes when nobody takes from it (the queues of the sound thread after
+   ScspDeInit) */
+void YabThreadFreeQueue( YabEventQueue * queue_t )
+{
+   YabEventQueue_rthreads * queue = (YabEventQueue_rthreads*)queue_t;
+   if (queue == NULL)
+      return;
    scond_free(queue->cond_full);
    scond_free(queue->cond_empty);
    slock_free(queue->mutex);

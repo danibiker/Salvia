@@ -1195,7 +1195,7 @@ void GameMenu::loadEmuCfg(ListMenu &menuData){
 		//Continuamos para escanear el sistema de ficheros y crear la base de datos si aplica
 		LOG_DEBUG("Listing directory: %s", dirToScan.c_str());
 		if (emu->menu_directory_recursive || emu->use_rom_file){
-			dir.listFilesRecursive(dirToScan.c_str(), files, extFilter, "", true, false, false);
+			dir.listFilesRecursive(dirToScan.c_str(), files, extFilter, "", true, emu->use_rom_file, false);
 		} else {
 			dir.listFiles(dirToScan.c_str(), files, extFilter, "", emu->menu_show_directories, false, false);
 		}
@@ -1204,7 +1204,6 @@ void GameMenu::loadEmuCfg(ListMenu &menuData){
     } else {
 		menuData.clear();
 	}
-
 	loadResources(menuData);
 }
 

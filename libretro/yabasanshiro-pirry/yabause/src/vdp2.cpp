@@ -89,6 +89,7 @@ u8 * Vdp2RamRender = NULL;        /* VDP2 RAM as read by the render thread (snap
 static u8 *Vdp2RamSnap = NULL;
 static u8 v2snap_dirty[V2SNAP_PAGES];
 static int v2snap_all = 1;
+static u8 v2disp_dirty[V2SNAP_PAGES];   /* [yabause] pages written since the start of the display of this field (Vdp2RasterFieldEnd) */
 /* Set by the VDP1 PTMR=1 write (vdp1.cpp); see the VOUT dispatch in Vdp2HBlankOUT. */
 extern "C" { volatile int g_ptmr_this_frame = 0; }
 
@@ -144,6 +145,7 @@ static int framestoskip = 0;
 static int framesskipped = 0;
 static int skipnextframe = 0;
 static int previous_skipped = 0;
+static void Vdp2SkipRestore(void);   /* [yabause] below vdp2VBlankOUT */
 /* signed, so that a clock running backwards does not produce a huge difference; a negative
    difference is treated as "no backlog" below */
 static s64 curticks = 0;
@@ -166,6 +168,18 @@ YabEventQueue * command_ = NULL;
 static volatile u8 vdp1_evt_erase[64];
 static volatile u8 vdp1_evt_manualerase[64];
 static volatile u8 vdp1_evt_swap[64];
+/* [yabause] Erase window and colour (EWLR, EWRR, EWDR) of each field, latched with its erase decision. The
+   VDP1 latches them at the frame change and erases the buffer it then displays with them (Mednafen
+   vdp1.cpp), so the erase (YglEraseWriteVDP1, YglV1EraseWindow) takes Vdp1EraseEW*, set at each frame
+   change below, and not the registers at the time the render thread runs. The BIOS stops drawing its
+   copyright line, the buffer with its last copy is erased with the whole window (EWRR=50DF) and only then
+   Duke Nukem 3D sets EWRR=0000; read live, that erase already took 0000 and the line stayed in one
+   buffer, blinking over the licence screen. */
+static volatile u16 vdp1_evt_ewlr[64];
+static volatile u16 vdp1_evt_ewrr[64];
+static volatile u16 vdp1_evt_ewdr[64];
+extern "C" { u16 Vdp1EraseEWLR = 0, Vdp1EraseEWRR = 0, Vdp1EraseEWDR = 0; }
+static int vdp1_erase_latched = 0;   /* 0 until the first frame change after a reset or a state load */
 static volatile u32 vdp1_evt_widx = 0;
 static volatile u32 vdp1_evt_ridx = 0;
 static int vdp1_manualerase_armed = 0;  // emulation thread: armed until the next swap
@@ -219,7 +233,7 @@ extern "C" void Vdp2AfterLoadState(void)
    Vdp1External.manualchange = ((Vdp1Regs->FBCR & 3) == 3);
    Vdp1External.manualerase = 0;
    vdp1_manualerase_armed = 0; g_vbe_armed = 0;
-   vdp1_evt_ridx = vdp1_evt_widx; pre_swap_frame_buffer = 0;
+   vdp1_evt_ridx = vdp1_evt_widx; pre_swap_frame_buffer = 0; vdp1_erase_latched = 0;
    /* current_frame is kept: it is tied to the renderer GL buffer index */
 }
 
@@ -520,7 +534,7 @@ extern "C" void Vdp2RamBlockWritten(u32 addr, u32 bytes) {
     u32 n = page_end - a; if (n > rest) n = rest;
     if (a < 0x20000) A0_Updated = 1; else if (a < 0x40000) A1_Updated = 1; else if (a < 0x60000) B0_Updated = 1; else B1_Updated = 1;
     Vdp2MarkVramWrite(a, n);
-    v2snap_dirty[a >> 12] = 1;
+    v2snap_dirty[a >> 12] = 1; v2disp_dirty[a >> 12] = 1;
     rest -= n; a = (a + n) & 0x7FFFF;
   }
 }
@@ -552,6 +566,165 @@ static void Vdp2RamSnapshot(void) {
   Vdp2RamRender = Vdp2RamSnap;
 }
 
+/* [yabause] Bitmap screens refilled while the beam runs. True Pinball shows its table through NBG0/NBG1 RGB bitmaps
+   of 1024x256 dots in double-density interlace (480 lines): the bitmap wraps about twice on the screen and the game
+   refills it by SCU DMA during the display, 64 lines ahead of the beam (lines 29, 96, 160 and 224 of every field
+   each write 64 rows of the parity the coming lines show). The hardware fetches each line when it draws it; here
+   the frame is drawn at once from the VRAM of one moment, so the ring buffer showed in pieces (the table in two
+   parts, striped). For such a layer the row each display line fetches is copied on that line (Vdp2RasterLine) and
+   the renderer draws the layer from these rows (Vdp2RasterRender). Only a layer whose bitmap wraps on the screen
+   (fewer rows than display lines) and is written during the display is captured: bitmaps that fill the screen
+   (FMV, Duke Nukem 3D) keep the usual path and nothing is copied for them. */
+Vdp2RasterBitmap Vdp2RasterRender[2];
+typedef struct {
+  int hold;        /* fields left to capture since the last write seen during the display */
+  u32 key;
+  u32 pitch;
+  int lines;       /* 0: nothing captured yet for this key */
+  int seen;        /* display lines captured since the key changed */
+  int scy;         /* SCY of the last captured line */
+  size_t cap;
+  u8 *buf;
+  u8 got[512];     /* 1: line copied into buf, 2: line copied into the NBG0 buffer only (same bitmap and SCY) */
+} Vdp2RasterCap;
+static Vdp2RasterCap v2rcap[2];
+static u8 *v2rrend_buf[2];
+static size_t v2rrend_cap[2];
+
+/* Bitmap of NBG0 (k = 0) or NBG1 (k = 1) from the current registers. 0 if the layer is no plain bitmap (off, cell
+   mode, NBG0 replaced by RBG1, vertical zoom, line or vertical cell scroll): those keep the usual path. */
+static int Vdp2RasterParams(int k, u32 *key, u32 *pitch, u32 *addr, int *cellh, int *lines, int *scy)
+{
+  static const int dotbits[8] = { 4, 8, 16, 16, 32, 32, 32, 32 };
+  const Vdp2 *r = Vdp2Regs;
+  const u16 ch = k ? (u16)(r->CHCTLA >> 8) : r->CHCTLA;
+  int cn, cellw;
+  u32 zm;
+  if (!(r->BGON & (k ? 0x2 : 0x1)) || (!k && (r->BGON & 0x20)) || !(ch & 0x2)) return 0;
+  if (r->SCRCTL & (k ? 0x3F00 : 0x003F)) return 0;
+  zm = (k ? r->ZMYN1.all : r->ZMYN0.all) & 0x7FF00;
+  if (zm != 0 && zm != 0x10000) return 0;
+  cn = k ? ((r->CHCTLA >> 12) & 0x3) : ((r->CHCTLA >> 4) & 0x7);
+  cellw = (ch & 0x8) ? 1024 : 512;
+  *cellh = (ch & 0x4) ? 512 : 256;
+  *pitch = (u32)(cellw * dotbits[cn] / 8);
+  *addr = (u32)((k ? (r->MPOFN >> 4) : r->MPOFN) & 0x7) * 0x20000;
+  *key = VDP2RASTER_KEY(*addr, cn, cellw, *cellh);
+  switch ((r->TVMD >> 4) & 0x3) { case 0: *lines = 224; break; case 1: *lines = 240; break; default: *lines = 256; break; }
+  if ((r->TVMD & 0xC0) == 0xC0) *lines <<= 1;
+  *scy = (int)((k ? r->SCYIN1 : r->SCYIN0) & 0x7FF);
+  return 1;
+}
+
+/* Visible line l of the field: copy the bitmap row it shows (the renderer puts screen line D on row
+   (SCY + D) % cellh). In double-density interlace the field shows the display lines 2l + field, with
+   field = !ODD as in Mednafen. Rows never cross the end of VRAM (pitch divides 0x80000). */
+static void Vdp2RasterLine(int l)
+{
+  int k, d0 = -1;
+  const Vdp2RasterCap *c0 = &v2rcap[0];
+  const int dd = (Vdp2Regs->TVMD & 0xC0) == 0xC0;
+  for (k = 0; k < 2; k++) {
+    Vdp2RasterCap *c = &v2rcap[k];
+    u32 key, pitch, addr;
+    int cellh, lines, scy, d;
+    if (c->hold <= 0) continue;
+    if (!Vdp2RasterParams(k, &key, &pitch, &addr, &cellh, &lines, &scy)) continue;
+    d = dd ? 2 * l + ((Vdp2Regs->TVSTAT & 0x2) ? 0 : 1) : l;
+    if (lines > 512 || d >= lines) continue;
+    if (key != c->key || pitch != c->pitch || lines != c->lines) {
+      const size_t need = (size_t)pitch * (size_t)lines;
+      if (need > c->cap) {
+        u8 *nb = (u8 *)realloc(c->buf, need);
+        if (nb == NULL) { c->hold = 0; c->lines = 0; continue; }
+        c->buf = nb; c->cap = need;
+      }
+      c->key = key; c->pitch = pitch; c->lines = lines; c->seen = 0;
+      memset(c->got, 0, sizeof(c->got));
+    }
+    c->scy = scy;
+    if (k == 1 && d0 == d && c0->key == key && c0->scy == scy) {
+      /* NBG1 shows the same bitmap rows as NBG0 on this line (True Pinball: same bitmap, SCX 0 and 1) */
+      if (!c->got[d]) c->seen++;
+      c->got[d] = 2;
+      continue;
+    }
+    memcpy(c->buf + (size_t)d * pitch, Vdp2Ram + ((addr + (u32)((scy + d) % cellh) * pitch) & 0x7FFFF), pitch);
+    if (!c->got[d]) c->seen++;
+    c->got[d] = 1;
+    if (k == 0) d0 = d;
+  }
+}
+
+/* Last visible line: a layer whose bitmap wraps on the screen and got writes during this display is captured for the
+   next 120 fields; v2disp_dirty is cleared on line 0. */
+static void Vdp2RasterFieldEnd(void)
+{
+  int k;
+  for (k = 0; k < 2; k++) {
+    Vdp2RasterCap *c = &v2rcap[k];
+    u32 key, pitch, addr, a, end;
+    int cellh, lines, scy, hit = 0;
+    if (Vdp2RasterParams(k, &key, &pitch, &addr, &cellh, &lines, &scy) && cellh < lines) {
+      end = addr + pitch * (u32)cellh;
+      for (a = addr; a < end; a += 0x1000)
+        if (v2disp_dirty[(a & 0x7FFFF) >> 12]) { hit = 1; break; }
+    }
+    if (hit) c->hold = 120;
+    else if (c->hold > 0 && --c->hold == 0) c->lines = 0;
+  }
+}
+
+/* At the VOUT dispatch (no render active): hand the captured rows of a layer to the renderer once every display
+   line has been captured. */
+static void Vdp2RasterSnapshot(void)
+{
+  int k;
+  for (k = 0; k < 2; k++) {
+    Vdp2RasterCap *c = &v2rcap[k];
+    Vdp2RasterBitmap *o = &Vdp2RasterRender[k];
+    size_t need;
+    int d, shared = 0;
+    o->on = 0;
+    if (c->hold <= 0 || c->lines <= 0 || c->seen < c->lines) continue;
+    if (k == 1) {
+      for (d = 0; d < c->lines; d++) shared += (c->got[d] == 2);
+      if (shared == c->lines && Vdp2RasterRender[0].on && Vdp2RasterRender[0].key == c->key &&
+          Vdp2RasterRender[0].lines == c->lines) {
+        o->rows = Vdp2RasterRender[0].rows;
+        o->key = c->key; o->pitch = c->pitch; o->lines = c->lines; o->on = 1;
+        continue;
+      }
+      if (shared) {
+        if (v2rcap[0].key != c->key || v2rcap[0].lines != c->lines) continue;
+        for (d = 0; d < c->lines; d++)
+          if (c->got[d] == 2) memcpy(c->buf + (size_t)d * c->pitch, v2rcap[0].buf + (size_t)d * c->pitch, c->pitch);
+      }
+    }
+    need = (size_t)c->pitch * (size_t)c->lines;
+    if (need > v2rrend_cap[k]) {
+      u8 *nb = (u8 *)realloc(v2rrend_buf[k], need);
+      if (nb == NULL) continue;
+      v2rrend_buf[k] = nb; v2rrend_cap[k] = need;
+    }
+    memcpy(v2rrend_buf[k], c->buf, need);
+    o->rows = v2rrend_buf[k];
+    o->key = c->key; o->pitch = c->pitch; o->lines = c->lines; o->on = 1;
+  }
+}
+
+static void Vdp2RasterFree(void)
+{
+  int k;
+  for (k = 0; k < 2; k++) {
+    free(v2rcap[k].buf);
+    free(v2rrend_buf[k]);
+    v2rrend_buf[k] = NULL; v2rrend_cap[k] = 0;
+    memset(&v2rcap[k], 0, sizeof(v2rcap[k]));
+    memset(&Vdp2RasterRender[k], 0, sizeof(Vdp2RasterRender[k]));
+  }
+}
+
 //#define VRAM_WRITE_CHECK 1
 #if VRAM_WRITE_CHECK
 int prelinev = 0;
@@ -581,7 +754,7 @@ void FASTCALL Vdp2RamWriteByte(u32 addr, u8 val) {
    }
 
    Vdp2MarkVramWrite(addr, 1);
-   v2snap_dirty[addr >> 12] = 1;
+   v2snap_dirty[addr >> 12] = 1; v2disp_dirty[addr >> 12] = 1;
    T1WriteByte(Vdp2Ram, addr, val);
 }
 
@@ -612,7 +785,7 @@ void FASTCALL Vdp2RamWriteWord(u32 addr, u16 val) {
    }
 
    Vdp2MarkVramWrite(addr, 2);
-   v2snap_dirty[addr >> 12] = 1; v2snap_dirty[((addr + 1) & 0x7FFFF) >> 12] = 1;
+   v2snap_dirty[addr >> 12] = 1; v2disp_dirty[addr >> 12] = 1; v2snap_dirty[((addr + 1) & 0x7FFFF) >> 12] = 1;
    T1WriteWord(Vdp2Ram, addr, val);
 }
 
@@ -643,7 +816,7 @@ void FASTCALL Vdp2RamWriteLong(u32 addr, u32 val) {
    }
 
    Vdp2MarkVramWrite(addr, 4);
-   v2snap_dirty[addr >> 12] = 1; v2snap_dirty[((addr + 3) & 0x7FFFF) >> 12] = 1;
+   v2snap_dirty[addr >> 12] = 1; v2disp_dirty[addr >> 12] = 1; v2snap_dirty[((addr + 3) & 0x7FFFF) >> 12] = 1;
    T1WriteLong(Vdp2Ram, addr, val);
 }
 
@@ -773,7 +946,7 @@ int Vdp2Init(void) {
    if (vout_rcv_evqueue==NULL) vout_rcv_evqueue = YabThreadCreateQueue(2);
    yabsys.wait_line_count = -1;
    vdp1_ev_dispatched.store(0, std::memory_order_relaxed);
-   vdp1_evt_widx = 0; vdp1_evt_ridx = 0;
+   vdp1_evt_widx = 0; vdp1_evt_ridx = 0; vdp1_erase_latched = 0;
    vdp1_ev_retired.store(0, std::memory_order_relaxed);
 #endif
 
@@ -801,6 +974,8 @@ void Vdp2DeInit(void) {
    	YabThreadWait(YAB_THREAD_VDP);
    }
 #endif
+   Vdp2RasterFree();   /* [yabause] no render runs any more */
+   Vdp2SkipRestore();   /* [yabause] the next session may use the other renderer */
    if (Vdp2Regs)
       free(Vdp2Regs);
    Vdp2Regs = NULL;
@@ -820,6 +995,10 @@ void Vdp2DeInit(void) {
    Vdp2ColorRam = NULL;
 
    YabThreadFreeMutex(vrammutex);
+   vrammutex = NULL;
+   /* [yabause] the queue of Vdp2Init (the others are made once, with the asynchronous renderer only) */
+   YabThreadFreeQueue(command_);
+   command_ = NULL;
 
 }
 
@@ -828,6 +1007,8 @@ void Vdp2DeInit(void) {
 void Vdp2Reset(void) {
    // texture cache persistence: "everything changed" point
    Vdp2TexStampFlush();
+   v2rcap[0].hold = v2rcap[1].hold = 0;   /* [yabause] Vdp2RasterLine */
+   v2rcap[0].lines = v2rcap[1].lines = 0;
    Vdp2Regs->TVMD = 0x0000;
    Vdp2Regs->EXTEN = 0x0000;
    Vdp2Regs->TVSTAT = Vdp2Regs->TVSTAT & 0x1;
@@ -928,7 +1109,7 @@ void Vdp2Reset(void) {
    }
    yabsys.wait_line_count = -1;
    vdp1_ev_dispatched.store(0, std::memory_order_relaxed);
-   vdp1_evt_widx = 0; vdp1_evt_ridx = 0;
+   vdp1_evt_widx = 0; vdp1_evt_ridx = 0; vdp1_erase_latched = 0;
    vdp1_ev_retired.store(0, std::memory_order_relaxed);
 #endif
 
@@ -1438,6 +1619,10 @@ void Vdp2HBlankOUT(void) {
     ScuRemoveHBlankIN();   /* only visible lines (upstream fix) */
     Vdp2Regs->TVSTAT &= ~0x0004;
     memcpy(Vdp2Lines + yabsys.LineCount, Vdp2Regs, sizeof(Vdp2));
+    /* [yabause] bitmap screens refilled during the display (Vdp2RasterLine) */
+    if (yabsys.LineCount == 0) memset(v2disp_dirty, 0, sizeof(v2disp_dirty));
+    if (v2rcap[0].hold > 0 || v2rcap[1].hold > 0) Vdp2RasterLine(yabsys.LineCount);
+    if (yabsys.LineCount == yabsys.VBlankLineCount - 1) Vdp2RasterFieldEnd();
 
 
     if ((Vdp2Lines[0].BGON & 0x01) != (Vdp2Lines[yabsys.LineCount].BGON & 0x01)){
@@ -1596,6 +1781,9 @@ void Vdp2HBlankOUT(void) {
       vdp1_evt_manualerase[k_] = (swap_ && vdp1_manualerase_armed) ? 1 : 0;
       if (swap_ && vdp1_manualerase_armed) vdp1_manualerase_armed = 0;
       vdp1_evt_swap[k_] = swap_;
+      vdp1_evt_ewlr[k_] = Vdp1Regs->EWLR;
+      vdp1_evt_ewrr[k_] = Vdp1Regs->EWRR;
+      vdp1_evt_ewdr[k_] = Vdp1Regs->EWDR;
       vdp1_evt_widx++;
     }
 #if defined(YAB_ASYNC_RENDERING)
@@ -1625,6 +1813,7 @@ void Vdp2HBlankOUT(void) {
        Vdp1Ram. Only changed 4 KB pages are copied. */
     Vdp1RamSnapshot();
     Vdp2LinesSnapshot();
+    Vdp2RasterSnapshot();
     Vdp2RamSnapshot();
     FRAMELOG("YabAddEventQueue(evqueue, VDPEV_VBLANK_OUT)");
     YabAddEventQueue(evqueue, VDPEV_VBLANK_OUT);
@@ -1652,6 +1841,7 @@ void Vdp2HBlankOUT(void) {
       }
   }
 #else
+    Vdp2RasterSnapshot();
     vdp2VBlankOUT();
   }
   
@@ -1933,8 +2123,39 @@ void vdp2ReqRestore() {
 static void (*s_ygl_vdp2[3])(void);
 #endif
 
+/* [yabause] The video core whose VDP2 functions are replaced by the dummies while frames are skipped
+   (vdp2VBlankOUT). It was a static of vdp2VBlankOUT and outlived the core: Salvia on Windows loads the core again
+   in the same process (closing a game, switching between the GPU and the software renderer). A session that ended
+   while skipping left it set and the replaced functions in place; the next session then restored the GPU renderer's
+   functions from s_ygl_vdp2, which a software session never filled, and called Vdp2DrawStart through NULL (crash in
+   vdp2VBlankOUT, Shining the Holy Ark), or kept drawing with the dummies (no picture). */
+static VideoInterface_struct * vdp2_skip_saved = NULL;
+
+/* [yabause] Vdp2DeInit: put back the VDP2 functions of the core that was skipping and forget the skip state. */
+static void Vdp2SkipRestore(void)
+{
+  VideoInterface_struct *v = vdp2_skip_saved;
+  if (v != NULL) {
+#if defined(YAB_YGL_RENDER)
+    if (v->id == VDP2_VIDCORE_YGL) {
+      if (s_ygl_vdp2[0]) v->Vdp2DrawStart = s_ygl_vdp2[0];
+      if (s_ygl_vdp2[1]) v->Vdp2DrawEnd = s_ygl_vdp2[1];
+      if (s_ygl_vdp2[2]) v->Vdp2DrawScreens = s_ygl_vdp2[2];
+    }
+    else
+#endif
+    if (v->id == VIDCORE_SOFT) {
+      v->Vdp2DrawStart = VIDSoftVdp2DrawStart;
+      v->Vdp2DrawEnd = VIDSoftVdp2DrawEnd;
+      v->Vdp2DrawScreens = VIDSoftVdp2DrawScreens;
+    }
+  }
+  vdp2_skip_saved = NULL;
+  skipnextframe = 0;
+  previous_skipped = 0;
+}
+
 void vdp2VBlankOUT(void) {
-  static VideoInterface_struct * saved = NULL;
   int isrender = 0;
 #if PROFILE_RENDERING
   u64 starttime = YabauseGetTicks();
@@ -1972,7 +2193,7 @@ void vdp2VBlankOUT(void) {
   /* Under constant load the throttle skips strictly every second frame, always in the same phase, so a
      sprite toggled frame by frame (blinking) would vanish completely. After every ps_n executed skips
      one is not executed, so two frames in a row are shown and the phase rotates. */
-  if (skipnextframe && (!saved)) {
+  if (skipnextframe && (!vdp2_skip_saved)) {
     static int ps_n = -1;
     static int ps_sequence = 0;
     if (ps_n < 0) {
@@ -1984,11 +2205,11 @@ void vdp2VBlankOUT(void) {
     }
   }
 
-  if (skipnextframe && (!saved))
+  if (skipnextframe && (!vdp2_skip_saved))
   {
     skipped_frame++;
     YPROF_INC(YP_FSKIP);
-    saved = VIDCore;
+    vdp2_skip_saved = VIDCore;
 #if defined(YAB_YGL_RENDER)
     if (VIDCore->id == VDP2_VIDCORE_YGL) {
       s_ygl_vdp2[0] = VIDCore->Vdp2DrawStart;
@@ -2009,12 +2230,12 @@ void vdp2VBlankOUT(void) {
 #endif
 
   }
-  else if (saved && (!skipnextframe))
+  else if (vdp2_skip_saved && (!skipnextframe))
   {
     skipnextframe = 0;
     previous_skipped = 0;
-    //VIDCore = saved;
-    if( saved != NULL ){
+    //VIDCore = vdp2_skip_saved;
+    if( vdp2_skip_saved != NULL ){
 
 #if !defined(YAB_SOFT_RENDER)
       if (VIDCore->id == VIDCORE_VULKAN) {
@@ -2033,9 +2254,9 @@ void vdp2VBlankOUT(void) {
 #endif /* !YAB_SOFT_RENDER: only the software renderer is built */
 #if defined(YAB_YGL_RENDER)
       if (VIDCore->id == VDP2_VIDCORE_YGL) {
-        VIDCore->Vdp2DrawStart = s_ygl_vdp2[0];
-        VIDCore->Vdp2DrawEnd = s_ygl_vdp2[1];
-        VIDCore->Vdp2DrawScreens = s_ygl_vdp2[2];
+        if (s_ygl_vdp2[0]) VIDCore->Vdp2DrawStart = s_ygl_vdp2[0];   /* [yabause] never NULL (Vdp2SkipRestore) */
+        if (s_ygl_vdp2[1]) VIDCore->Vdp2DrawEnd = s_ygl_vdp2[1];
+        if (s_ygl_vdp2[2]) VIDCore->Vdp2DrawScreens = s_ygl_vdp2[2];
       }
       else
 #endif
@@ -2045,7 +2266,7 @@ void vdp2VBlankOUT(void) {
         VIDCore->Vdp2DrawScreens = VIDSoftVdp2DrawScreens;
       }
     }
-    saved = NULL;
+    vdp2_skip_saved = NULL;
   }
 
   VIDCore->Vdp2DrawStart();
@@ -2056,6 +2277,7 @@ void vdp2VBlankOUT(void) {
   // 1.20.37, but queue based.
   {
     u8 evt_erase = 0, evt_manualerase = 0, evt_swap = 0;
+    u16 fld_ewlr, fld_ewrr, fld_ewdr;   /* [yabause] erase window and colour of this field */
     if (vdp1_evt_ridx != vdp1_evt_widx) {
       if ((u32)(vdp1_evt_widx - vdp1_evt_ridx) > 48) {
         vdp1_evt_ridx = vdp1_evt_widx - 1;  // drift resync (boot phase / reset)
@@ -2064,12 +2286,18 @@ void vdp2VBlankOUT(void) {
       evt_erase = vdp1_evt_erase[k_];
       evt_manualerase = vdp1_evt_manualerase[k_];
       evt_swap = vdp1_evt_swap[k_];
+      fld_ewlr = vdp1_evt_ewlr[k_];
+      fld_ewrr = vdp1_evt_ewrr[k_];
+      fld_ewdr = vdp1_evt_ewdr[k_];
       vdp1_evt_ridx++;
     }
     else {
       // FIFO empty (boot phase / reset): use the live values, otherwise the first swaps are lost (the
       // boot logo stayed in the back buffer).
       evt_swap = (Vdp1External.swap_frame_buffer == 1) ? 1 : 0;
+      fld_ewlr = Vdp1Regs->EWLR;
+      fld_ewrr = Vdp1Regs->EWRR;
+      fld_ewdr = Vdp1Regs->EWDR;
       // Boot phase fallback: erase only with a swap (a wrong erase causes visible blinking, a missing one
       // only a mild one-frame ghost).
       evt_erase = evt_swap ? ((Vdp1External.vbalnk_erase || ((Vdp1Regs->FBCR & 2) == 0)) ? 1 : 0) : 0;
@@ -2077,6 +2305,12 @@ void vdp2VBlankOUT(void) {
         evt_manualerase = 1;
         Vdp1External.manualerase = 0;
       }
+    }
+    /* [yabause] no frame change seen yet (boot, state load): the erase takes the window of this field */
+    if (!vdp1_erase_latched) {
+      Vdp1EraseEWLR = fld_ewlr;
+      Vdp1EraseEWRR = fld_ewrr;
+      Vdp1EraseEWDR = fld_ewdr;
     }
 
 
@@ -2098,6 +2332,12 @@ void vdp2VBlankOUT(void) {
 
     FRAMELOG("Vdp1FrameChange swap=%d,plot=%d*****", Vdp1External.swap_frame_buffer, Vdp1External.frame_change_plot);
     VIDCore->Vdp1FrameChange();
+    /* [yabause] the VDP1 latches the erase window at the frame change (Mednafen vdp1.cpp) and erases the
+       buffer now displayed with it: the erase before the next change (read frame) uses these values */
+    Vdp1EraseEWLR = fld_ewlr;
+    Vdp1EraseEWRR = fld_ewrr;
+    Vdp1EraseEWDR = fld_ewdr;
+    vdp1_erase_latched = 1;
     VIDSoftShadowNoteChange();   /* [yabause] VDP1 shadow (vidsoft.c) */
     Vdp1External.current_frame = !Vdp1External.current_frame;
     Vdp1External.swap_frame_buffer = 0;

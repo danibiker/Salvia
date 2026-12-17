@@ -104,6 +104,7 @@ typedef enum {
 	clSwitchEnabled,
 	clSwitchDisabled,
 	clPaleBlue,
+	clDarkBlue,
 	clAskTitle,
 	clAskBg, 	
 	clAskLine, 

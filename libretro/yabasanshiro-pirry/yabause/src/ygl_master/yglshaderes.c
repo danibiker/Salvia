@@ -405,6 +405,57 @@ const GLchar Yglprg_vdp1_gouraudshading_hf_f_atlas[] = YGLM_HLSL_VDP1_GOURAUD_HF
 const GLchar * pYglprg_vdp1_gouraudshading_f_atlas[] = {Yglprg_vdp1_gouraudshading_f_atlas, NULL};
 const GLchar * pYglprg_vdp1_gouraudshading_hf_f_atlas[] = {Yglprg_vdp1_gouraudshading_hf_f_atlas, NULL};
 #endif
+
+/*------------------------------------------------------------------------------------
+ *  [yabause] VDP1 shadow (colour calculation 1): the shape of the sprite halves the drawn frame
+ *  buffer pixels under it (yglshaderes_hlsl.h, YGLM_*_VDP1_SHADOW_F). Same inputs as the gouraud and
+ *  half transparency program; the frame buffer is read the same way (glTextureBarrierNV)
+ * ----------------------------------------------------------------------------------*/
+#if defined(YGL_REAL_GL)
+const GLchar Yglprg_vdp1_shadow_f[] = YGLM_GLSL_VDP1_SHADOW_F;
+const GLchar * pYglprg_vdp1_shadow_f_atlas[] = {Yglprg_vdp1_shadow_f, NULL};
+#else
+const GLchar Yglprg_vdp1_shadow_f[] = YGLM_HLSL_VDP1_SHADOW_F;
+const GLchar Yglprg_vdp1_shadow_f_atlas[] = YGLM_HLSL_VDP1_SHADOW_F_ATLAS;
+const GLchar * pYglprg_vdp1_shadow_f_atlas[] = {Yglprg_vdp1_shadow_f_atlas, NULL};
+#endif
+const GLchar * pYglprg_vdp1_shadow_f[] = {Yglprg_vdp1_shadow_f, NULL};
+int yglm_v1shadow_ok = 0;   /* the program compiled; otherwise ygles.c draws shadows as normal sprites */
+static int id_sh_sprite = -1, id_sh_fbo = -1, id_sh_fbowidth = -1, id_sh_fboheight = -1;
+static int id_v1ram_s = -1, id_v1pal_s = -1;
+
+int Ygl_uniformGlowShadingShadow(void * p )
+{
+   YglProgram * prg;
+   prg = p;
+   glEnableVertexAttribArray(prg->vertexp);
+   glEnableVertexAttribArray(prg->texcoordp);
+   if( prg->vertexAttribute != NULL )
+   {
+      glEnableVertexAttribArray(prg->vaid);
+   }
+   glUniform1i(id_sh_sprite, 0);
+   Ygl_v1texBind(prg, id_v1ram_s, id_v1pal_s);
+   glUniform1i(id_sh_fbo, 1);
+   glActiveTexture(GL_TEXTURE1);
+   glBindTexture(GL_TEXTURE_2D,_Ygl->vdp1FrameBuff[_Ygl->drawframe]);
+   glUniform1i(id_sh_fbowidth, GlWidth);
+   glUniform1i(id_sh_fboheight, GlHeight);
+   glActiveTexture(GL_TEXTURE0);
+#if !defined(_OGLES3_)
+   glTextureBarrierNV();
+#endif
+   return 0;
+}
+
+int Ygl_cleanupGlowShadingShadow(void * p )
+{
+   YglProgram * prg;
+   prg = p;
+   glDisableVertexAttribArray(prg->vaid);
+   Ygl_v1texUnbind();
+   return 0;
+}
 int yglm_v1gpu_ok = 0;   /* the VDP1 programs decode textures on the GPU */
 void YuiMsg(const char *format, ...);   /* libretro.c */
 
@@ -707,6 +758,7 @@ static int idvdp1FrameBuffer;
 static int idfrom;
 static int idto;
 static int idcoloroffset;
+static int idccrt0 = -1, idccrt1 = -1, idcchi0 = -1, idcchi1 = -1;   /* [yabause] CCRTMD */
 
 #if defined(YGL_REAL_GL)
 const GLchar Yglprg_vdp1_drawfb_v[] =
@@ -728,6 +780,15 @@ const GLchar Yglprg_vdp1_drawfb_v[] = YGLM_HLSL_DRAWFB_V;
 #endif
 const GLchar * pYglprg_vdp2_drawfb_v[] = {Yglprg_vdp1_drawfb_v, NULL};
 
+/* [yabause] Colour calculation with the ratio of the second image (CCRTMD, YglSpriteCcUniforms in vidogl.c): a sprite dot
+   with colour calculation (its alpha is one of u_cchi) takes the alpha of the image under it, per sprite priority
+   (u_ccrt, -1: own ratio). True Pinball: the texts of the title and the menus have ratio 19 and take the ratio 8 of NBG0. */
+#define YGLM_GLSL_FB_CCRTMD \
+"     float pr = float(additional & 0x07);\n" \
+"     float hi = float(additional / 8);\n" \
+"     float second = dot(vec4(equal(vec4(pr), vec4(0.0, 1.0, 2.0, 3.0))), u_ccrt0) + dot(vec4(equal(vec4(pr), vec4(4.0, 5.0, 6.0, 7.0))), u_ccrt1);\n" \
+"     if (second >= 0.0 && (any(equal(vec4(hi), u_cchi0)) || any(equal(vec4(hi), u_cchi1)))) fragColor.a = second;\n"
+
 #if defined(YGL_REAL_GL)
 const GLchar Yglprg_vdp2_drawfb_f[] =
 #if defined(_OGLES3_)
@@ -741,6 +802,10 @@ const GLchar Yglprg_vdp2_drawfb_f[] =
 "uniform float u_from;\n"
 "uniform float u_to;\n"
 "uniform vec4 u_coloroffset;\n"
+"uniform vec4 u_ccrt0;\n"
+"uniform vec4 u_ccrt1;\n"
+"uniform vec4 u_cchi0;\n"
+"uniform vec4 u_cchi1;\n"
 "out vec4 fragColor;\n"
 "void main()\n"
 "{\n"
@@ -754,6 +819,7 @@ const GLchar Yglprg_vdp2_drawfb_f[] =
 "     fragColor = fbColor;\n"
 "     fragColor += u_coloroffset;  \n"
 "     fragColor.a = alpha + 7.0/255.0;\n"
+YGLM_GLSL_FB_CCRTMD
 "     gl_FragDepth =  (depth+1.0)/2.0;\n"
 "  } else { \n"
 "     discard;\n"
@@ -776,6 +842,15 @@ void Ygl_uniformVDP2DrawFramebuffer( void * p, float from, float to , float * of
    glUniform1f(idfrom,from);
    glUniform1f(idto,to);
    glUniform4fv(idcoloroffset,1,offsetcol);
+   {
+      /* [yabause] CCRTMD: alpha of the image under the sprites per sprite priority, and which alphas are colour calculation */
+      float ccrt[8], cchi[8], lca;
+      YglSpriteCcUniforms(ccrt, cchi, &lca);
+      glUniform4fv(idccrt0, 1, ccrt);
+      glUniform4fv(idccrt1, 1, ccrt + 4);
+      glUniform4fv(idcchi0, 1, cchi);
+      glUniform4fv(idcchi1, 1, cchi + 4);
+   }
    glEnableVertexAttribArray(prg->vertexp);
    glEnableVertexAttribArray(prg->texcoordp);
    _Ygl->renderfb.mtxModelView = glGetUniformLocation(_prgid[PG_VDP2_DRAWFRAMEBUFF], (const GLchar *)"u_mvpMatrix");
@@ -791,6 +866,9 @@ static int idcoloroffset_linecolor;
 static int id_fblinecol_s_line;
 static int id_fblinecol_emu_height;
 static int id_fblinecol_vheight;
+static int id_fblinecol_cchi0 = -1;   /* [yabause] */
+static int id_fblinecol_cchi1 = -1;
+static int id_fblinecol_lcalpha = -1;
 
 const GLchar * pYglprg_vdp2_drawfb_linecolor_v[] = { Yglprg_vdp1_drawfb_v, NULL };
 
@@ -810,6 +888,9 @@ const GLchar Yglprg_vdp2_drawfb_linecolor_f[] =
 "uniform float u_emu_height;    \n"
 "uniform sampler2D s_line;                        \n"
 "uniform float u_vheight; \n"
+"uniform vec4 u_cchi0; \n"
+"uniform vec4 u_cchi1; \n"
+"uniform float u_lcalpha; \n"
 "out vec4 fragColor;            \n"
 "void main()                                          \n"
 "{                                                    \n"
@@ -825,8 +906,14 @@ const GLchar Yglprg_vdp2_drawfb_linecolor_f[] =
 "  vec4 lncol = texelFetch( s_line, linepos,0 );      \n"
 "  if( alpha > 0.0){ \n"
 "     fragColor = fbColor;                            \n"
+/* [yabause] only dots with colour calculation (alpha of one of the sprite ratios) are mixed with the line colour
+   screen, at their ratio or with CCRTMD at the one of the line colour screen. The line colour was added always. */
+"     float hi = float(additional / 8);\n"
+"     if (any(equal(vec4(hi), u_cchi0)) || any(equal(vec4(hi), u_cchi1))) {\n"
+"        float a = (u_lcalpha >= 0.0) ? u_lcalpha : alpha + 7.0/255.0;\n"
+"        fragColor.rgb = fbColor.rgb * a + lncol.rgb * (1.0 - a);\n"
+"     }\n"
 "     fragColor += u_coloroffset;  \n"
-"     fragColor += lncol; \n"
 "     fragColor.a = 1.0; \n"
 "     gl_FragDepth =  (depth+1.0)/2.0;\n"
 "  } else { \n"
@@ -856,6 +943,14 @@ void Ygl_uniformVDP2DrawFramebuffer_linecolor(void * p, float from, float to, fl
   glUniform1i(id_fblinecol_s_line, 1);
   glUniform1f(id_fblinecol_emu_height, (float)_Ygl->rheight/(float)_Ygl->height);
   glUniform1f(id_fblinecol_vheight, (float)_Ygl->height);
+  {
+    /* [yabause] sprites with colour calculation are mixed with the line colour screen (YglSpriteCcUniforms) */
+    float ccrt[8], cchi[8], lca;
+    YglSpriteCcUniforms(ccrt, cchi, &lca);
+    glUniform4fv(id_fblinecol_cchi0, 1, cchi);
+    glUniform4fv(id_fblinecol_cchi1, 1, cchi + 4);
+    glUniform1f(id_fblinecol_lcalpha, lca);
+  }
   glActiveTexture(GL_TEXTURE1);
   glBindTexture(GL_TEXTURE_2D, _Ygl->lincolor_tex);
   glActiveTexture(GL_TEXTURE0);
@@ -945,6 +1040,13 @@ int Ygl_cleanupVDP2DrawFramebuffer_addcolor(void * p){
  * ----------------------------------------------------------------------------------*/
 int Ygl_uniformAddBlend(void * p )
 {
+   /* [yabause] PG_VDP2_ADDBLEND runs the program of PG_NORMAL (_prgid alias) but only set the blend: the
+      colour offset uniform kept the value of the last PG_NORMAL draw, which is no emulated state. Burning
+      Rangers fades its Sonic Team logo (NBG1, a PG_NORMAL bitmap) with colour offset -256 and draws no
+      other PG_NORMAL layer afterwards, so the fire of its rooms and the lights of the wings (NBG1, colour
+      calculation add, offset 0) were added as black for the rest of the session, loaded states included.
+      Each add layer now uploads its own colour offset, as Ygl_uniformNormal does. */
+   Ygl_uniformNormal(p);
    glBlendFunc(GL_ONE,GL_ONE);
    return 0;
 }
@@ -973,6 +1075,7 @@ const GLchar Yglprg_linecol_f[] =
 "uniform vec4 u_color_offset;    \n"
 "uniform float u_emu_height;    \n"
 "uniform float u_vheight; \n"
+"uniform float u_lcadd; \n"
 "uniform sampler2D s_texture;                        \n"
 "uniform sampler2D s_line;                        \n"
 "out vec4 fragColor;            \n"
@@ -987,7 +1090,11 @@ const GLchar Yglprg_linecol_f[] =
 "  vec4 txcol = texelFetch( s_texture, addr,0 );      \n"
 "  vec4 lncol = texelFetch( s_line, linepos,0 );      \n"
 "  if(txcol.a > 0.0){\n                                 "
-"     fragColor = txcol+u_color_offset+lncol;\n       "
+/* [yabause] the line colour screen is the second image of the colour calculation (only layers with colour
+   calculation use this program, vidogl.c): mixed at the alpha of the layer, or added (CCMD). It was added always. */
+"     if (u_lcadd > 0.5) fragColor = txcol + lncol;\n"
+"     else fragColor = vec4(txcol.rgb * txcol.a + lncol.rgb * (1.0 - txcol.a), 1.0);\n"
+"     fragColor += u_color_offset;\n"
 "     fragColor.a = 1.0;\n                             "
 "  }else{ \n                                            "
 "     discard;\n                                      "
@@ -1002,6 +1109,7 @@ static int id_linecol_s_line = -1;
 static int id_linecol_color_offset = -1;
 static int id_linecol_emu_height = -1;
 static int id_linecol_vheight = -1;
+static int id_linecol_lcadd = -1;
 
 int Ygl_uniformLinecolorInsert(void * p)
 {
@@ -1015,6 +1123,7 @@ int Ygl_uniformLinecolorInsert(void * p)
   glUniform4fv(id_linecol_color_offset, 1, prg->color_offset_val);
   glUniform1f(id_linecol_emu_height, (float)_Ygl->rheight / (float)_Ygl->height);
   glUniform1f(id_linecol_vheight, (float)_Ygl->height);
+  glUniform1f(id_linecol_lcadd, (Vdp2Regs->CCCTL & 0x100) ? 1.0f : 0.0f);   /* [yabause] colour calculation "add" (CCMD) */
 
   glActiveTexture(GL_TEXTURE1);
   glBindTexture(GL_TEXTURE_2D, _Ygl->lincolor_tex);
@@ -1231,6 +1340,10 @@ int YglProgramInit()
    idfrom = glGetUniformLocation(_prgid[PG_VDP2_DRAWFRAMEBUFF], (const GLchar *)"u_from");
    idto   = glGetUniformLocation(_prgid[PG_VDP2_DRAWFRAMEBUFF], (const GLchar *)"u_to");
    idcoloroffset = glGetUniformLocation(_prgid[PG_VDP2_DRAWFRAMEBUFF], (const GLchar *)"u_coloroffset");
+   idccrt0 = glGetUniformLocation(_prgid[PG_VDP2_DRAWFRAMEBUFF], (const GLchar *)"u_ccrt0");   /* [yabause] */
+   idccrt1 = glGetUniformLocation(_prgid[PG_VDP2_DRAWFRAMEBUFF], (const GLchar *)"u_ccrt1");
+   idcchi0 = glGetUniformLocation(_prgid[PG_VDP2_DRAWFRAMEBUFF], (const GLchar *)"u_cchi0");
+   idcchi1 = glGetUniformLocation(_prgid[PG_VDP2_DRAWFRAMEBUFF], (const GLchar *)"u_cchi1");
 
 
 
@@ -1269,6 +1382,23 @@ int YglProgramInit()
    id_fbowidth = glGetUniformLocation(_prgid[PG_VFP1_GOURAUDSAHDING_HALFTRANS], (const GLchar *)"u_fbowidth");
    id_fboheight = glGetUniformLocation(_prgid[PG_VFP1_GOURAUDSAHDING_HALFTRANS], (const GLchar *)"u_fbohegiht");
 
+   /* [yabause] shadow of the VDP1. Sprites decoded on the GPU read no atlas, so the decoding version
+      is needed when they are on; if the program does not compile, shadows are drawn as before */
+   YGLLOG("PG_VFP1_GOURAUDSAHDING_SHADOW\n");
+   yglm_v1shadow_ok = (YglInitShader(PG_VFP1_GOURAUDSAHDING_SHADOW, pYglprg_vdp1_gouraudshading_hf_v,
+                                     yglm_v1gpu_ok ? pYglprg_vdp1_shadow_f : pYglprg_vdp1_shadow_f_atlas) == 0);
+   if (!yglm_v1shadow_ok)
+      YuiMsg("[ygl] VDP1 shadow shader rejected: shadow sprites drawn as normal sprites\n");
+   else
+   {
+      id_sh_sprite = glGetUniformLocation(_prgid[PG_VFP1_GOURAUDSAHDING_SHADOW], (const GLchar *)"u_sprite");
+      id_sh_fbo = glGetUniformLocation(_prgid[PG_VFP1_GOURAUDSAHDING_SHADOW], (const GLchar *)"u_fbo");
+      id_v1ram_s = glGetUniformLocation(_prgid[PG_VFP1_GOURAUDSAHDING_SHADOW], (const GLchar *)"s_v1ram");
+      id_v1pal_s = glGetUniformLocation(_prgid[PG_VFP1_GOURAUDSAHDING_SHADOW], (const GLchar *)"s_v1pal");
+      id_sh_fbowidth = glGetUniformLocation(_prgid[PG_VFP1_GOURAUDSAHDING_SHADOW], (const GLchar *)"u_fbowidth");
+      id_sh_fboheight = glGetUniformLocation(_prgid[PG_VFP1_GOURAUDSAHDING_SHADOW], (const GLchar *)"u_fbohegiht");
+   }
+
    YGLLOG("PG_WINDOW\n");
    //
    if( YglInitShader( PG_WINDOW, pYglprg_window_v, pYglprg_window_f ) != 0 )
@@ -1292,6 +1422,7 @@ int YglProgramInit()
    id_linecol_color_offset = glGetUniformLocation(_prgid[PG_LINECOLOR_INSERT], (const GLchar *)"u_color_offset");
    id_linecol_emu_height =   glGetUniformLocation(_prgid[PG_LINECOLOR_INSERT], (const GLchar *)"u_emu_height");
    id_linecol_vheight = glGetUniformLocation(_prgid[PG_LINECOLOR_INSERT], (const GLchar *)"u_vheight");
+   id_linecol_lcadd = glGetUniformLocation(_prgid[PG_LINECOLOR_INSERT], (const GLchar *)"u_lcadd");   /* [yabause] */
 
    //
    if (YglInitShader(PG_VDP2_DRAWFRAMEBUFF_LINECOLOR, pYglprg_vdp2_drawfb_linecolor_v, pYglprg_vdp2_drawfb_linecolor_f) != 0)
@@ -1303,7 +1434,10 @@ int YglProgramInit()
    idcoloroffset_linecolor = glGetUniformLocation(_prgid[PG_VDP2_DRAWFRAMEBUFF_LINECOLOR], (const GLchar *)"u_coloroffset");
    id_fblinecol_s_line = glGetUniformLocation(_prgid[PG_VDP2_DRAWFRAMEBUFF_LINECOLOR], (const GLchar *)"s_line");
    id_fblinecol_emu_height = glGetUniformLocation(_prgid[PG_VDP2_DRAWFRAMEBUFF_LINECOLOR], (const GLchar *)"u_emu_height");
-   id_fblinecol_vheight = glGetUniformLocation(_prgid[PG_LINECOLOR_INSERT], (const GLchar *)"u_vheight");
+   id_fblinecol_vheight = glGetUniformLocation(_prgid[PG_VDP2_DRAWFRAMEBUFF_LINECOLOR], (const GLchar *)"u_vheight");   /* [yabause] was read from PG_LINECOLOR_INSERT */
+   id_fblinecol_cchi0 = glGetUniformLocation(_prgid[PG_VDP2_DRAWFRAMEBUFF_LINECOLOR], (const GLchar *)"u_cchi0");   /* [yabause] */
+   id_fblinecol_cchi1 = glGetUniformLocation(_prgid[PG_VDP2_DRAWFRAMEBUFF_LINECOLOR], (const GLchar *)"u_cchi1");
+   id_fblinecol_lcalpha = glGetUniformLocation(_prgid[PG_VDP2_DRAWFRAMEBUFF_LINECOLOR], (const GLchar *)"u_lcalpha");
 
    //
    if (YglInitShader(PG_VDP2_DRAWFRAMEBUFF_ADDCOLOR, pYglprg_vdp2_drawfb_v, pYglprg_vdp2_drawfb_addcolor_f) != 0)
@@ -1486,6 +1620,15 @@ int YglProgramChange( YglLevel * level, int prgid )
       current->mtxTexture      = glGetUniformLocation(_prgid[PG_VFP1_GOURAUDSAHDING_HALFTRANS],(const GLchar *)"u_texMatrix");
 
 
+   }else if( prgid == PG_VFP1_GOURAUDSAHDING_SHADOW )   /* [yabause] VDP1 shadow */
+   {
+      level->prg[level->prgcurrent].setupUniform = Ygl_uniformGlowShadingShadow;
+      level->prg[level->prgcurrent].cleanupUniform = Ygl_cleanupGlowShadingShadow;
+      current->vertexp = 0;
+      current->texcoordp = 1;
+      level->prg[level->prgcurrent].vaid = 2;
+      current->mtxModelView    = glGetUniformLocation(_prgid[PG_VFP1_GOURAUDSAHDING_SHADOW],(const GLchar *)"u_mvpMatrix");
+      current->mtxTexture      = glGetUniformLocation(_prgid[PG_VFP1_GOURAUDSAHDING_SHADOW],(const GLchar *)"u_texMatrix");
    }else if( prgid == PG_VDP2_ADDBLEND )
    {
       level->prg[level->prgcurrent].setupUniform = Ygl_uniformAddBlend;
@@ -1494,6 +1637,10 @@ int YglProgramChange( YglLevel * level, int prgid )
       current->texcoordp = 1;
       current->mtxModelView    = glGetUniformLocation(_prgid[PG_NORMAL],(const GLchar *)"u_mvpMatrix");
       current->mtxTexture      = glGetUniformLocation(_prgid[PG_NORMAL],(const GLchar *)"u_texMatrix");
+      /* [yabause] PG_VDP2_ADDBLEND runs the program of PG_NORMAL: its colour offset and texture unit too
+         (Ygl_uniformAddBlend) */
+      current->color_offset    = glGetUniformLocation(_prgid[PG_NORMAL], (const GLchar *)"u_color_offset");
+      current->tex0 = glGetUniformLocation(_prgid[PG_NORMAL], (const GLchar *)"s_texture");
    }else if( prgid == PG_VDP2_STARTWINDOW )
    {
       level->prg[level->prgcurrent].setupUniform = Ygl_uniformStartVDP2Window;
@@ -1693,6 +1840,108 @@ int YglBlitFramebuffer(u32 srcTexture, u32 targetFbo, float w, float h) {
   glEnable(GL_DEPTH_TEST);
   glEnable(GL_BLEND);
 
+  return 0;
+}
+/* [yabause] Program of YglBlitRects: as the one of YglBlitFramebuffer, but its sources are textures
+   written by the CPU. With glsub (Direct3D 9) those keep the bytes R, G, B, A in memory and the HLSL
+   reads them through glsub_cpu (with the plain blit, red and blue come out swapped); in OpenGL it is
+   the same shader as the blit. */
+static int blitcpu_prg = -1;
+static int blitcpu_u_w;
+static int blitcpu_u_h;
+
+#if defined(YGL_REAL_GL)
+#define YGL_BLITCPU_F fblit_img
+#else
+static const char fblitcpu_img[] = YGLM_HLSL_BLITCPU_F;
+#define YGL_BLITCPU_F fblitcpu_img
+#endif
+
+/* [yabause] YglInit: the programs of the previous GL context are gone (a game launched again) */
+void YglBlitResetPrograms(void)
+{
+  blit_prg = -1;
+  blitcpu_prg = -1;
+}
+
+static int YglBlitCpuProgram(void)
+{
+  GLuint vshader;
+  GLuint fshader;
+  GLint compiled, linked;
+  GLuint prg;
+  const GLchar * v_src[] = { vblit_img, NULL };
+  const GLchar * f_src[] = { YGL_BLITCPU_F, NULL };
+
+  if (blitcpu_prg != -1)
+    return 0;
+  prg = glCreateProgram();
+  if (prg == 0)
+    return -1;
+  vshader = glCreateShader(GL_VERTEX_SHADER);
+  fshader = glCreateShader(GL_FRAGMENT_SHADER);
+  glShaderSource(vshader, 1, v_src, NULL);
+  glCompileShader(vshader);
+  glGetShaderiv(vshader, GL_COMPILE_STATUS, &compiled);
+  if (compiled == GL_FALSE) {
+    YuiMsg("[ygl] YglBlitRects: vertex shader rejected\n");
+    Ygl_printShaderError(vshader);
+    return -1;
+  }
+  glShaderSource(fshader, 1, f_src, NULL);
+  glCompileShader(fshader);
+  glGetShaderiv(fshader, GL_COMPILE_STATUS, &compiled);
+  if (compiled == GL_FALSE) {
+    YuiMsg("[ygl] YglBlitRects: fragment shader rejected\n");
+    Ygl_printShaderError(fshader);
+    return -1;
+  }
+  glAttachShader(prg, vshader);
+  glAttachShader(prg, fshader);
+  glLinkProgram(prg);
+  glGetProgramiv(prg, GL_LINK_STATUS, &linked);
+  if (linked == GL_FALSE) {
+    YuiMsg("[ygl] YglBlitRects: link error\n");
+    Ygl_printShaderError(prg);
+    return -1;
+  }
+  glUseProgram(prg);
+  glUniform1i(glGetUniformLocation(prg, "u_Src"), 0);
+  blitcpu_u_w = glGetUniformLocation(prg, "u_w");
+  blitcpu_u_h = glGetUniformLocation(prg, "u_h");
+  blitcpu_prg = (int)prg;
+  return 0;
+}
+
+
+/* [yabause] Copies rectangles of srcTexture onto the same places of the frame buffer object (the dots
+   the CPU wrote into the VDP1 frame buffer, YglV1CpuWriteFlush in vidogl.c): pos and uv per vertex, six
+   vertices a rectangle, positions from 0 to 2 over the whole target, as YglBlitFramebuffer. */
+int YglBlitRects(u32 srcTexture, u32 targetFbo, const float *pos, const float *uv, int nvert)
+{
+  if (nvert <= 0)
+    return 0;
+  if (YglBlitCpuProgram() != 0)
+    return -1;
+  glBindFramebuffer(GL_FRAMEBUFFER, targetFbo);
+  glUseProgram(blitcpu_prg);
+  glDisable(GL_DEPTH_TEST);
+  glDisable(GL_BLEND);
+  glEnableVertexAttribArray(0);
+  glEnableVertexAttribArray(1);
+  glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, pos);
+  glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 0, uv);
+  glUniform1f(blitcpu_u_w, 1.0f);
+  glUniform1f(blitcpu_u_h, 1.0f);
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, srcTexture);
+  glDrawArrays(GL_TRIANGLES, 0, nvert);
+  glBindTexture(GL_TEXTURE_2D, _Ygl->texture);   /* unit 0 back on the texture atlas */
+  glDisableVertexAttribArray(0);
+  glDisableVertexAttribArray(1);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glEnable(GL_DEPTH_TEST);
+  glEnable(GL_BLEND);
   return 0;
 }
 

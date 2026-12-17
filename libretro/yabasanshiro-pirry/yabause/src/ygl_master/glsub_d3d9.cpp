@@ -1313,6 +1313,56 @@ extern "C" int YglSubAttach(void *device)
    return 1;
 }
 
+/* [yabause] The end of a game (retro_unload_game): everything made on the device is released. Salvia
+   unloads the core after every game and loads it again for the next one (switchDynamicCore), so this
+   module starts from zero then and YglSubAttach cannot free what the previous game left: its textures
+   (the 2048x1024 atlas alone is three 8 MB textures on the Xbox 360, and an 8 MB copy in memory), render
+   targets, EDRAM surfaces, shaders, pixel buffers and vertex arrays stayed allocated, game after game.
+   The vertex declaration stays on the Xbox 360, and on Windows when the device still has it set (the
+   frontend may draw before it sets its own): a few bytes. */
+extern "C" void YglSubDetach(void)
+{
+   if (!g.dev)
+      return;
+   if (g.acquired)
+      YglSubRelease();
+#if defined(_XBOX)
+   /* the GPU must be done with all of it: the console releases at once */
+   g.dev->BlockUntilIdle();
+#endif
+   free_all_objects();
+#if defined(_XBOX)
+   edram_free();
+   GLSUB_SAFE_RELEASE(g.copy_prog.vs);
+   GLSUB_SAFE_RELEASE(g.copy_prog.ps);
+#else
+   GLSUB_SAFE_RELEASE(g.out_ds);
+   GLSUB_SAFE_RELEASE(g.sb);
+#endif
+   if (g.out_keep && g.out_keep != g.out_tex)
+      bury(g.out_keep);
+   g.out_keep = 0;
+   bury(g.out_tex);
+   g.out_tex = 0;
+   g.out_given = 0;
+#if defined(_XBOX)
+   release_graves();
+#endif
+#if !defined(_XBOX)   /* GetVertexDeclaration adds a reference on Windows; the console is not relied upon for that */
+   if (g.decl)
+   {
+      IDirect3DVertexDeclaration9 *cur = 0;
+      if (SUCCEEDED(g.dev->GetVertexDeclaration(&cur)) && cur != g.decl)
+         GLSUB_SAFE_RELEASE(g.decl);
+      if (cur)
+         cur->Release();
+   }
+#endif
+   free(g.verts);
+   memset(&g, 0, sizeof(g));
+   memset(&dg, 0, sizeof(dg));
+}
+
 extern "C" void *YglSubOutputTexture(unsigned *width, unsigned *height, int *changed)
 {
    *width = (unsigned)g.out_w;

@@ -239,6 +239,7 @@ void ToggleVDP1(void);
 extern int g_v1shadow;
 extern int g_v1shadow_mode;
 void VIDSoftShadowReset(void);
+void VIDSoftShadowDeInit(void);   /* [yabause] end of a game: its memory (vidsoft.c) */
 void VIDSoftShadowEnable(void);
 void VIDSoftShadowDrawStart(void);
 void VIDSoftShadowDraw(int cmd, u8 * ram, Vdp1 * regs);
@@ -252,6 +253,8 @@ void VIDSoftShadowRecordCmd(u8 * ram, u32 addr);
 void VIDSoftShadowNoteErase(void);
 void VIDSoftShadowNoteChange(void);
 void VIDSoftShadowLoadBuffer(int other, const u16 * words);
+int VIDSoftShadowOutside(u32 addr);
+u16 Vdp1FrameBufferCpuWord(int other, u32 addr);
 
 #if defined (__cplusplus)
 }

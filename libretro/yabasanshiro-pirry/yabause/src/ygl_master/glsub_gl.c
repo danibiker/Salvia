@@ -23,6 +23,9 @@ void *YglSubOutputTexture(unsigned *width, unsigned *height, int *changed)
 void YglSubRelease(void)
 {
 }
+void YglSubDetach(void)
+{
+}
 
 
 #endif

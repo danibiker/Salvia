@@ -338,6 +338,63 @@ YGLM_HLSL_V1_SAMPLE \
 "  return o;\n" \
 "}\n"
 
+/* [yabause] shadow of the VDP1 (colour calculation 1, Mednafen vdp1_common.h): the sprite gives only its
+   shape; under each of its pixels that is not transparent a drawn frame buffer pixel is halved (alpha, the
+   priority, kept) and an empty one stays empty. The MSB of the pixel is not in this frame buffer: every
+   drawn pixel is halved, the hardware halves only the RGB ones. Straight-line code with clip at the end,
+   as in the programs above (the Xbox 360 microcode compiler failed on branching) */
+#define YGLM_GLSL_VDP1_SHADOW_F \
+YGLM_GLSL_PRELUDE \
+"uniform sampler2D u_sprite;\n" \
+"uniform sampler2D u_fbo;\n" \
+"uniform int u_fbowidth;\n" \
+"uniform int u_fbohegiht;\n" \
+"in vec4 v_texcoord;\n" \
+"in vec4 v_vtxcolor;\n" \
+"in vec4 v_v1p;\n" \
+"out vec4 fragColor;\n" \
+YGLM_GLSL_V1_SPRITE \
+"void main() {\n" \
+"  vec2 faddr = vec2(gl_FragCoord.x / float(u_fbowidth), gl_FragCoord.y / float(u_fbohegiht));\n" \
+YGLM_GLSL_V1_SAMPLE \
+"  vec4 fboColor = texture(u_fbo, faddr);\n" \
+"  if (spriteColor.a == 0.0 || fboColor.a == 0.0) discard;\n" \
+"  fragColor = vec4(fboColor.rgb * 0.5, fboColor.a);\n" \
+"}\n"
+
+#define YGLM_HLSL_VDP1_SHADOW_F \
+"sampler2D u_sprite;\n" \
+"sampler2D u_fbo;\n" \
+"float u_fbowidth;\n" \
+"float u_fbohegiht;\n" \
+YGLM_HLSL_V1_SPRITE \
+"float4 main(float4 tc : TEXCOORD0, float4 vc : TEXCOORD1, float4 vp : TEXCOORD2, float2 vpos : VPOS) : COLOR0\n" \
+"{\n" \
+"  float2 faddr = glsub_fragcoord(vpos) / float2(u_fbowidth, u_fbohegiht);\n" \
+YGLM_HLSL_V1_SAMPLE \
+"  float4 fb = tex2Dlod(u_fbo, float4(faddr, 0.0, 0.0));\n" \
+"  float keep = min(sc.a, fb.a) > 0.0 ? 1.0 : -1.0;\n" \
+"  float4 o = float4(fb.rgb * 0.5, fb.a);\n" \
+"  clip(keep);\n" \
+"  return o;\n" \
+"}\n"
+
+#define YGLM_HLSL_VDP1_SHADOW_F_ATLAS \
+"sampler2D u_sprite;\n" \
+"sampler2D u_fbo;\n" \
+"float u_fbowidth;\n" \
+"float u_fbohegiht;\n" \
+"float4 main(float4 tc : TEXCOORD0, float4 vc : TEXCOORD1, float2 vpos : VPOS) : COLOR0\n" \
+"{\n" \
+"  float2 faddr = glsub_fragcoord(vpos) / float2(u_fbowidth, u_fbohegiht);\n" \
+"  float4 sc = glsub_cpu(tex2Dlod(u_sprite, float4(tc.xy / tc.w, 0.0, 0.0)));\n" \
+"  float4 fb = tex2Dlod(u_fbo, float4(faddr, 0.0, 0.0));\n" \
+"  float keep = min(sc.a, fb.a) > 0.0 ? 1.0 : -1.0;\n" \
+"  float4 o = float4(fb.rgb * 0.5, fb.a);\n" \
+"  clip(keep);\n" \
+"  return o;\n" \
+"}\n"
+
 #define YGLM_HLSL_VDP1_HALFTRANS_F \
 "sampler2D u_sprite;\n" \
 "sampler2D u_fbo;\n" \
@@ -381,11 +438,22 @@ YGLM_HLSL_V1_SAMPLE \
 "  float depth = (additional - hi * 8.0) / 10.0 + 0.05;\n" \
 "  float keep = (depth < u_from || depth > u_to || alpha <= 0.0) ? -1.0 : 1.0;\n"
 
+/* [yabause] colour calculation with the ratio of the second image (CCRTMD), see YGLM_GLSL_FB_CCRTMD in yglshaderes.c */
+#define YGLM_HLSL_FB_CCRTMD \
+"  float pr = additional - hi * 8.0;\n" \
+"  float second = dot(u_ccrt0, float4(pr == 0.0, pr == 1.0, pr == 2.0, pr == 3.0)) + dot(u_ccrt1, float4(pr == 4.0, pr == 5.0, pr == 6.0, pr == 7.0));\n" \
+"  float iscc = (any(u_cchi0 == float4(hi, hi, hi, hi)) || any(u_cchi1 == float4(hi, hi, hi, hi))) ? 1.0 : 0.0;\n" \
+"  o.c.a = (second >= 0.0 && iscc > 0.0) ? second : o.c.a;\n"
+
 #define YGLM_HLSL_DRAWFB_F \
 "sampler2D s_vdp1FrameBuffer;\n" \
 "float u_from;\n" \
 "float u_to;\n" \
 "float4 u_coloroffset;\n" \
+"float4 u_ccrt0;\n" \
+"float4 u_ccrt1;\n" \
+"float4 u_cchi0;\n" \
+"float4 u_cchi1;\n" \
 "struct PO { float4 c : COLOR0; float d : DEPTH; };\n" \
 "PO main(float2 tc : TEXCOORD0)\n" \
 "{\n" \
@@ -393,6 +461,7 @@ YGLM_HLSL_V1_SAMPLE \
 YGLM_HLSL_FB_DECODE \
 "  o.c = fb + u_coloroffset;\n" \
 "  o.c.a = alpha + 7.0 / 255.0;\n" \
+YGLM_HLSL_FB_CCRTMD \
 "  o.d = (depth + 1.0) / 2.0;\n" \
 "  clip(keep);\n" \
 "  return o;\n" \
@@ -406,6 +475,9 @@ YGLM_HLSL_FB_DECODE \
 "float u_emu_height;\n" \
 "sampler2D s_line;\n" \
 "float u_vheight;\n" \
+"float4 u_cchi0;\n" \
+"float4 u_cchi1;\n" \
+"float u_lcalpha;\n" \
 "struct PO { float4 c : COLOR0; float d : DEPTH; };\n" \
 "PO main(float2 tc : TEXCOORD0, float2 vpos : VPOS)\n" \
 "{\n" \
@@ -413,7 +485,11 @@ YGLM_HLSL_FB_DECODE \
 YGLM_HLSL_FB_DECODE \
 "  float lx = floor((u_vheight - glsub_fragcoord(vpos).y) * u_emu_height);\n" \
 "  float4 lncol = glsub_fetch_cpu(s_line, float2(lx, 0.0), float2(512.0, 1.0));\n" \
-"  o.c = fb + u_coloroffset + lncol;\n" \
+"  float iscc = (any(u_cchi0 == float4(hi, hi, hi, hi)) || any(u_cchi1 == float4(hi, hi, hi, hi))) ? 1.0 : 0.0;\n" \
+"  float a = (u_lcalpha >= 0.0) ? u_lcalpha : alpha + 7.0 / 255.0;\n" \
+"  o.c = fb;\n" \
+"  o.c.rgb = (iscc > 0.0) ? fb.rgb * a + lncol.rgb * (1.0 - a) : fb.rgb;\n" \
+"  o.c = o.c + u_coloroffset;\n" \
 "  o.c.a = 1.0;\n" \
 "  o.d = (depth + 1.0) / 2.0;\n" \
 "  clip(keep);\n" \
@@ -442,6 +518,7 @@ YGLM_HLSL_FB_DECODE \
 "float4 u_color_offset;\n" \
 "float u_emu_height;\n" \
 "float u_vheight;\n" \
+"float u_lcadd;\n" \
 "sampler2D s_texture;\n" \
 "sampler2D s_line;\n" \
 "float4 main(float4 tc : TEXCOORD0, float2 vpos : VPOS) : COLOR0\n" \
@@ -449,7 +526,8 @@ YGLM_HLSL_FB_DECODE \
 "  float lx = floor((u_vheight - glsub_fragcoord(vpos).y) * u_emu_height);\n" \
 "  float4 txcol = glsub_fetch_cpu(s_texture, floor(tc.xy), float2(2048.0, 1024.0));\n" \
 "  float4 lncol = glsub_fetch_cpu(s_line, float2(lx, 0.0), float2(512.0, 1.0));\n" \
-"  float4 o = txcol + u_color_offset + lncol;\n" \
+"  float4 o = (u_lcadd > 0.5) ? txcol + lncol : float4(txcol.rgb * txcol.a + lncol.rgb * (1.0 - txcol.a), 1.0);\n" \
+"  o = o + u_color_offset;\n" \
 "  o.a = 1.0;\n" \
 "  clip(txcol.a > 0.0 ? 1.0 : -1.0);\n" \
 "  return o;\n" \
@@ -473,6 +551,14 @@ YGLM_HLSL_FB_DECODE \
 "float4 main(float2 uv : TEXCOORD0) : COLOR0\n" \
 "{\n" \
 "  return tex2D(u_Src, uv);\n" \
+"}\n"
+
+/* YglBlitRects: the source is a texture written by the CPU (bytes R, G, B, A), read through glsub_cpu */
+#define YGLM_HLSL_BLITCPU_F \
+"sampler2D u_Src;\n" \
+"float4 main(float2 uv : TEXCOORD0) : COLOR0\n" \
+"{\n" \
+"  return glsub_cpu(tex2D(u_Src, uv));\n" \
 "}\n"
 
 

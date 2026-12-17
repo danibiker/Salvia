@@ -2338,9 +2338,12 @@ void VIDSoftDeInit(void)
 
    if (vdp1framebuffer[0])
       free(vdp1framebuffer[0]);
+   vdp1framebuffer[0] = NULL;
 
    if (vdp1framebuffer[1])
       free(vdp1framebuffer[1]);
+   vdp1framebuffer[1] = NULL;   /* [yabause] the VDP1 shadow takes them again when it finds NULL (VIDSoftShadowEnable) */
+   vdp1backframebuffer = vdp1frontframebuffer = NULL;
   
 #if !defined(ANDROID)  
 #ifdef USE_OPENGL
@@ -4206,7 +4209,7 @@ void VIDSoftVdp1EraseFrameBuffer(Vdp1* regs, u8 * back_framebuffer)
    {
       h = (regs->EWRR & 0x1FF) + 1;
       if (h > vdp1height) h = vdp1height;
-      w = ((regs->EWRR >> 6) & 0x3F8) + 8;
+      w = ((regs->EWRR >> 9) & 0x7F) << 3;   /* [yabause] up to X3 * 8 - 1 (Mednafen x_bound): 8 more dots erased the data games keep past the screen */
       if (w > vdp1width) w = vdp1width;
 
       if (vdp1pixelsize == 2)
@@ -4311,6 +4314,9 @@ static int v1erase_pending[2] = { 0, 0 };        /* an erase not applied to the 
 static Vdp1 v1erase_regs[2];                     /* the registers of that erase */
 static int v1rec_cx[2] = { 0, 0 };               /* largest system clipping in each list (inclusive) */
 static int v1rec_cy[2] = { 0, 0 };
+/* [yabause] smallest rectangle holding everything the list drew (inclusive; x1 > x2 when empty): each
+   drawing command is bounded by the system clipping, and by the user clipping when it draws inside it */
+static int v1rec_bx1[2] = { 1, 1 }, v1rec_by1[2] = { 1, 1 }, v1rec_bx2[2] = { 0, 0 }, v1rec_by2[2] = { 0, 0 };
 /* [yabause] VDP1 draws since the CPU last read or wrote the frame buffer (see VIDSoftShadowRecNext) */
 static int v1shadow_idle = 0;
 #define V1SHADOW_IDLE_MAX 30
@@ -4327,6 +4333,21 @@ static void VIDSoftShadowSync(void)
    vdp1frontframebuffer = vdp1framebuffer[v1rec_back ^ 1];
 }
 
+/* [yabause] diagnostics: work of the shadow over 20 ms of host time is reported (stalls of Castlevania SOTN
+   on the Xbox 360) */
+#if YAB_DIAG_ENABLED
+void YuiMsg(const char *format, ...);   /* libretro.c */
+static u64 v1sh_t0;
+#define V1SH_T0() (v1sh_t0 = YabauseGetTicks())
+#define V1SH_T1(what, n) do { const u64 dt_ = YabauseGetTicks() - v1sh_t0; \
+   if (yabsys.tickfreq && dt_ * 1000 > yabsys.tickfreq * 20) \
+      YuiMsg("[V1SHADOW] slow: %.1f ms %s (%d), lists %d/%d, rect %d,%d-%d,%d\n", (double)dt_ * 1000.0 / (double)yabsys.tickfreq, \
+         what, (int)(n), v1rec_n[0], v1rec_n[1], v1rec_bx1[v1rec_back], v1rec_by1[v1rec_back], v1rec_bx2[v1rec_back], v1rec_by2[v1rec_back]); } while (0)
+#else
+#define V1SH_T0() ((void)0)
+#define V1SH_T1(what, n) ((void)0)
+#endif
+
 static void VIDSoftShadowListReset(int b)
 {
    v1rec_n[b] = 0;
@@ -4334,6 +4355,8 @@ static void VIDSoftShadowListReset(int b)
    v1rec_regs_set[b] = 0;
    v1rec_cx[b] = 0;
    v1rec_cy[b] = 0;
+   v1rec_bx1[b] = v1rec_by1[b] = 1;
+   v1rec_bx2[b] = v1rec_by2[b] = 0;
 }
 
 void VIDSoftShadowReset(void)
@@ -4348,6 +4371,83 @@ void VIDSoftShadowReset(void)
    }
 }
 
+/* [yabause] The end of a game (Vdp1DeInit): the command lists and, with the GPU renderer, the two software
+   buffers of the shadow (VIDSoftShadowEnable; the software renderer frees its own in VIDSoftDeInit). Salvia
+   loads the core again for every game, and these 1 MB were left behind each time. */
+void VIDSoftShadowDeInit(void)
+{
+   int i;
+   for (i = 0; i < 2; i++)
+   {
+      free(v1rec[i]);
+      v1rec[i] = NULL;
+      VIDSoftShadowListReset(i);
+      v1erase_pending[i] = 0;
+   }
+   if (VIDSoftShadowUsable())
+   {
+      for (i = 0; i < 2; i++)
+      {
+         free(vdp1framebuffer[i]);
+         vdp1framebuffer[i] = NULL;
+      }
+      vdp1backframebuffer = vdp1frontframebuffer = NULL;
+   }
+   g_v1shadow = 0;
+   v1shadow_idle = 0;
+   v1rec_back = 1;
+}
+
+/* [yabause] A frame buffer word VDP1 cannot have drawn or erased: past the largest system clipping of the
+   recorded lists and of the current registers, and past the erase window. The CPU copy of the buffers
+   (vdp1.cpp) holds such a word exactly, so it is read and written there without the shadow. Castlevania SOTN
+   keeps the graphics of the items in columns 384-511 and copies them to VDP1 RAM when an item drops: turning
+   the shadow on for that read drew in software the 1250 commands recorded since the last erase (the game
+   clears the screen with a polygon from row 12, which is not taken as an erase): 39 ms on a PC, up to seconds
+   on the Xbox 360. And the shadow started from zero, so the graphics read back as 0: invisible items. */
+int VIDSoftShadowOutside(u32 addr)
+{
+   const int mode = Vdp1Regs->TVMR & 7;
+   int x, y, cx, cy, ex, ey;
+   addr &= 0x3FFFF;
+   if (mode == 1)
+   {
+      y = (int)(addr >> 10); x = (int)(addr & 0x3FF); ex = (Vdp1Regs->EWRR >> 9) * 16;
+   }
+   else if (mode == 3)
+   {
+      y = (int)(addr >> 9); x = (int)(addr & 0x1FF); ex = (Vdp1Regs->EWRR >> 9) * 16;
+   }
+   else
+   {
+      y = (int)(addr >> 10); x = (int)((addr & 0x3FF) >> 1); ex = ((Vdp1Regs->EWRR >> 9) & 0x7F) << 3;
+   }
+   ey = (Vdp1Regs->EWRR & 0x1FF) + 1;
+   cx = Vdp1Regs->systemclipX2;
+   if (v1rec_cx[0] > cx) cx = v1rec_cx[0];
+   if (v1rec_cx[1] > cx) cx = v1rec_cx[1];
+   if (ex - 1 > cx) cx = ex - 1;
+   cy = Vdp1Regs->systemclipY2;
+   if (v1rec_cy[0] > cy) cy = v1rec_cy[0];
+   if (v1rec_cy[1] > cy) cy = v1rec_cy[1];
+   if (ey - 1 > cy) cy = ey - 1;
+   return x > cx || y > cy;
+}
+
+/* [yabause] the software buffers start from the CPU copies of the two frame buffers, not from zero: what the
+   CPU wrote while the shadow was off stays (see VIDSoftShadowOutside) */
+static void VIDSoftShadowSeed(void)
+{
+   int other;
+   u32 i;
+   for (other = 0; other < 2; other++)
+   {
+      vdp1backframebuffer = vdp1framebuffer[other ? (v1rec_back ^ 1) : v1rec_back];
+      for (i = 0; i < 0x40000; i += 2)
+         VIDSoftVdp1WriteFrameBuffer(1, i, Vdp1FrameBufferCpuWord(other, i));
+   }
+}
+
 void VIDSoftShadowEnable(void)
 {
    if (g_v1shadow || !VIDSoftShadowUsable())
@@ -4358,8 +4458,9 @@ void VIDSoftShadowEnable(void)
       vdp1framebuffer[1] = (u8 *)calloc(sizeof(u8), 0x40000);
    if (vdp1framebuffer[0] == NULL || vdp1framebuffer[1] == NULL)
       return;
-   memset(vdp1framebuffer[0], 0, 0x40000);
-   memset(vdp1framebuffer[1], 0, 0x40000);
+   V1SH_T0();
+   VIDSoftShadowSeed();   /* [yabause] from the CPU copies, not from zero */
+   V1SH_T1("seeding the software buffers", 0);
    g_v1shadow = 1;
    v1shadow_idle = 0;
    VIDSoftShadowSync();
@@ -4431,7 +4532,9 @@ static void VIDSoftShadowCatchUp(void)
    }
    if (v1rec[b] != NULL && v1rec_done[b] < v1rec_n[b])
    {
+      V1SH_T0();
       VIDSoftShadowReplayList(b, v1rec_done[b], v1rec_n[b]);
+      V1SH_T1("drawing commands", v1rec_n[b] - v1rec_done[b]);
       v1rec_done[b] = v1rec_n[b];
    }
 }
@@ -4476,9 +4579,26 @@ static void VIDSoftShadowNoteClip(int b, int cx, int cy)
    if (cy > v1rec_cy[b]) v1rec_cy[b] = cy;
 }
 
+/* [yabause] The commands a CPU access may have to draw in software are bounded: at each draw start a list
+   whose commands not drawn yet exceed V1REC_KEEP starts again (the older ones are not drawn: what the shadow
+   already did when a list was full and nobody read the frame buffer), and the shadow turns off after
+   V1SHADOW_IDLE_MAX draws without a CPU access, checked here instead of only when a list was full. Castlevania
+   SOTN keeps no list short in some places (it draws over row 0 there): its frame buffer reads drew 2000 to 4000
+   commands, 0.3 to 0.7 s on the Xbox 360 each time an item dropped. */
+#define V1REC_KEEP 64
 void VIDSoftShadowRecordStart(void)
 {
-   v1rec_entry *e = VIDSoftShadowRecNext();
+   const int b = v1rec_back;
+   v1rec_entry *e;
+   if (g_v1shadow && v1shadow_idle >= V1SHADOW_IDLE_MAX)
+      g_v1shadow = 0;
+   if (v1rec_n[b] - (g_v1shadow ? v1rec_done[b] : 0) > V1REC_KEEP)
+   {
+      v1rec_n[b] = 0;
+      v1rec_done[b] = 0;
+      v1rec_regs_set[b] = 0;
+   }
+   e = VIDSoftShadowRecNext();
    if (e == NULL) return;
    e->addr = 0xFFFFFFFF;
    e->ux1 = Vdp1Regs->userclipX1; e->uy1 = Vdp1Regs->userclipY1;
@@ -4515,8 +4635,17 @@ static int VIDSoftShadowCovers(u8 * ram, u32 addr, int b)
    /* an upright rectangle A B C D, from its top left corner clockwise */
    if (ay != by || qy != dy || ax != dx || bx != qx)
       return 0;
+   /* [yabause] or it covers everything the list drew (v1rec_bx1..): Castlevania SOTN clears with a polygon
+      from row 12 and draws the rest inside a user clipping from row 12, so its lists never started again
+      (FBCR manual change, no erase) and turning the shadow on drew thousands of commands in software: 2 to
+      3 s on the Xbox 360 when the game clears the frame buffer with the CPU between two areas */
+   if (v1rec_bx1[b] <= v1rec_bx2[b] && ax <= v1rec_bx1[b] && ay <= v1rec_by1[b] && bx >= v1rec_bx2[b] && qy >= v1rec_by2[b])
+      return 1;
    return ax <= 0 && ay <= 0 && bx >= cx && qy >= cy;
 }
+
+/* [yabause] a VDP1 vertex coordinate as the drawing uses it: 12 bits, signed */
+#define V1SX12(v) ((s16)(((v) & 0x800) ? ((v) | 0xF800) : ((v) & 0x7FF)))
 
 void VIDSoftShadowRecordCmd(u8 * ram, u32 addr)
 {
@@ -4537,6 +4666,72 @@ void VIDSoftShadowRecordCmd(u8 * ram, u32 addr)
    e->addr = addr & 0x7FFFF;
    for (k = 0; k < 32; k++)
       e->cmd[k] = T1ReadByte(ram, (addr + k) & 0x7FFFF);
+   if ((ctrl & 0xF) <= 7)
+   {
+      /* [yabause] where this drawing command can draw (see v1rec_bx1) */
+      const u16 pmod = T1ReadWord(ram, (addr + 0x4) & 0x7FFFF);
+      int x1 = 0, y1 = 0, x2 = Vdp1Regs->systemclipX2, y2 = Vdp1Regs->systemclipY2;
+      if ((pmod & 0x600) == 0x400)   /* user clipping on, drawn inside it */
+      {
+         if ((int)Vdp1Regs->userclipX1 > x1) x1 = Vdp1Regs->userclipX1;
+         if ((int)Vdp1Regs->userclipY1 > y1) y1 = Vdp1Regs->userclipY1;
+         if ((int)Vdp1Regs->userclipX2 < x2) x2 = Vdp1Regs->userclipX2;
+         if ((int)Vdp1Regs->userclipY2 < y2) y2 = Vdp1Regs->userclipY2;
+      }
+      {
+         /* and by its vertices (a scaled sprite keeps the clipping bounds) */
+         const int t = ctrl & 0xF;
+         int vx1 = 0, vy1 = 0, vx2 = -1, vy2 = -1, nv = 0, k2;
+         s16 vx[4], vy[4];
+         if (t == 0)
+         {
+            const u16 size = T1ReadWord(ram, (addr + 0xA) & 0x7FFFF);
+            vx[0] = V1SX12(T1ReadWord(ram, (addr + 0x0C) & 0x7FFFF));
+            vy[0] = V1SX12(T1ReadWord(ram, (addr + 0x0E) & 0x7FFFF));
+            vx[1] = (s16)(vx[0] + ((size >> 8) & 0x3F) * 8 - 1);
+            vy[1] = (s16)(vy[0] + (size & 0xFF) - 1);
+            nv = 2;
+         }
+         else if (t != 1)
+         {
+            nv = (t == 6) ? 2 : 4;
+            for (k2 = 0; k2 < nv; k2++)
+            {
+               vx[k2] = V1SX12(T1ReadWord(ram, (addr + 0x0C + k2 * 4) & 0x7FFFF));
+               vy[k2] = V1SX12(T1ReadWord(ram, (addr + 0x0E + k2 * 4) & 0x7FFFF));
+            }
+         }
+         for (k2 = 0; k2 < nv; k2++)
+         {
+            const int px = vx[k2] + Vdp1Regs->localX, py = vy[k2] + Vdp1Regs->localY;
+            if (k2 == 0 || px < vx1) vx1 = px;
+            if (k2 == 0 || py < vy1) vy1 = py;
+            if (k2 == 0 || px > vx2) vx2 = px;
+            if (k2 == 0 || py > vy2) vy2 = py;
+         }
+         if (nv > 0)
+         {
+            if (vx1 > x1) x1 = vx1;
+            if (vy1 > y1) y1 = vy1;
+            if (vx2 < x2) x2 = vx2;
+            if (vy2 < y2) y2 = vy2;
+         }
+      }
+      if (x1 <= x2 && y1 <= y2)
+      {
+         if (v1rec_bx1[b] > v1rec_bx2[b])
+         {
+            v1rec_bx1[b] = x1; v1rec_by1[b] = y1; v1rec_bx2[b] = x2; v1rec_by2[b] = y2;
+         }
+         else
+         {
+            if (x1 < v1rec_bx1[b]) v1rec_bx1[b] = x1;
+            if (y1 < v1rec_by1[b]) v1rec_by1[b] = y1;
+            if (x2 > v1rec_bx2[b]) v1rec_bx2[b] = x2;
+            if (y2 > v1rec_by2[b]) v1rec_by2[b] = y2;
+         }
+      }
+   }
 }
 
 void VIDSoftShadowNoteErase(void)
@@ -4583,6 +4778,13 @@ void VIDSoftShadowRead(u32 type, u32 addr, void * out)
    go first */
 void VIDSoftShadowCpuWrite(u32 type, u32 addr, u32 val)
 {
+   if (VIDSoftShadowOutside(addr))
+   {
+      /* [yabause] past what VDP1 draws: the CPU copy holds it; the software copy follows only while it is on */
+      if (g_v1shadow)
+         VIDSoftVdp1WriteFrameBuffer(type, addr & 0x3FFFF, val);
+      return;
+   }
    if (!g_v1shadow)
       VIDSoftShadowEnable();
    if (!g_v1shadow)

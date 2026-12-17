@@ -168,6 +168,11 @@ void PerDeInit(void) {
    if (PERCore)
       PERCore->DeInit();
    PERCore = NULL;
+   /* [yabause] the key table of the controllers (PerUpdateConfig) */
+   if (perkeyconfig)
+      free(perkeyconfig);
+   perkeyconfig = NULL;
+   perkeyconfigsize = 0;
 }
 
 //////////////////////////////////////////////////////////////////////////////

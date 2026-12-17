@@ -1609,7 +1609,7 @@ static void check_variables(bool first_run)
           };
 
           /* framerate might have changed, reinitialize audio timings */
-          audio_set_rate(44100, 0);
+          audio_set_rate(SOUND_FREQUENCY, 0);
           
           /* reinitialize I/O region register */
           if (system_hw == SYSTEM_MD)
@@ -1690,7 +1690,7 @@ static void check_variables(bool first_run)
           };
 
           /* framerate might have changed, reinitialize audio timings */
-          audio_set_rate(44100, 0);
+          audio_set_rate(SOUND_FREQUENCY, 0);
 
           /* reinitialize I/O region register */
           if (system_hw == SYSTEM_MD)

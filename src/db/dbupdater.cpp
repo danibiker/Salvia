@@ -35,19 +35,13 @@ DWORD WINAPI DbUpdater::mainScrapThread(LPVOID lpParam){
 
 	for (std::size_t i=0; i < params->emu.size(); i++){
 		strncpy(g_status.emuActual, params->emu[i].name.c_str(), 63);
-
 		ListMenu list(100,100);
 		vector<unique_ptr<FileProps>> files;
 		string extFilter = " " + params->emu[i].rom_extension;
 		extFilter = Constant::replaceAll(extFilter, " ", ".");
 		std::string romsdir = dir.getPathPrefix(params->emu[i].rom_directory, CfgLoader::configMain[cfg::roms_path].valueStr);
-		
-		if (params->emu[i].menu_directory_recursive){
-			dir.listFilesRecursive(romsdir.c_str(), files, extFilter, "", true, false, false);
-		} else {
-			dir.listFiles(romsdir.c_str(), files, extFilter, "", params->emu[i].menu_show_directories, false, false);
-		}
-
+		//Buscamos siempre de forma recursiva, porque el explorador ya se encarga de filtrar 
+		dir.listFilesRecursive(romsdir.c_str(), files, extFilter, "", true, false, false);
 		list.filesToList(files, params->emu[i]);
 		g_status.procesados++;
 	}

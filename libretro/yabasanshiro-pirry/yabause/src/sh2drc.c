@@ -299,6 +299,106 @@ static struct {
 /* [yabause] ADD #imm,Rn found in the delay slot of the closing branch (-1 none), opcodes of a turn */
 static int idle_add_reg = -1, idle_turn_ops;
 
+/* [yabause] Slices that start where no idle or delay loop can start. Every slice not skipped runs both
+   detectors first (DelayLoop, IdleLoop), and they read the code through the memory handlers: about 0.75 us
+   a slice on the Xbox 360, 1.6 ms a frame in Burning Rangers ([PROF/M|S] det), whose doorbells give it 10
+   slices per line and CPU. When the first turn of IdleTurn fails for its opcodes alone (an opcode it does
+   not take, a delay slot, more than 12 opcodes) and no conditional branch or register-built address was on
+   the way, it fails again at that PC as long as the same opcodes are there, whatever the registers; if
+   neither pattern of DelayLoop is at the PC either, the PC goes into this table with the opcodes walked.
+   A hit compares those opcodes with work RAM directly (code written since, Burning Rangers patches its own
+   code, gives a miss and the full check). */
+#define NOTIDLE_SLOTS 1024
+#define NOTIDLE_OPS 16
+static struct { u32 pc; int n; u32 addr[NOTIDLE_OPS]; u16 op[NOTIDLE_OPS]; } notidle[NOTIDLE_SLOTS];
+static int walk_on = 0, walk_dyn = 0, walk_n = 0;   /* opcodes read by the first turn of IdleLoop */
+static u32 walk_addr[NOTIDLE_OPS];
+static u16 walk_op[NOTIDLE_OPS];
+
+static int NotIdleWram(u32 a)
+{
+   const u32 p = a & 0x07FFFFFF;
+   return (a >> 29) <= 1 && (p >= 0x06000000 || (p >= 0x00200000 && p < 0x00300000));
+}
+
+/* a word of work RAM as MappedMemoryReadWord gives it (HighWramMemoryReadWord, LowWramMemoryReadWord) */
+static u16 NotIdleWord(u32 a)
+{
+   return T2ReadWord(((a & 0x07FFFFFF) >= 0x06000000) ? HighWram : LowWram, a & 0xFFFFF);
+}
+
+/* an opcode of the turn, noted while the first turn runs */
+static u32 IdleOp(u32 a)
+{
+   u32 c = 0;
+   const u32 op = MappedMemoryReadWord(a, &c);
+   if (walk_on)
+   {
+      if (walk_n < NOTIDLE_OPS)
+      {
+         walk_addr[walk_n] = a;
+         walk_op[walk_n] = (u16)op;
+      }
+      walk_n++;
+   }
+   return op;
+}
+
+static void NotIdleAdd(u32 pc)
+{
+   const unsigned s = (pc >> 1) & (NOTIDLE_SLOTS - 1);
+   u32 op0, op1;
+   int i, have1 = 0;
+   if (walk_dyn || walk_n < 1 || walk_n >= NOTIDLE_OPS || walk_addr[0] != pc)
+      return;
+   for (i = 0; i < walk_n; i++)
+   {
+      if (!NotIdleWram(walk_addr[i]))
+         return;
+      if (walk_addr[i] == pc + 2)
+         have1 = 1;
+   }
+   if (!have1)
+   {
+      /* DelayLoop reads the next opcode too */
+      u32 c = 0;
+      if (!NotIdleWram(pc + 2))
+         return;
+      walk_addr[walk_n] = pc + 2;
+      walk_op[walk_n] = (u16)MappedMemoryReadWord(pc + 2, &c);
+      walk_n++;
+   }
+   op0 = walk_op[0];
+   op1 = 0;
+   for (i = 0; i < walk_n; i++)
+      if (walk_addr[i] == pc + 2)
+         op1 = walk_op[i];
+   if (((op0 & 0xF0FF) == 0x4010 && op1 == 0x8BFD) || ((op0 & 0xF000) == 0x3000 && op1 == 0x8FFD))
+      return;   /* a pattern of DelayLoop: its answer depends on the registers */
+   notidle[s].pc = pc;
+   notidle[s].n = walk_n;
+   for (i = 0; i < walk_n; i++)
+   {
+      notidle[s].addr[i] = walk_addr[i];
+      notidle[s].op[i] = walk_op[i];
+   }
+}
+
+static int NotIdleHit(u32 pc)
+{
+   const unsigned s = (pc >> 1) & (NOTIDLE_SLOTS - 1);
+   int i;
+   if (notidle[s].n == 0 || notidle[s].pc != pc)
+      return 0;
+   for (i = 0; i < notidle[s].n; i++)
+      if (NotIdleWord(notidle[s].addr[i]) != notidle[s].op[i])
+      {
+         notidle[s].n = 0;
+         return 0;
+      }
+   return 1;
+}
+
 /* [yabause] the counter of a skipped slice advances by the turns that would have run */
 static void IdleCount(int cpu, u32 *R, int budget)
 {
@@ -325,7 +425,10 @@ static u32 IdleReadRaw(int size, u32 a)
 static int IdleRead(int size, u32 a, u32 *v)
 {
    if (!IdleReadable(a))
+   {
+      if (walk_on) walk_dyn = 1;   /* [yabause] the address comes from the registers */
       return 0;
+   }
    *v = IdleReadRaw(size, a);
    if (idle_rec_n < IDLE_MAX_READS)
    {
@@ -341,8 +444,7 @@ static int IdleRead(int size, u32 a, u32 *v)
    (an iteration counter, checked by IdleLoop) */
 static int IdleDelaySlot(u32 pc, u32 *R, int closing)
 {
-   u32 c = 0;
-   u32 ds = MappedMemoryReadWord(pc + 2, &c);
+   u32 ds = IdleOp(pc + 2);
    if (ds == 0x0009)
       return 1;
    if (closing && (ds >> 12) == 0x7)
@@ -392,7 +494,7 @@ static int IdleTurn(u32 pc0, u32 *R, u32 *sr, u32 gbr)
    for (n = 0; n < 12; n++, pc += 2)
    {
       u32 c = 0;
-      u32 op = MappedMemoryReadWord(pc, &c);
+      u32 op = IdleOp(pc);
       int rn = (op >> 8) & 15, rm = (op >> 4) & 15;
       u32 t = *sr & 1;
       switch (op >> 12)
@@ -471,6 +573,7 @@ static int IdleTurn(u32 pc0, u32 *R, u32 *sr, u32 gbr)
          {
             u32 target = pc + 4 + ((u32)(s32)(s8)(op & 0xFF) << 1);
             int taken = (rn == 0x9 || rn == 0xD) ? (t != 0) : (t == 0);
+            if (walk_on) walk_dyn = 1;   /* [yabause] the turn goes on by T: it depends on the registers */
             if (rn == 0xD || rn == 0xF)
             {
                if (!taken || !IdleDelaySlot(pc, R, target == pc0))
@@ -573,8 +676,16 @@ static int IdleLoop(SH2_struct *context, struct sh2drc_regs *r, int budget)
    memcpy(R1, r->r, sizeof(R1));
    sr1 = r->sr;
    idle_add_reg = -1;
+   walk_on = 1;
+   walk_dyn = 0;
+   walk_n = 0;
    if (!IdleTurn(pc, R1, &sr1, r->gbr))
+   {
+      walk_on = 0;
+      NotIdleAdd(pc);
       return 0;
+   }
+   walk_on = 0;
    memcpy(R2, R1, sizeof(R2));
    sr2 = sr1;
    idle_rec_n = 0;
@@ -891,8 +1002,22 @@ static void FASTCALL SH2DrcExec(SH2_struct *context, u32 cycles)
    }
 #endif
    YPROF_T0(prof_t);
-   done = DelayLoop(context, &r, budget);
-   idle_hit = (done == 0 && IdleLoopDiag(context, &r, budget, cpu));
+   if (g_sh2_idle_skip && NotIdleHit(r.pc))
+   {
+      /* [yabause] no idle or delay loop can start here (NotIdleHit): as when both detectors said no */
+      if (TopLevel(context) <= (int)((r.sr >> 4) & 0xF))   /* IdleLoop stops before this with an interrupt to take */
+         idle_cache[cpu].valid = 0;
+      done = 0;
+      idle_hit = 0;
+#if YAB_DIAG_ENABLED
+      IdleDiag(context, cpu, r.pc);
+#endif
+   }
+   else
+   {
+      done = DelayLoop(context, &r, budget);
+      idle_hit = (done == 0 && IdleLoopDiag(context, &r, budget, cpu));
+   }
    YPROF_T1(YP_T_DET + cpu, prof_t);
    if (done != 0)
       YPROF_INC(YP_SKIPD + cpu);

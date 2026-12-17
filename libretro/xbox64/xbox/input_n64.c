@@ -40,6 +40,8 @@
 #define RD_JOYPAD_R        11
 #define RD_JOYPAD_L2       12
 #define RD_JOYPAD_R2       13
+#define RD_JOYPAD_L3       14
+#define RD_JOYPAD_R3       15
 
 #define RD_DEVICE_NONE      0
 #define RD_DEVICE_JOYPAD    1
@@ -263,17 +265,11 @@ static void foto_de(unsigned puerto)
 	}
 
 	/* --- los botones C ---------------------------------------------- */
-	/* ★ VAN EN EL STICK DERECHO, y solo ahi.
+	/* ★ LA VIA NATURAL ES EL STICK DERECHO.
 	 *
 	 * Los cuatro C son direccionales y el stick derecho es lo unico que
-	 * tiene esa forma en un mando de Xbox 360.  Repartirlos ademas por
-	 * los botones de cara obligaria a elegir cuatro, y solo quedan tres
-	 * libres (A, X, SELECT): saldria un reparto asimetrico que hay que
-	 * memorizar.  Si hacen falta en botones, es remapeo del frontend, que
-	 * es donde el usuario ya los tiene.
-	 *
-	 * El umbral es la mitad del recorrido.  Como aqui ya esta escalado a
-	 * +-80, la mitad son 40. */
+	 * tiene esa forma en un mando de Xbox 360.  El umbral es la mitad del
+	 * recorrido.  Como aqui ya esta escalado a +-80, la mitad son 40. */
 	cx = eje(puerto, RD_INDEX_RIGHT, RD_ID_ANALOG_X);
 	cy = eje(puerto, RD_INDEX_RIGHT, RD_ID_ANALOG_Y);
 
@@ -281,6 +277,24 @@ static void foto_de(unsigned puerto)
 	b.L_CBUTTON = (cx < -N64_EJE_MAX / 2) ? 1 : 0;
 	b.D_CBUTTON = (cy >  N64_EJE_MAX / 2) ? 1 : 0;   /* libretro: +Y = abajo */
 	b.U_CBUTTON = (cy < -N64_EJE_MAX / 2) ? 1 : 0;
+
+	/* ★ Y ADEMAS X/Y/L3/R3, POR OR (peticion del usuario, 2026-12-13).
+	 *
+	 * Antes los C solo existian en el stick derecho, asi que desde el
+	 * frontend no habia forma de llevarlos a una tecla o a un boton: el
+	 * core no preguntaba nunca por X ni por Y.  Ahora estas cuatro
+	 * entradas del RetroPad son un SEGUNDO juego de C, con la misma
+	 * condicion que A/B/L/R: basta con que una de las dos vias este
+	 * pulsada.  Con eso el remapeo del frontend (que ya ofrece X, Y, L3 y
+	 * R3 en la lista de botones del core) llega al juego.
+	 *
+	 * El reparto es el que pidio el usuario: Y = arriba, X = abajo,
+	 * L3 = izquierda, R3 = derecha.  NO se derivan del stick derecho: son
+	 * entradas independientes, y por eso las dos vias se suman. */
+	if (leer(puerto, RD_JOYPAD_Y))  b.U_CBUTTON = 1;
+	if (leer(puerto, RD_JOYPAD_X))  b.D_CBUTTON = 1;
+	if (leer(puerto, RD_JOYPAD_L3)) b.L_CBUTTON = 1;
+	if (leer(puerto, RD_JOYPAD_R3)) b.R_CBUTTON = 1;
 
 	s_foto[puerto] = b;
 }

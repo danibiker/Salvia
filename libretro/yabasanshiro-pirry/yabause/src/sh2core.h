@@ -459,6 +459,7 @@ typedef struct
    u8 frtFtcsrRead;
    void * ext;
 
+   u8 DcLru[64];               /* [yabause] LRU bits of the 64 data cache entries (AddressArray: tags, DataArray: lines); last, so no offset moves */
 } SH2_struct;
 
 typedef struct
@@ -571,6 +572,18 @@ u32 FASTCALL DataArrayReadLong(u32 addr);
 void FASTCALL DataArrayWriteByte(u32 addr, u8 val);
 void FASTCALL DataArrayWriteWord(u32 addr, u16 val);
 void FASTCALL DataArrayWriteLong(u32 addr, u32 val);
+
+/* [yabause] SH-2 data cache, after Mednafen (sh7095.inc, "Data only"): data accesses of the interpreter go
+   through these; instruction fetches, DMA and the other bus masters do not. */
+u8 FASTCALL SH2CpuReadByte(u32 addr, u32 * cycle);
+u8 FASTCALL SH2CpuReadByteBus(u32 addr, u32 * cycle);
+u16 FASTCALL SH2CpuReadWord(u32 addr, u32 * cycle);
+u32 FASTCALL SH2CpuReadLong(u32 addr, u32 * cycle);
+void FASTCALL SH2CpuWriteByte(u32 addr, u8 val, u32 * cycle);
+void FASTCALL SH2CpuWriteWord(u32 addr, u16 val, u32 * cycle);
+void FASTCALL SH2CpuWriteLong(u32 addr, u32 val, u32 * cycle);
+void SH2DCachePurgeAll(SH2_struct *context);
+void SH2DCacheAssocPurge(SH2_struct *context, u32 addr);
 
 void FASTCALL MSH2InputCaptureWriteWord(u32 addr, u16 data);
 void FASTCALL SSH2InputCaptureWriteWord(u32 addr, u16 data);
