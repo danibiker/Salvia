@@ -553,26 +553,37 @@ void GameMenu::drawTitle(ListMenu &listMenu, TTF_Font *fontBig){
 		title = emu.name;
 	} 
 
-	if (listMenu.gameDataFields.systems.size() > 0 && (int)listMenu.gameDataFields.systems.size() > listMenu.gameDataFields.posSystem){
-		if (listMenu.gameDataFields.posSystem > -1){
-			title += " (" + listMenu.gameDataFields.systems[listMenu.gameDataFields.posSystem] + ")";
+	if (listMenu.gameDataFields.systems.size() > 0 && (int)listMenu.gameDataFields.systems.size() > listMenu.gameDataFields.getPosSystem()){
+		if (listMenu.gameDataFields.getPosSystem() > -1){
+			title += " (" + listMenu.gameDataFields.systems[listMenu.gameDataFields.getPosSystem()] + ")";
 		} else {
 			title += " " + LanguageManager::instance()->get("menu.filter.all");
 		}
 	}
 
+	const int titleY = face_h_big < listMenu.marginY ? (listMenu.marginY - face_h_big) / 2 : 0;
+
+	const bool drawFilter = listMenu.gameDataFields.getPosSystem() != -1 || listMenu.gameDataFields.getPosManufacturer() != -1
+		|| listMenu.gameDataFields.getPosYear() != -1 || listMenu.gameDataFields.isOnlyFavorites() != DEFAULT_GAMEDATA_FAVORITE
+		|| listMenu.gameDataFields.isOnlyParents() != DEFAULT_GAMEDATA_PARENTS;
+	
+	const int icoFaceH = face_h_big + Icons::icon_w_add;
+	SDL_Rect rect = {-1, listMenu.marginY / 2 - icoFaceH / 2, icoFaceH, icoFaceH};
+	
 	//Drawing the title
 	if (title_image.hasImage()){
 		title_image.printImage(this->overlay);
+		rect.x = title_image.newOffset.w - icoFaceH - Icons::icon_w_add;
 		if (!title.empty()){
-			Fonts::drawTextTransparent(overlay, fontBig, title.c_str(), title_image.newOffset.w + title_image.newDim.w + 10, 
-				face_h_big < listMenu.marginY ? (listMenu.marginY - face_h_big) / 2 : 0 , 
-				textColor, 0);
+			Fonts::drawTextTransparent(overlay, fontBig, title.c_str(), title_image.newOffset.w + title_image.newDim.w + 10, titleY, textColor, 0);
 		}
 	} else {
-		Fonts::drawTextCentTransparent(overlay, fontBig, title.c_str(), 0, face_h_big < listMenu.marginY ? (listMenu.marginY - face_h_big) / 2 : 0 , 
-		true, false, textColor, 0);
+		SDL_Rect txtRect = Fonts::drawTextCentTransparent(overlay, fontBig, title.c_str(), 0, titleY, true, false, textColor, 0);
+		rect.x = txtRect.x - icoFaceH - Icons::icon_w_add;
 	}
+
+	if (drawFilter && rect.x > -1)
+			Icons::getInstance().drawIcon(overlay, &rect, ico_filter);
 }
 
 void GameMenu::drawInfoButtons(SDL_Rect &rect){
@@ -622,11 +633,11 @@ void GameMenu::drawInfoButtons(SDL_Rect &rect){
 		const int circleCenterX = x + tw / 2;
 
 		if (joystick->infoButtons[i].shape == BS_CIRCLE){
-			filledCircleColor(txtSrf, circleCenterX, circleCenterY, face_h_big / 2, Constant::colors[buttonsColor].colorRaw);
+			Icons::getInstance().drawFillCircleColorAA(txtSrf, circleCenterX, circleCenterY, face_h_big / 2, Constant::colors[buttonsColor].colorRaw);	
 		} else if (joystick->infoButtons[i].shape == BS_DOUBLE_CIRCLE){
-			filledCircleColor(txtSrf, circleCenterX, circleCenterY, (int)(face_h_big * 4 / 5.0f), Constant::colors[buttonsColor].colorRaw);
-			filledCircleColor(txtSrf, circleCenterX, circleCenterY, (int)(face_h_big * 2 / 3.0f + 2), Constant::colors[buttonsTransparentColor].colorRaw);
-			filledCircleColor(txtSrf, circleCenterX, circleCenterY, face_h_big / 2 + 2, Constant::colors[buttonsColor].colorRaw);
+			Icons::getInstance().drawFillCircleColorAA(txtSrf, circleCenterX, circleCenterY, (int)(face_h_big * 4 / 5.0f), Constant::colors[buttonsColor].colorRaw);
+			Icons::getInstance().drawFillCircleColorAA(txtSrf, circleCenterX, circleCenterY, (int)(face_h_big * 2 / 3.0f + 2), Constant::colors[buttonsTransparentColor].colorRaw);
+			Icons::getInstance().drawFillCircleColorAA(txtSrf, circleCenterX, circleCenterY, face_h_big / 2 + 2, Constant::colors[buttonsColor].colorRaw);
 		}
 		
 		drawnRect = Fonts::drawText(txtSrf, fontSmall, joystick->infoButtons[i].text.c_str(), x, posY - face_h_small / 2, Constant::colors[buttonsTransparentColor].sdlColor, 0);
@@ -1065,28 +1076,14 @@ void GameMenu::drawFilters(ListMenu &listMenu){
 			OpcionBool* b = reinterpret_cast<OpcionBool*>(opciones[i]);
 			if (b == NULL) continue;
 
-			bool enabled = *b->valor;
-			// 2. Dibujar el fondo del switch
-			const int sw_x = x + leftTxtDim + justifyHelper.getJustification(sw_w);
-			const int sw_y = y + i * (face_h_big + 3) + 1;
-			SDL_Rect baseRect = {sw_x, sw_y, sw_w, sw_h };
-			SDL_FillRect(overlay, &baseRect, enabled ? Constant::colors[clSwitchEnabled].color : Constant::colors[clSwitchDisabled].color);
+			SDL_Rect baseRect = {
+				(Sint16)(x + leftTxtDim + justifyHelper.getJustification(sw_w)),
+				(Sint16)(y + i * (face_h_big + 3) + 1),
+				(Uint16)sw_w,
+				(Uint16)sw_h
+			};
 
-			// 3. Calcular el thumb (boton interno) de forma relativa
-			const int spacing = 4;
-			const int size = sw_h - (spacing * 2);
-			int thumbX = sw_x + (enabled ? (sw_w - size - spacing) : spacing);
-
-			SDL_Rect thumbRect = { thumbX, sw_y + spacing, size, size };
-
-			// 4. Dibujar el thumb segun el estado
-			if (enabled) {
-				SDL_FillRect(overlay, &thumbRect, Constant::colors[clBlack].color);
-			} else {
-				// Usando los campos de thumbRect directamente para evitar sumas manuales
-				rect(overlay, thumbRect.x, thumbRect.y, thumbRect.x + size, thumbRect.y + size, black);
-				rect(overlay, thumbRect.x + 1, thumbRect.y + 1, thumbRect.x + size - 1, thumbRect.y + size - 1, black);
-			}
+			Icons::getInstance().drawBooleanSwitch(*b->valor, baseRect, overlay);
 		}
 	}
 }

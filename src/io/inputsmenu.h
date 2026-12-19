@@ -209,7 +209,7 @@ inline int procesarGeneralConfig(ListMenu &listMenu){
 	if (type == OPC_SHOW_IMG && !gameMenu->configMenus->imageFaq.isTamAuto()){
 		//Handling FAQ image movement
 		gameMenu->configMenus->imageFaq.softMove(gameMenu->gameTicks.dt, getPressedButton());
-	} else if (type == OPC_FAQ_SEARCH || type == OPC_FAQ_SELECT || type == OPC_FAQ_TXT || type == OPC_SHOW_TXT){
+	} else if (type == OPC_FAQ_SEARCH || type == OPC_FAQ_SELECT || type == OPC_FAQ_TXT || type == OPC_SHOW_TXT || type == OPC_HISTORY){
 		//Handling non modificable menu options
 		if (gameMenu->joystick->inputs.getAnyTap(0, JOY_BUTTON_UP)){
 			gameMenu->configMenus->prevPos();
@@ -330,8 +330,8 @@ void restoreHistory(ListMenu &listMenu){
 int saveMenuStatus(ListMenu &listMenu){
 	struct ListStatus status(gameMenu->getCfgLoader()->emuCfgPos, listMenu.iniPos, listMenu.endPos, 
 	listMenu.curPos, listMenu.maxLines, listMenu.layout, listMenu.animateBkg, 
-	listMenu.gameDataFields.posManufacturer, listMenu.gameDataFields.posSystem, 
-	listMenu.gameDataFields.posYear, listMenu.gameDataFields.onlyParents, listMenu.gameDataFields.onlyFavorites);
+	listMenu.gameDataFields.getPosManufacturer(), listMenu.gameDataFields.getPosSystem(), 
+	listMenu.gameDataFields.getPosYear(), listMenu.gameDataFields.isOnlyParents(), listMenu.gameDataFields.isOnlyFavorites());
 
 	//Guardando los datos si se ha seleccionado un fichero zip
 	strcpy_s(status.zipname, sizeof(status.zipname), (listMenu.listZipped.dir + Constant::getFileSep() + listMenu.listZipped.file).c_str());
@@ -559,7 +559,7 @@ int processInputs(GameMenu*& gameMenu, ListMenu &listMenu, bool generalConfig){
 				gameMenu->setEmuStatus(gameMenu->getLastStatus());
 			} else if (gameMenu->joystick->inputs.getBtnTap(0, JOY_BUTTON_A)) {
 				//Boton A para cambiar las opciones de booleanos
-				if (menuFilter->opciones[menuFilter->seleccionado]->tipo == OPC_BOOLEANA){
+				if ((std::size_t)menuFilter->seleccionado < menuFilter->opciones.size() && menuFilter->opciones[menuFilter->seleccionado]->tipo == OPC_BOOLEANA){
 					OpcionBool* b = (OpcionBool*)menuFilter->opciones[menuFilter->seleccionado];
 					*b->valor = !*b->valor;
 				} 

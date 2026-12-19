@@ -126,11 +126,11 @@ void ListMenu::applyFilter(const ConfigEmu &emu) {
 	bool hasMameData = !mameDatabase.empty();
 	//Limpiamos todos los filtros que no tienen nada seleccionado previamente
 	if (hasMameData){
-		if (gameDataFields.posManufacturer == -1) 
+		if (gameDataFields.getPosManufacturer() == -1) 
 			gameDataFields.manufacturers.clear();
-		if (gameDataFields.posSystem == -1) 
+		if (gameDataFields.getPosSystem() == -1) 
 			gameDataFields.systems.clear();
-		if (gameDataFields.posYear == -1) 
+		if (gameDataFields.getPosYear() == -1) 
 			gameDataFields.years.clear();
 	}
 	
@@ -153,11 +153,11 @@ void ListMenu::applyFilter(const ConfigEmu &emu) {
         if (include) {
 			filteredGames.push_back(game.get());
 			if (hasMameData && game->hasGameData) {
-				if (gameDataFields.posManufacturer == -1)
+				if (gameDataFields.getPosManufacturer() == -1)
 					gameDataFields.manufacturers.push_back(game->gameData.manufacturer);
-				if (gameDataFields.posYear == -1)
+				if (gameDataFields.getPosYear() == -1)
 					gameDataFields.years.push_back(Constant::TipoToStr(game->gameData.year));
-				if (gameDataFields.posSystem == -1) {
+				if (gameDataFields.getPosSystem() == -1) {
 					std::string system = extractSystem(game->gameData.sourcefile);
 					if (!system.empty())
 						gameDataFields.systems.push_back(system);
@@ -181,21 +181,21 @@ void ListMenu::resetFilter() {
 }
 
 void ListMenu::updateDbFilters(){
-	this->gamesDbFilter.onlyParents = this->gameDataFields.onlyParents;
-	this->gamesDbFilter.onlyFavorites  = this->gameDataFields.onlyFavorites;
+	this->gamesDbFilter.onlyParents = this->gameDataFields.isOnlyParents();
+	this->gamesDbFilter.onlyFavorites  = this->gameDataFields.isOnlyFavorites();
 
-	if (gameDataFields.posManufacturer >= 0 && !this->gameDataFields.manufacturers.empty() && gameDataFields.posManufacturer < (int)this->gameDataFields.manufacturers.size())
-		this->gamesDbFilter.manufacturer = this->gameDataFields.manufacturers[this->gameDataFields.posManufacturer];
+	if (gameDataFields.getPosManufacturer() >= 0 && !this->gameDataFields.manufacturers.empty() && gameDataFields.getPosManufacturer() < (int)this->gameDataFields.manufacturers.size())
+		this->gamesDbFilter.manufacturer = this->gameDataFields.manufacturers[this->gameDataFields.getPosManufacturer()];
 	else 
 		this->gamesDbFilter.manufacturer = "";
 			
-	if (gameDataFields.posYear >= 0 && !this->gameDataFields.years.empty() && gameDataFields.posYear < (int)this->gameDataFields.years.size())
-		this->gamesDbFilter.year = Constant::strToTipo<int>(this->gameDataFields.years[this->gameDataFields.posYear]);
+	if (gameDataFields.getPosYear() >= 0 && !this->gameDataFields.years.empty() && gameDataFields.getPosYear() < (int)this->gameDataFields.years.size())
+		this->gamesDbFilter.year = Constant::strToTipo<int>(this->gameDataFields.years[this->gameDataFields.getPosYear()]);
 	else 
 		this->gamesDbFilter.year = 0;
 			
-	if (gameDataFields.posSystem >= 0 && !this->gameDataFields.systems.empty() && gameDataFields.posSystem < (int)this->gameDataFields.systems.size())
-		this->gamesDbFilter.sourcefile = extractSystem(this->gameDataFields.systems[this->gameDataFields.posSystem]);
+	if (gameDataFields.getPosSystem() >= 0 && !this->gameDataFields.systems.empty() && gameDataFields.getPosSystem() < (int)this->gameDataFields.systems.size())
+		this->gamesDbFilter.sourcefile = extractSystem(this->gameDataFields.systems[this->gameDataFields.getPosSystem()]);
 	else 
 		this->gamesDbFilter.sourcefile = "";
 }
@@ -657,24 +657,24 @@ void ListMenu::applyDbFilter(const ConfigEmu &emu){
 }
 
 void ListMenu::reselectDbFilters(){
-	gameDataFields.posManufacturer = -1;
-	for (std::size_t i=0; i < gameDataFields.manufacturers.size() && gameDataFields.posManufacturer == -1; i++){
+	gameDataFields.setPosManufacturer(-1);
+	for (std::size_t i=0; i < gameDataFields.manufacturers.size(); i++){
 		if (gameDataFields.manufacturers[i] == gamesDbFilter.manufacturer){
-			gameDataFields.posManufacturer = i;
+			gameDataFields.setPosManufacturer(i);
 		}
 	}
 
-	gameDataFields.posSystem = -1;
-	for (std::size_t i=0; i < gameDataFields.systems.size() && gameDataFields.posSystem == -1; i++){
+	gameDataFields.setPosSystem(-1);
+	for (std::size_t i=0; i < gameDataFields.systems.size(); i++){
 		if (gameDataFields.systems[i] == gamesDbFilter.sourcefile){
-			gameDataFields.posSystem = i;
+			gameDataFields.setPosSystem(i);
 		}
 	}
 
-	gameDataFields.posYear = -1;
-	for (std::size_t i=0; i < gameDataFields.years.size() && gameDataFields.posYear == -1; i++){
+	gameDataFields.setPosYear(-1);
+	for (std::size_t i=0; i < gameDataFields.years.size(); i++){
 		if (gameDataFields.years[i] == Constant::TipoToStr(gamesDbFilter.year)){
-			gameDataFields.posYear = i;
+			gameDataFields.setPosYear(i);
 		}
 	}
 }

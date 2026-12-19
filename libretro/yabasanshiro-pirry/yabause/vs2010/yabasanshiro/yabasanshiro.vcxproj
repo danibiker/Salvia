@@ -275,7 +275,7 @@
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <StringPooling>true</StringPooling>
-      <PreprocessorDefinitions>NDEBUG;WIN32;_XBOX;WORDS_BIGENDIAN;MSB_FIRST;SH2_PICODRC;DRC_SH2;__LIBRETRO__;HAVE_CHD;NO_CLI;HAVE_MUSASHI=1;IMPROVED_SAVESTATES;HAVE_STDINT_H=1;HAVE_C99_VARIADIC_MACROS=1;HAVE_FLOORF=1;YAB_SOFT_RENDER=1;YAB_YGL_RENDER;YAB_PERF_ENABLED=1;_CRT_SECURE_NO_WARNINGS;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>NDEBUG;WIN32;_XBOX;WORDS_BIGENDIAN;MSB_FIRST;SH2_PICODRC;DRC_SH2;__LIBRETRO__;HAVE_CHD;NO_CLI;HAVE_MUSASHI=1;IMPROVED_SAVESTATES;HAVE_STDINT_H=1;HAVE_C99_VARIADIC_MACROS=1;HAVE_FLOORF=1;YAB_SOFT_RENDER=1;YAB_YGL_RENDER;YAB_PERF_ENABLED=0;_CRT_SECURE_NO_WARNINGS;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(ProjectDir)..\..\..\..\..\src\libretro\libchdr\include;$(ProjectDir)..\..\src\libretro\vs2010\xbox;$(ProjectDir)..\..\src;$(ProjectDir)..\..\src\libretro;$(ProjectDir)..\..\src\libretro\libretro-common\include;$(ProjectDir)..\..\src\musashi;$(ProjectDir)..\..\src\libretro\vs2010\include;$(ProjectDir)..\..\src\sh2_drc;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <ForcedIncludeFiles>$(ProjectDir)..\..\src\libretro\vs2010\yab_vs2010_compat.h;%(ForcedIncludeFiles)</ForcedIncludeFiles>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>

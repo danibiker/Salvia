@@ -137,6 +137,11 @@ static retro_audio_sample_batch_t audio_batch_cb = NULL;
 static retro_input_poll_t    input_poll_cb  = NULL;
 static retro_input_state_t   input_state_cb = NULL;
 static retro_log_printf_t    log_cb      = NULL;
+/* ★ 1 si el frontend contesta true a RETRO_ENVIRONMENT_GET_INPUT_BITMASKS:
+ * acepta RETRO_DEVICE_ID_JOYPAD_MASK y devuelve los 16 botones digitales en
+ * un solo int16.  Se pregunta una vez en retro_set_environment y lo consulta
+ * xbox64_input_bitmasks() desde input_n64.c. */
+static bool s_input_bitmasks = false;
 
 /* ====================================================================== */
 /* Geometria de la fase 1                                                 */
@@ -1076,6 +1081,15 @@ void retro_set_environment(retro_environment_t cb)
 {
     environ_cb = cb;
 
+    /* ★ ¿EL FRONTEND DA LOS BOTONES EN UN MAPA?  Es la pregunta oficial del
+     * API (genesis-plus-gx la hace igual); Salvia contesta que si en
+     * salvia.cpp y devuelve el mapa de verdad.  Con esto input_n64.c pide
+     * los 16 botones digitales en una llamada por puerto y frame en vez de
+     * una por boton.  Si el frontend no lo soporta, alli se cae al modo
+     * viejo. */
+    s_input_bitmasks = (cb != NULL &&
+        cb(RETRO_ENVIRONMENT_GET_INPUT_BITMASKS, NULL)) ? true : false;
+
     /* ★ AQUI Y NO EN `retro_init`: el frontend llama a esto ANTES de
      * `retro_init`, y necesita la lista para poder pintar el menu de
      * opciones y para tener valores que devolver cuando el core pregunte
@@ -1181,6 +1195,14 @@ int xbox64_retro_input_state(unsigned puerto, unsigned device,
     return (int)input_state_cb(puerto, device, indice, id);
 }
 
+/* ? El plugin de mandos pregunta si el frontend soporta el mapa de botones
+ * (ver s_input_bitmasks arriba).  La declaracion esta en input_n64.h, asi
+ * que esta definicion hereda enlace C por estar en el mismo `extern "C"`. */
+int xbox64_input_bitmasks(void)
+{
+    return s_input_bitmasks ? 1 : 0;
+}
+
 /* ★ El puente del audio, por el mismo motivo y con el mismo enlace C.
  *
  * `audio_batch_cb` puede aceptar MENOS frames de los que se le dan -- lo
@@ -1223,6 +1245,7 @@ typedef char xbox64_chk_input[
      RETRO_DEVICE_ID_JOYPAD_L2     == 12 &&
      RETRO_DEVICE_ID_JOYPAD_L3     == 14 &&
      RETRO_DEVICE_ID_JOYPAD_R3     == 15 &&
+     RETRO_DEVICE_ID_JOYPAD_MASK   == 256 &&
      RETRO_DEVICE_NONE             ==  0 &&
      RETRO_DEVICE_JOYPAD           ==  1 &&
      RETRO_DEVICE_ANALOG           ==  5 &&

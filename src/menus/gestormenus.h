@@ -607,7 +607,6 @@ private:
 	void resetKeyElement(int, TipoKey);
 	void drawSelectionBox(int i, SDL_Surface *video_page, SDL_Color& lineTextColor, int face_h = 0);
 	void drawSavestateWithImage(int, OpcionSavestate *, SDL_Surface *);
-	void drawBooleanSwitch(int, OpcionBool *, SDL_Surface *);
 	void drawAskMenu(SDL_Surface *video_page);
 	void drawKeys(int i, OpcionKey *opt, SDL_Surface *video_page);
 	void drawAchievement(int, OpcionAchievement *, SDL_Surface *);

@@ -64,6 +64,9 @@ public:
 
     bool drawIcon(SDL_Surface* dest, SDL_Rect* dstRect, std::size_t icoPos);
     bool drawIconCart(SDL_Surface* dest, SDL_Rect* dstRect, std::size_t icoPos);
+	void drawBooleanSwitch(bool enabled, const SDL_Rect &bounds, SDL_Surface *video_page);
+	void drawPillGFX(SDL_Surface *surface, Sint16 x, Sint16 y, Sint16 w, Sint16 h, Uint8 r, Uint8 g, Uint8 b, Uint8 a);
+	void drawFillCircleColorAA(SDL_Surface * dst, Sint16 x, Sint16 y, Sint16 rad, Uint32 color);
 };
 
 #endif

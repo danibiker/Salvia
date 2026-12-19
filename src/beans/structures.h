@@ -107,7 +107,7 @@ struct ListStatus{
           onlyParents(_onlyParents),
 		  onlyFavorites(_onlyFavorites)
     {
-        // Los arrays de char se siguen inicializando vac�os autom�ticamente
+        // Los arrays de char se siguen inicializando vacios automaticamente
         std::memset(relativePath, 0, sizeof(relativePath));
         std::memset(zippedPath, 0, sizeof(zippedPath));
         std::memset(zipname, 0, sizeof(zipname));
@@ -218,41 +218,22 @@ struct t_scale_props{
 // (1536 lineas de salida). Con una fuente asi se sale del array.
 static uint16_t temp_buffer[2048 * 1152]; // Ocupa aprox 4.5 MB
 
+#define DEFAULT_GAMEDATA_FAVORITE false
+#define DEFAULT_GAMEDATA_PARENTS true
+
 struct GameDataFields{
 private:
-	int lastYear;
-	int lastManufacturer;
-	int lastSystem;
-	bool lastOnlyParents;
-	bool lastOnlyFavorites;
-
-public:
-    std::vector<std::string> years;
-    std::vector<std::string> manufacturers;
-    std::vector<std::string> systems;
-
 	int posYear;
 	int posManufacturer;
 	int posSystem;
 	bool onlyParents;
 	bool onlyFavorites;
-	
 
-	GameDataFields(){
-		clear();
-		//By default, show only the parent roms
-		onlyParents = true;
-		onlyFavorites = false;
-		lastOnlyFavorites = onlyFavorites;
-		lastOnlyParents = onlyParents;
-	}
-
-	void clear(){
-		resetFilters();
-		years.clear();
-		manufacturers.clear();
-		systems.clear();
-	}
+	int lastYear;
+	int lastManufacturer;
+	int lastSystem;
+	bool lastOnlyParents;
+	bool lastOnlyFavorites;
 
 	void resetFilters(){
 		posYear = -1;
@@ -261,8 +242,69 @@ public:
 		lastYear = -1;
 		lastManufacturer = -1;
 		lastSystem = -1;
-		lastOnlyParents = true;
-		lastOnlyFavorites = false;
+	}
+
+public:
+    std::vector<std::string> years;
+    std::vector<std::string> manufacturers;
+    std::vector<std::string> systems;
+	
+	GameDataFields(){
+		//By default, show only the parent roms and don't filter by favorites
+		//onlyFavorites = false, onlyParents = true
+		clear(DEFAULT_GAMEDATA_FAVORITE, DEFAULT_GAMEDATA_PARENTS);
+	}
+
+	void setPosYear(int var){
+		posYear = var;
+		lastYear = var;
+	}
+
+	void setPosManufacturer(int var){
+		posManufacturer = var;
+		lastManufacturer = var;
+	}
+
+	void setPosSystem(int var){
+		posSystem = var;
+		lastSystem = var;
+	}
+
+	void setOnlyParents(bool var){
+		onlyParents = var;
+		lastOnlyParents = var;
+	}
+
+	void setOnlyFavorites(bool var){
+		onlyFavorites = var;
+		lastOnlyFavorites = var;
+	}
+
+	int getPosYear() {return posYear;}
+	int getPosManufacturer(){return posManufacturer;}
+	int getPosSystem(){return posSystem;}
+	bool isOnlyParents(){return onlyParents;}
+	bool isOnlyFavorites(){return onlyFavorites;}
+	int* getPosYearPtr(){return &posYear;}
+	int* getPosManufacturerPtr(){return &posManufacturer;}
+	int* getPosSystemPtr(){return &posSystem;}
+	bool* getOnlyParentsPtr(){return &onlyParents;}
+	bool* getOnlyFavoritesPtr(){return &onlyFavorites;}
+
+	void clear(){
+		clear(onlyFavorites, onlyParents);
+	}
+
+	void clear(bool favor, bool parent){
+		resetFilters();
+		years.clear();
+		manufacturers.clear();
+		systems.clear();
+
+		onlyParents = parent;
+		onlyFavorites = favor;
+		lastOnlyFavorites = onlyFavorites;
+		lastOnlyParents = onlyParents;
 	}
 	
 	//We call here usually when we don't have data. So if there is nothing selected,

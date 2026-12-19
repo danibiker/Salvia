@@ -452,11 +452,11 @@ void initializeMenus(ListMenu &menuData, GameMenu &gameMenu, CfgLoader &cfgLoade
 		menuData.animateBkg = menuBeforeExit.animateBkg;
 
 		//Setting the frontend's filter if it was set
-		menuData.gameDataFields.onlyParents = menuBeforeExit.onlyParents;
-		menuData.gameDataFields.onlyFavorites = menuBeforeExit.onlyFavorites;
-		menuData.gameDataFields.posManufacturer = menuBeforeExit.posManufacturer;
-		menuData.gameDataFields.posSystem = menuBeforeExit.posSystem;
-		menuData.gameDataFields.posYear = menuBeforeExit.posYear;
+		menuData.gameDataFields.setOnlyParents(menuBeforeExit.onlyParents);
+		menuData.gameDataFields.setOnlyFavorites(menuBeforeExit.onlyFavorites);
+		menuData.gameDataFields.setPosManufacturer(menuBeforeExit.posManufacturer);
+		menuData.gameDataFields.setPosSystem(menuBeforeExit.posSystem);
+		menuData.gameDataFields.setPosYear(menuBeforeExit.posYear);
 
 		//Update the sqlite filters
 		menuData.updateDbFilters();
@@ -484,11 +484,11 @@ void initializeMenus(ListMenu &menuData, GameMenu &gameMenu, CfgLoader &cfgLoade
 		&& menuBeforeExit.endPos > 0 && menuBeforeExit.endPos <= menuData.listSize
 		&& menuBeforeExit.curPos > 0 && menuBeforeExit.curPos < menuData.listSize){
 
-		bool shouldReckeck = menuData.gameDataFields.onlyParents != menuBeforeExit.onlyParents
-			|| menuData.gameDataFields.onlyFavorites != menuBeforeExit.onlyFavorites
-			|| menuData.gameDataFields.posManufacturer != menuBeforeExit.posManufacturer
-			|| menuData.gameDataFields.posSystem != menuBeforeExit.posSystem
-			|| menuData.gameDataFields.posYear != menuBeforeExit.posYear;
+		bool shouldReckeck = menuData.gameDataFields.isOnlyParents() != menuBeforeExit.onlyParents
+			|| menuData.gameDataFields.isOnlyFavorites() != menuBeforeExit.onlyFavorites
+			|| menuData.gameDataFields.getPosManufacturer() != menuBeforeExit.posManufacturer
+			|| menuData.gameDataFields.getPosSystem() != menuBeforeExit.posSystem
+			|| menuData.gameDataFields.getPosYear() != menuBeforeExit.posYear;
 		
 		if (shouldReckeck){
 			menuData.checkFilter(cfgLoader.getCfgEmu());

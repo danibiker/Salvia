@@ -45,4 +45,10 @@ void xbox64_input_set_curva(int modo);
 int xbox64_retro_input_state(unsigned puerto, unsigned device,
                              unsigned indice, unsigned id);
 
+/* 1 si el frontend contesta que si a RETRO_ENVIRONMENT_GET_INPUT_BITMASKS,
+ * o sea si acepta RETRO_DEVICE_ID_JOYPAD_MASK para pedir los 16 botones
+ * digitales de una vez.  input_n64.c lo usa para elegir entre el mapa y la
+ * consulta boton a boton. */
+int xbox64_input_bitmasks(void);
+
 #endif /* XBOX64_INPUT_N64_H */

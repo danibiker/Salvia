@@ -236,6 +236,12 @@ static retro_audio_sample_batch_t audio_batch_cb;
 static retro_input_poll_t         input_poll_cb;
 static retro_input_state_t        input_state_cb;
 
+/* 1 si el frontend contesta true a RETRO_ENVIRONMENT_GET_INPUT_BITMASKS:
+ * acepta RETRO_DEVICE_ID_JOYPAD_MASK y devuelve los 16 botones digitales en
+ * un solo int16.  Se pregunta una vez en retro_set_environment (igual que
+ * genesis-plus-gx); si no, se cae al modo viejo, boton a boton. */
+static bool s_input_bitmasks = false;
+
 /* ===== Controller types (matching pcsx-rearmed convention) ===== */
 #define RETRO_DEVICE_PSE_STANDARD  RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_JOYPAD, 0)
 #define RETRO_DEVICE_PSE_ANALOG    RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_ANALOG,  0)
@@ -351,6 +357,13 @@ static void set_retro_memmap(void);
 
 void retro_set_environment(retro_environment_t cb) {
     environ_cb = cb;
+
+    /* ¿El frontend da los botones digitales en un mapa?  Salvia contesta que
+     * si en salvia.cpp y retro_input_state atiende RETRO_DEVICE_ID_JOYPAD_MASK.
+     * Con esto poll_libretro_input pide los 16 botones en una llamada por
+     * puerto y frame en vez de 16. */
+    s_input_bitmasks = (cb && cb(RETRO_ENVIRONMENT_GET_INPUT_BITMASKS, NULL))
+                     ? true : false;
 
     /* [XBOX360] Opciones en formato libretro V2 CON CATEGORIAS: el menu de core
      * options de Salvia las agrupa en submenus por category_key. La LECTURA de
@@ -1763,6 +1776,25 @@ static uint8_t analog_to_psx(int16_t v)
     return (uint8_t)(((int)v + 32768) >> 8);
 }
 
+/* Un mapa con los 16 botones digitales del joypad: un solo int16 del frontend
+ * si soporta RETRO_DEVICE_ID_JOYPAD_MASK, o boton a boton si no. */
+static uint32_t read_joypad_mask(unsigned port) {
+    uint32_t mask = 0;
+
+    if (s_input_bitmasks) {
+        /* El bit 15 (R3) llega en el signo del int16: se afeita a 16 bits. */
+        return (uint32_t)(uint16_t)input_state_cb(
+            (unsigned)port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_MASK);
+    }
+
+    for (unsigned i = 0; i < BUTTON_MAP_SIZE; i++) {
+        if (input_state_cb((unsigned)port, RETRO_DEVICE_JOYPAD, 0,
+                           button_map[i].retro_id))
+            mask |= 1u << button_map[i].retro_id;
+    }
+    return mask;
+}
+
 static void poll_libretro_input(void) {
     if (!input_poll_cb || !input_state_cb)
         return;
@@ -1771,9 +1803,10 @@ static void poll_libretro_input(void) {
 
     for (int port = 0; port < 4; port++) {
         uint16_t buttons = 0xFFFF;
+        const uint32_t joypad = read_joypad_mask((unsigned)port);
 
         for (unsigned i = 0; i < BUTTON_MAP_SIZE; i++) {
-            if (input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, button_map[i].retro_id))
+            if (joypad & (1u << button_map[i].retro_id))
                 buttons &= ~(1 << button_map[i].psx_bit);
         }
 
@@ -3560,8 +3593,9 @@ void retro_run(void) {
     if (duck_hw_enabled && input_state_cb)
     {
         static int s_l3r3_prev = 0;
-        const int now = (input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L3) &&
-                         input_state_cb(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R3)) ? 1 : 0;
+        const uint32_t jm = read_joypad_mask(0);
+        const int now = ((jm & (1u << RETRO_DEVICE_ID_JOYPAD_L3)) &&
+                         (jm & (1u << RETRO_DEVICE_ID_JOYPAD_R3))) ? 1 : 0;
         if (now && !s_l3r3_prev)
             duck_hw_arm_dump();
         s_l3r3_prev = now;

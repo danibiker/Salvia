@@ -115,10 +115,15 @@ bool RomHistory::loadHistory(std::vector<std::unique_ptr<GameHistory>>& outHisto
     if (!m_db) return false;
 
     std::string sql = 
-		"SELECT h.system, h.long_file_name, h.game_title "
+		"SELECT "
+		"CASE "
+		"  WHEN IFNULL(INSTR(h.system, '_'), 0) > 0 THEN substr(h.system, INSTR(h.system, '_') + 1) "
+		"  ELSE h.system "
+		"END system, "
+		"h.long_file_name, h.game_title "
 		"FROM history h ";
 
-    sql += "ORDER BY h.system COLLATE NOCASE ASC, h.game_title COLLATE NOCASE ASC;";
+    sql += "ORDER BY 1 COLLATE NOCASE ASC, h.game_title COLLATE NOCASE ASC;";
 
     sqlite3_stmt* stmt = NULL;
     if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, NULL) != SQLITE_OK) {

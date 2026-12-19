@@ -550,8 +550,9 @@ SDL_Rect Fonts::drawTextTransparent(SDL_Surface* surface, TTF_Font* font, const 
 	return dest;
 }
 
-void Fonts::drawTextCent(SDL_Surface* surface, TTF_Font* font, const char* dato, int x, int y, bool centx, bool centy, SDL_Color color, int bg){
-	if (!font || !surface) return;
+SDL_Rect Fonts::drawTextCent(SDL_Surface* surface, TTF_Font* font, const char* dato, int x, int y, bool centx, bool centy, SDL_Color color, int bg){
+	SDL_Rect dest = { x, y, 0, 0 };
+	if (!font || !surface) return dest;
 
 	int textW = 0, textH = 0;
 	if (centx || centy) {
@@ -562,10 +563,15 @@ void Fonts::drawTextCent(SDL_Surface* surface, TTF_Font* font, const char* dato,
 	if (centy) y = (surface->h - textH) / 2 + y;
 
 	drawText(surface, font, dato, x, y, color, bg);
+
+	dest.w = textW;
+	dest.h = textH;
+	return dest;
 }
 
-void Fonts::drawTextCentTransparent(SDL_Surface* surface, TTF_Font* font, const char* dato, int x, int y, bool centx, bool centy, SDL_Color color, int bg) {
-	if (!font || !surface) return;
+SDL_Rect Fonts::drawTextCentTransparent(SDL_Surface* surface, TTF_Font* font, const char* dato, int x, int y, bool centx, bool centy, SDL_Color color, int bg) {
+	SDL_Rect dest = { x, y, 0, 0 };
+	if (!font || !surface) return dest;
 
 	int textW = 0, textH = 0;
 	if (centx || centy) {
@@ -576,6 +582,10 @@ void Fonts::drawTextCentTransparent(SDL_Surface* surface, TTF_Font* font, const 
 	if (centy) y = (surface->h - textH) / 2 + y;
 
 	drawTextTransparent(surface, font, dato, x, y, color, bg);
+	
+	dest.w = textW;
+	dest.h = textH;
+	return dest;
 }
 
 // Funcion auxiliar estatica o privada para verificar si tiene texto real legible

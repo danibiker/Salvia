@@ -1246,13 +1246,13 @@ std::string GestorMenus::gameGuideAction(void* inst, void *value){
 }
 
 void GestorMenus::iniciarFiltros(GameDataFields& gameDataFieldsFilter){
-		//Menu para los filtros
+	//Menu para los filtros
 	menuGameFilter = new Menu(LanguageManager::instance()->get("menu.filter.title"));
-	menuGameFilter->opciones.push_back(new OpcionListaRef(LanguageManager::instance()->get("menu.filter.system"), &gameDataFieldsFilter.systems, &gameDataFieldsFilter.posSystem));
-	menuGameFilter->opciones.push_back(new OpcionListaRef(LanguageManager::instance()->get("menu.filter.manufacturer"), &gameDataFieldsFilter.manufacturers, &gameDataFieldsFilter.posManufacturer));
-	menuGameFilter->opciones.push_back(new OpcionListaRef(LanguageManager::instance()->get("menu.filter.year"), &gameDataFieldsFilter.years, &gameDataFieldsFilter.posYear));
-	menuGameFilter->opciones.push_back(new OpcionBool(LanguageManager::instance()->get("menu.filter.parents"), &gameDataFieldsFilter.onlyParents));
-	menuGameFilter->opciones.push_back(new OpcionBool(LanguageManager::instance()->get("menu.filter.favorite"), &gameDataFieldsFilter.onlyFavorites));
+	menuGameFilter->opciones.push_back(new OpcionListaRef(LanguageManager::instance()->get("menu.filter.system"), &gameDataFieldsFilter.systems, gameDataFieldsFilter.getPosSystemPtr()));
+	menuGameFilter->opciones.push_back(new OpcionListaRef(LanguageManager::instance()->get("menu.filter.manufacturer"), &gameDataFieldsFilter.manufacturers, gameDataFieldsFilter.getPosManufacturerPtr()));
+	menuGameFilter->opciones.push_back(new OpcionListaRef(LanguageManager::instance()->get("menu.filter.year"), &gameDataFieldsFilter.years, gameDataFieldsFilter.getPosYearPtr()));
+	menuGameFilter->opciones.push_back(new OpcionBool(LanguageManager::instance()->get("menu.filter.parents"), gameDataFieldsFilter.getOnlyParentsPtr()));
+	menuGameFilter->opciones.push_back(new OpcionBool(LanguageManager::instance()->get("menu.filter.favorite"), gameDataFieldsFilter.getOnlyFavoritesPtr()));
 }
 
 void GestorMenus::poblarMenuCoreOverrides(Menu *menu, CfgLoader *refConfig){
@@ -2996,7 +2996,17 @@ void GestorMenus::draw(SDL_Surface *video_page){
 				drawKeys(listPos, OptVal, video_page);
 
 		} else if (option->tipo == OPC_BOOLEANA){
-			drawBooleanSwitch(listPos, (OpcionBool *)option, video_page);			
+			OpcionBool *OptVal = static_cast<OpcionBool*>(option);
+			if (OptVal == NULL)
+				continue;
+
+			int sw_h = face_h_big - 6;
+			if (sw_h % 2 != 0) sw_h--; 
+			const int sw_w = sw_h * 2;
+			SDL_Rect pos = {getX() + getW() - marginX - sw_w, 
+							getY() + fontHeightRect + 3, 
+							sw_w, sw_h};
+			Icons::getInstance().drawBooleanSwitch(*OptVal->valor, pos, video_page);			
 		} else if (option->tipo == OPC_HISTORY){
 			GameHistoryMenu OptVal = static_cast<GameHistoryMenu>(((OpcionHistory *)option)->valor);
 			if (OptVal.isSection){
@@ -3161,37 +3171,6 @@ void GestorMenus::drawKeys(int i, OpcionKey *opt, SDL_Surface *video_page){
 	TTF_Font *fontMenu = Fonts::getFont(Fonts::FONTBIG);
 	Fonts::drawTextTransparent(video_page, fontMenu, str.c_str(), this->getX() + this->getW() - marginX - pixelDato - 1, 
             this->getY() + fontHeightRect, lineTextColor, 0);
-}
-
-void GestorMenus::drawBooleanSwitch(int i, OpcionBool *opcion, SDL_Surface *video_page){
-	// 1. Extraer el valor y definir dimensiones base
-	bool enabled = *opcion->valor;
-	const int screenPos = i - this->iniPos;
-    const int fontHeightRect = screenPos * face_h_big;
-	const int sw_h = face_h_big - 5;
-	const int sw_w = sw_h * 2;
-	const int sw_x = getX() + getW() - marginX - sw_w;
-	const int sw_y = getY() + fontHeightRect + 2;
-
-	// 2. Dibujar el fondo del switch
-	SDL_Rect baseRect = { sw_x, sw_y, sw_w, sw_h };
-	SDL_FillRect(video_page, &baseRect, enabled ? Constant::colors[clSwitchEnabled].color : Constant::colors[clSwitchDisabled].color);
-
-	// 3. Calcular el thumb (boton interno) de forma relativa
-	const int spacing = 4;
-	const int size = sw_h - (spacing * 2);
-	int thumbX = sw_x + (enabled ? (sw_w - size - spacing) : spacing);
-
-	SDL_Rect thumbRect = { thumbX, sw_y + spacing, size, size };
-
-	// 4. Dibujar el thumb segun el estado
-	if (enabled) {
-		SDL_FillRect(video_page, &thumbRect, Constant::colors[clBlack].color);
-	} else {
-		// Usando los campos de thumbRect directamente para evitar sumas manuales
-		rect(video_page, thumbRect.x, thumbRect.y, thumbRect.x + size, thumbRect.y + size, Constant::colors[clBlack].sdlColor);
-		rect(video_page, thumbRect.x + 1, thumbRect.y + 1, thumbRect.x + size - 1, thumbRect.y + size - 1, Constant::colors[clBlack].sdlColor);
-	}
 }
 
 void GestorMenus::drawAskMenu(SDL_Surface *video_page) {

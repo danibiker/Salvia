@@ -545,7 +545,7 @@ std::unique_ptr<GameFile> RomDatabase::getGameByFileName(const std::string& long
     const char* sql = 
         "SELECT g.system_id, g.long_file_name, g.game_title, g.file_type, "
         "       g.is_favorite, g.play_time, "
-        "       d.id, d.year, d.cloneof, d.romof, d.sourcefile, d.manufacturer, d.description "
+        "       d.id, d.year, d.cloneof, d.romof, d.sourcefile, d.manufacturer "
         "FROM games g "
         "LEFT JOIN game_data d ON g.game_data_id = d.id "
         "WHERE g.long_file_name = ? "

@@ -93,8 +93,8 @@ class Fonts{
 		
 		static SDL_Rect drawText(SDL_Surface* surface, TTF_Font* font, const char *s, int x, int y, SDL_Color color, int bg);
 		static SDL_Rect drawTextTransparent(SDL_Surface* surface, TTF_Font* font, const char *s, int x, int y, SDL_Color color, int bg = -1, JFY_TYPE& justifyHelper = JFY_TYPE(JFY_LEFT, 0));
-		static void drawTextCent(SDL_Surface* surface, TTF_Font* font, const char* dato, int x, int y, bool centx, bool centy, SDL_Color color, int bg);
-		static void drawTextCentTransparent(SDL_Surface* surface, TTF_Font* font, const char* dato, int x, int y, bool centx, bool centy, SDL_Color color, int bg);
+		static SDL_Rect drawTextCent(SDL_Surface* surface, TTF_Font* font, const char* dato, int x, int y, bool centx, bool centy, SDL_Color color, int bg);
+		static SDL_Rect drawTextCentTransparent(SDL_Surface* surface, TTF_Font* font, const char* dato, int x, int y, bool centx, bool centy, SDL_Color color, int bg);
 
 		static SDL_Surface *renderUtf8Blended(TTF_Font* font, const char* dato, const SDL_Color& color);
 		static SDL_Surface *renderUtf8Solid(TTF_Font* font, const char* dato, const SDL_Color& color);
