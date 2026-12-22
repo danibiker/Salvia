@@ -42,6 +42,8 @@
 
 #include "backends/platform/libretro/include/libretro-fs.h"
 #include "backends/platform/libretro/include/libretro-core.h"
+#include "backends/platform/libretro/include/libretro-filecache.h"
+#include "backends/platform/libretro/include/libretro-timer.h"
 #include "common/algorithm.h"
 #include "common/array.h"
 #include "common/stream.h"
@@ -381,6 +383,123 @@ private:
 	int64 _size;
 	bool _eos;
 	bool _err;
+};
+
+/* Reads through the block cache (see libretro-filecache.h). The small buffer
+ * makes the usual "seek a bit, read a few bytes" cheap. */
+class LibRetroCachedReadStream : public Common::SeekableReadStream {
+public:
+	explicit LibRetroCachedReadStream(LibretroCacheFile *file)
+		: _file(file), _size(libretro_filecache_size(file)), _pos(0), _lastBlock(-1),
+		  _bufPos(0), _bufLen(0), _eos(false), _err(false) {
+	}
+
+	~LibRetroCachedReadStream() {
+		libretro_filecache_close(_file);
+	}
+
+	uint32 read(void *dataPtr, uint32 dataSize) override {
+		if (!dataPtr) {
+			_err = true;
+			return 0;
+		}
+
+		byte *out = (byte *)dataPtr;
+		uint32 left = dataSize;
+
+		while (left) {
+			// What the buffer has
+			if (_pos >= _bufPos && _pos < _bufPos + _bufLen) {
+				const uint32 offset = (uint32)(_pos - _bufPos);
+				const uint32 chunk = MIN<uint32>(left, _bufLen - offset);
+				memcpy(out, _buf + offset, chunk);
+				out += chunk;
+				_pos += chunk;
+				left -= chunk;
+				continue;
+			}
+
+			if (_pos >= _size) {
+				_eos = true;
+				break;
+			}
+
+			// A long load must not stop the audio even if everything is in RAM
+			retro_io_yield();
+
+			if (left >= sizeof(_buf)) {
+				const int64 got = libretro_filecache_read(_file, _pos, out, left, &_lastBlock);
+				if (got <= 0) {
+					_err = true;
+					break;
+				}
+				out += got;
+				_pos += got;
+				left -= (uint32)got;
+			} else {
+				const int64 got = libretro_filecache_read(_file, _pos, _buf, sizeof(_buf), &_lastBlock);
+				if (got <= 0) {
+					_bufLen = 0;
+					_err = true;
+					break;
+				}
+				_bufPos = _pos;
+				_bufLen = (uint32)got;
+			}
+		}
+
+		return dataSize - left;
+	}
+
+	bool eos() const override {
+		return _eos;
+	}
+
+	bool err() const override {
+		return _err;
+	}
+
+	void clearErr() override {
+		_eos = false;
+		_err = false;
+	}
+
+	int64 pos() const override {
+		return _pos;
+	}
+
+	int64 size() const override {
+		return _size;
+	}
+
+	bool seek(int64 offs, int whence = SEEK_SET) override {
+		int64 target = offs;
+		if (whence == SEEK_CUR)
+			target += _pos;
+		else if (whence == SEEK_END)
+			target += _size;
+
+		// Like fseek(): past the end is fine, before the start is not
+		if (target < 0) {
+			_err = true;
+			return false;
+		}
+
+		_pos = target;
+		_eos = false;
+		return true;
+	}
+
+private:
+	LibretroCacheFile *_file;
+	int64 _size;
+	int64 _pos;
+	int64_t _lastBlock;
+	int64 _bufPos;
+	uint32 _bufLen;
+	bool _eos;
+	bool _err;
+	byte _buf[1024];
 };
 
 class LibRetroFileWriteStream : public Common::SeekableWriteStream {
@@ -753,6 +872,12 @@ AbstractFSNode *LibRetroFilesystemNode::getParent() const {
 }
 
 Common::SeekableReadStream *LibRetroFilesystemNode::createReadStream() {
+	if (libretro_filecache_enabled() && !libretroFsHasUriScheme(getPath())) {
+		LibretroCacheFile *cached = libretro_filecache_open(getPath().c_str());
+		if (cached)
+			return new LibRetroCachedReadStream(cached);
+	}
+
 	RFILE *file = filestream_open(getPath().c_str(), RETRO_VFS_FILE_ACCESS_READ, RETRO_VFS_FILE_ACCESS_HINT_NONE);
 
 	if (!file)
@@ -762,6 +887,7 @@ Common::SeekableReadStream *LibRetroFilesystemNode::createReadStream() {
 
 Common::SeekableWriteStream *LibRetroFilesystemNode::createWriteStream(bool atomic) {
 	(void)atomic;
+	libretro_filecache_invalidate(getPath().c_str());
 	RFILE *file = filestream_open(getPath().c_str(), RETRO_VFS_FILE_ACCESS_WRITE, RETRO_VFS_FILE_ACCESS_HINT_NONE);
 
 	if (!file)

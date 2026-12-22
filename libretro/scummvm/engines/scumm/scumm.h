@@ -573,6 +573,7 @@ public:
 	/** Central resource data. */
 	ResourceManager *_res;
 	int _insideCreateResource; // Counter for HE sound
+	bool _resourceReadInterrupted; // libretro: a resource is being read by loadResourceInterruptible()
 
 	bool _useOriginalGUI;
 	bool _enableAudioOverride;
@@ -1198,6 +1199,7 @@ public:
 	virtual byte *getStringAddress(ResId idx);
 	byte *getStringAddressVar(int i);
 	void ensureResourceLoaded(ResType type, ResId idx);
+	void loadResourceInterruptible(ResType type, ResId idx);
 
 protected:
 	Common::Mutex _resourceAccessMutex; // Used in getResourceSize(), getResourceAddress() and findResource()

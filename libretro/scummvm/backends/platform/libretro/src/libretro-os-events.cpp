@@ -29,6 +29,7 @@
 #include "backends/platform/libretro/include/libretro-core.h"
 #include "backends/platform/libretro/include/libretro-os.h"
 #include "backends/platform/libretro/include/libretro-timer.h"
+#include "backends/platform/libretro/include/libretro-savestate.h"
 #include "backends/platform/libretro/include/libretro-graphics-surface.h"
 #ifdef USE_OPENGL
 #include "backends/platform/libretro/include/libretro-graphics-opengl.h"
@@ -36,6 +37,7 @@
 
 bool OSystem_libretro::pollEvent(Common::Event &event) {
 	((LibretroTimerManager *)_timerManager)->checkThread(THREAD_SWITCH_POLL);
+	retro_state_poll();
 	if (!_events.empty()) {
 		event = _events.front();
 		_events.pop_front();

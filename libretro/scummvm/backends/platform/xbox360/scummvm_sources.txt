@@ -315,6 +315,8 @@ backends/platform/libretro/src/libretro-gl-context-handoff.cpp
 backends/platform/libretro/src/libretro-graphics-surface.cpp
 backends/platform/libretro/src/libretro-mapper.cpp
 backends/platform/libretro/src/libretro-midi.cpp
+backends/platform/libretro/src/libretro-filecache.cpp
+backends/platform/libretro/src/libretro-savestate.cpp
 backends/platform/libretro/src/libretro-options-widget.cpp
 backends/platform/libretro/src/libretro-os-base.cpp
 backends/platform/libretro/src/libretro-os-events.cpp

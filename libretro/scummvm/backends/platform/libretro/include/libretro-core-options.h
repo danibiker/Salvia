@@ -619,6 +619,23 @@ struct retro_core_option_v2_definition option_defs_us[] = {
 	},
 #endif
 	{
+		"scummvm_file_cache",
+		"System > File cache",
+		"File cache",
+		"Memory used to keep the game files read from the disk. It also reads ahead in the background and keeps the sound playing while the game loads. Bigger is smoother with slow drives; 'disabled' reads straight from the disk.",
+		NULL,
+		"system",
+		{
+			{"disabled", NULL},
+			{"8", "8 MB"},
+			{"16", "16 MB"},
+			{"32", "32 MB"},
+			{"64", "64 MB"},
+			{NULL, NULL},
+		},
+		"32"
+	},
+	{
 		"scummvm_browsing_mode",
 		"System > Browsing mode",
 		"Browsing mode",

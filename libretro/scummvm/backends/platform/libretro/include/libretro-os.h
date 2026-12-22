@@ -26,6 +26,7 @@
 #include "common/events.h"
 #include "backends/modular-backend.h"
 #include "graphics/managed_surface.h"
+#include "backends/platform/libretro/include/libretro-timer.h"
 
 #define BASE_CURSOR_SPEED 4
 #define CURSOR_STATUS_DOING_JOYSTICK  (1 << 0)
@@ -40,14 +41,18 @@
  *  Dummy mutex implementation
  */
 class LibretroMutexInternal : public Common::MutexInternal {
+	/* Nothing to lock, there is only one thread running at a time, but the depth
+	 * tells whether the engine can be interrupted (see retro_io_yield()). */
 public:
 	LibretroMutexInternal() {};
 	~LibretroMutexInternal() {};
 	bool lock() override {
-		return 0;
+		retro_mutex_depth++;
+		return true;
 	}
 	bool unlock() override {
-		return 0;
+		retro_mutex_depth--;
+		return true;
 	};
 };
 

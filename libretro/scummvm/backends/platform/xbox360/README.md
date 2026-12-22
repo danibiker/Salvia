@@ -212,6 +212,24 @@ Larry 7 y Grim Fandango en Windows; The Secret of Monkey Island en Xbox 360.
   `engine`, `gameid`, `language` y `platform`. Se regenera cada vez, así que
   siempre coincide con los hooks creados (incluidos duplicados como
   `monkey-es-1` y targets renombrados).
+* Caché de ficheros (opción del core "File cache", 32 MB por defecto): los
+  motores leen sus datos con miles de saltos pequeños (la tabla de una canción
+  de COMI son ~1500) y en la 360 cada uno era una lectura real del disco, con
+  el audio parado mientras tanto. `libretro-filecache.cpp` lee en bloques de
+  64 KB desde un hilo aparte (hilo hardware 4), se adelanta en las lecturas
+  secuenciales y guarda en RAM lo leído. En la 360 lee además un poco cada 5 s
+  para que el disco no se duerma (despertarlo cuesta ~330 ms).
+* Cargas largas: mientras el motor espera al disco, `retro_io_yield()` devuelve
+  el control al frontend cada ~24 ms para que sigan el audio y los
+  temporizadores. Nunca con un mutex del motor cogido; para The Dig, Full
+  Throttle y COMI está `ScummEngine::loadResourceInterruptible()`.
+* Log: `[scummvm] slow frame: ...` sale cuando un frame del core pasa de 60 ms,
+  con cuánto de ese tiempo fue esperar al disco.
+* Savestates: son una partida guardada del propio motor, capturada en memoria
+  (`libretro-savestate.cpp`); no tocan las partidas del usuario. Valen donde el
+  juego deje guardar desde el menú de ScummVM: ni durante los vídeos ni en los
+  juegos que solo guardan desde su propio menú. Tamaño fijo de 4 MB. El
+  rebobinado queda desactivado: cada estado es una partida entera.
 
 ## Juegos que no funcionan
 

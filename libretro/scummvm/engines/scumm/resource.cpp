@@ -41,6 +41,10 @@
 #include "scumm/util.h"
 #include "scumm/verbs.h"
 
+#ifdef __LIBRETRO__
+extern int retro_mutex_depth; // backends/platform/libretro/include/libretro-timer.h
+#endif
+
 namespace Scumm {
 
 enum {
@@ -643,11 +647,54 @@ void ScummEngine::ensureResourceLoaded(ResType type, ResId idx) {
 	_resourceAccessMutex.lock();
 #endif
 
+#if defined(__LIBRETRO__) && defined(ENABLE_SCUMM_7_8)
+	if (_game.version >= 7 && _imuseDigital)
+		loadResourceInterruptible(type, idx);
+	else
+#endif
 	loadResource(type, idx);
 
 	if (_game.version == 5 && type == rtRoom && (int)idx == _roomResource)
 		VAR(VAR_ROOM_FLAG) = 1;
 }
+
+#if defined(__LIBRETRO__) && defined(ENABLE_SCUMM_7_8)
+/**
+ * loadResource() for the games with iMUSE Digital, which let the music go on
+ * while the disk is read.
+ *
+ * The libretro core has a single thread: during a long read it can run the
+ * timers and the mixer (see retro_io_yield()), but not with a mutex held, and
+ * here _resourceAccessMutex always is. What it protects is in order whenever
+ * loadResource() reads, only the resource being loaded is incomplete, so it is
+ * safe to say that nothing is held meanwhile.
+ *
+ * In turn, iMUSE could want another resource from its timer while this one is
+ * half read. It is given its own file, so that the one in use does not move.
+ */
+void ScummEngine::loadResourceInterruptible(ResType type, ResId idx) {
+	if (_resourceReadInterrupted) {
+		BaseScummFile *const file = _fileHandle;
+		const int room = _lastLoadedRoom;
+		const uint32 offset = _fileOffset;
+		_fileHandle = instantiateScummFile(false);
+		_lastLoadedRoom = -1;
+		loadResource(type, idx);
+		delete _fileHandle;
+		_fileHandle = file;
+		_lastLoadedRoom = room;
+		_fileOffset = offset;
+		return;
+	}
+
+	const int depth = retro_mutex_depth;
+	_resourceReadInterrupted = true;
+	retro_mutex_depth = 0;
+	loadResource(type, idx);
+	retro_mutex_depth = depth;
+	_resourceReadInterrupted = false;
+}
+#endif
 
 void ScummEngine::scriptOverride(ResId room, int script) {
 	if (_game.id != GID_BASEBALL2001)

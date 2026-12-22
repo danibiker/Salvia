@@ -30,15 +30,27 @@ class LibretroTimerManager : public DefaultTimerManager {
 	uint32 _interval;
 	uint32 _nextSwitchTime;
 	uint32 _spentOnMainThread;
+	uint32 _resumeTime;
 	uint8 _threadSwitchCaller;
+	bool _inHandler;
+	void resumed(uint32 left);
 public:
 	LibretroTimerManager(uint32 refresh_rate);
 	~LibretroTimerManager(void) {};
 	void switchThread(uint8 caller = 0);
 	bool checkThread(uint8 caller = 0);
+	void ioYield(void);
 	uint32 timeToNextSwitch(void);
 	uint32 spentOnMainThread(void);
 	uint8 getThreadSwitchCaller(void);
 };
+
+/* To be called from long file loads, on any thread: gives the frontend a frame
+ * (audio, video and timers) if the engine has kept the core busy for too long
+ * and it is safe to do it at this point. */
+void retro_io_yield(void);
+
+/* Mutexes held by the engine code, see LibretroMutexInternal */
+extern int retro_mutex_depth;
 
 #endif // LIBRETRO_TIMER_H

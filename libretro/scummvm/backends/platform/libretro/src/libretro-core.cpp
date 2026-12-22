@@ -64,6 +64,9 @@
 #include "backends/platform/libretro/include/libretro-os.h"
 #include "backends/platform/libretro/include/libretro-fs.h"
 #include "backends/platform/libretro/include/libretro-mapper.h"
+#include "backends/platform/libretro/include/libretro-filecache.h"
+#include "backends/platform/libretro/include/libretro-savestate.h"
+#include "backends/platform/libretro/include/libretro-timer.h"
 
 static struct retro_game_info game_buf;
 static struct retro_game_info *game_buf_ptr;
@@ -545,6 +548,15 @@ static void update_variables(void) {
 		sample_rate = atoi(sample_rate_var);
 	} else
 		sample_rate = DEFAULT_SAMPLE_RATE;
+
+	var.key = "scummvm_file_cache";
+	var.value = NULL;
+	/* In MB; atoi("disabled") is 0 */
+	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+		libretro_filecache_set_size((size_t)atoi(var.value) * 1024 * 1024);
+	else
+		libretro_filecache_set_size((size_t)DEFAULT_FILE_CACHE_MB * 1024 * 1024);
+	libretro_filecache_set_wait_hook(retro_io_yield);
 
 	var.key = "scummvm_browsing_mode";
 	var.value = NULL;
@@ -1298,6 +1310,9 @@ void retro_deinit(void) {
 		LIBRETRO_G_SYSTEM->destroy();
 	g_system = nullptr;
 
+	/* Its thread has to be gone before the module can be unloaded */
+	libretro_filecache_deinit();
+
 	if (audio_sample_buffer)
 		free(audio_sample_buffer);
 
@@ -1316,6 +1331,7 @@ void retro_deinit(void) {
 	sample_rate    = 0;
 	av_status      = AUDIO_STATUS_MUTE;
 	video_hw_mode  = 0;
+	retro_mutex_depth = 0;
 	retro_atomic_store_release_int(&midi_head, 0);
 	retro_atomic_store_release_int(&midi_tail, 0);
 
@@ -1555,12 +1571,30 @@ static void retro_perf_log(uint64 run_start, uint64 run_end) {
 	}
 }
 
+/* Stalls: any frame in which the core took much longer than it should, with
+ * what the disk had to do with it. */
+#define SLOW_FRAME_MS 60
+static void retro_stall_log(uint64 run_start, uint64 run_end, const LibretroCacheStats &before) {
+	const uint32 ms = (uint32)((run_end - run_start) / 1000);
+	if (ms < SLOW_FRAME_MS || !retro_log_cb)
+		return;
+	LibretroCacheStats after;
+	libretro_filecache_get_stats(&after);
+	retro_log_cb(RETRO_LOG_INFO, "[scummvm] slow frame: %u ms, %u of them waiting for the disk (%u waits, %u KB read, %u files opened)\n",
+		ms, (uint32)((after.wait_usec - before.wait_usec) / 1000), after.waits - before.waits,
+		(after.blocks_read - before.blocks_read) * (LIBRETRO_FILECACHE_BLOCK / 1024), after.opens - before.opens);
+}
+
 static void retro_run_inner(void);
 
 void retro_run(void) {
+	LibretroCacheStats stats;
+	libretro_filecache_get_stats(&stats);
 	const uint64 t0 = cpu_features_get_time_usec();
 	retro_run_inner();
-	retro_perf_log(t0, cpu_features_get_time_usec());
+	const uint64 t1 = cpu_features_get_time_usec();
+	retro_perf_log(t0, t1);
+	retro_stall_log(t0, t1, stats);
 }
 
 static void retro_run_inner(void) {
@@ -1655,13 +1689,13 @@ size_t retro_get_memory_size(unsigned type) {
 	return 0;
 }
 size_t retro_serialize_size(void) {
-	return 0;
+	return retro_state_available() ? LIBRETRO_STATE_SIZE : 0;
 }
 bool retro_serialize(void *data, size_t size) {
-	return false;
+	return retro_state_save(data, size);
 }
 bool retro_unserialize(const void *data, size_t size) {
-	return false;
+	return retro_state_load(data, size);
 }
 void retro_cheat_reset(void) {}
 void retro_cheat_set(unsigned unused, bool unused1, const char *unused2) {}
