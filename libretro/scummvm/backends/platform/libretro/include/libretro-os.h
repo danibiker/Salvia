@@ -138,6 +138,8 @@ private:
 	/* Inputs */
 public:
 	void processInputs(void);
+	void processGamepadKeymaps(void);
+	Common::HardwareInputSet *getHardwareInputSet() override;
 	void processKeyEvent(bool down, unsigned keycode, uint32 character, uint16 key_modifiers);
 private:
 	void updateMouseXY(float deltaAcc, float *cumulativeXYAcc, int doing_x);

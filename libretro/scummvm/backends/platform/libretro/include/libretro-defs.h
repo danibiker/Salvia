@@ -29,6 +29,7 @@
 #define DEFAULT_SAMPLE_RATE         48000
 #define DEFAULT_REFRESH_RATE        60
 #define DEFAULT_FILE_CACHE_MB       32
+#define DEFAULT_3D_SCALE            1.5f
 #define FRAMESKIP_MAX               DEFAULT_REFRESH_RATE / 2
 #define DEFAULT_SOUNDFONT_FILENAME  "Roland_SC-55.sf2"
 

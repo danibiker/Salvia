@@ -20,6 +20,7 @@
 #include <features/features_cpu.h>
 
 #include "common/scummsys.h"
+#include "backends/platform/libretro/include/libretro-d3d9.h"
 #include "backends/platform/libretro/include/libretro-savestate.h"
 #include "backends/platform/libretro/include/libretro-core.h"
 #include "backends/platform/libretro/include/libretro-threads.h"
@@ -297,6 +298,7 @@ static bool run_request(StateMode mode) {
 
 	while (state.phase == kPhaseRequested || state.phase == kPhaseRunning) {
 		retro_switch_to_emu_thread();
+		rd3d_main_poll();
 		if (retro_emu_thread_exited()) {
 			state.phase = kPhaseFailed;
 			state.error = "the game has finished";

@@ -34,6 +34,7 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "genesis-plus-gx_dll", "gene
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "scummvm_dll", "scummvm_dll.vcxproj", "{D85120B0-1E94-493B-80BB-335C9BE51C6A}"
 	ProjectSection(ProjectDependencies) = postProject
+		{4F61DCC6-7875-4F75-9FB6-78464318F61F} = {4F61DCC6-7875-4F75-9FB6-78464318F61F}
 		{D2A422EE-58FF-447B-AEED-00926E620485} = {D2A422EE-58FF-447B-AEED-00926E620485}
 	EndProjectSection
 EndProject

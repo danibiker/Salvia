@@ -283,6 +283,7 @@ LIBRETRO_OBJS := $(CORE_PATH)/libretro-core.o \
 	$(CORE_PATH)/libretro-graphics-surface.o \
 	$(CORE_PATH)/libretro-midi.o \
 	$(CORE_PATH)/libretro-filecache.o \
+	$(CORE_PATH)/libretro-d3d9.o \
 	$(CORE_PATH)/libretro-savestate.o
 
 ifeq ($(or $(HAVE_OPENGL), $(HAVE_OPENGLES2)), 1)

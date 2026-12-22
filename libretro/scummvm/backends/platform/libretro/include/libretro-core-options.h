@@ -618,6 +618,37 @@ struct retro_core_option_v2_definition option_defs_us[] = {
 		"720"
 	},
 #endif
+#ifdef USE_SALVIA_D3D9
+	{
+		"scummvm_3d_renderer",
+		"Video > 3D renderer (Restart)",
+		"3D renderer (Restart)",
+		"Who draws the 3D games (Grim Fandango, Escape from Monkey Island). Direct3D uses the graphics card; the software renderer is much slower.",
+		NULL,
+		"video",
+		{
+			{"direct3d", "Direct3D"},
+			{"software", "Software"},
+			{NULL, NULL},
+		},
+		"direct3d"
+	},
+	{
+		"scummvm_3d_resolution",
+		"Video > 3D resolution (Restart)",
+		"3D resolution (Restart)",
+		"Resolution of the 3D games with the Direct3D renderer. The original one is 640x480; the higher ones only improve the characters, the backgrounds are pictures.",
+		NULL,
+		"video",
+		{
+			{"640x480", NULL},
+			{"960x720", NULL},
+			{"1280x960", NULL},
+			{NULL, NULL},
+		},
+		"960x720"
+	},
+#endif
 	{
 		"scummvm_file_cache",
 		"System > File cache",

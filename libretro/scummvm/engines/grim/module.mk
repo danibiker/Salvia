@@ -148,6 +148,11 @@ MODULE_OBJS += \
 	gfx_tinygl.o
 endif
 
+ifdef USE_SALVIA_D3D9
+MODULE_OBJS += \
+	gfx_d3d9.o
+endif
+
 # This module can be built as a plugin
 ifeq ($(ENABLE_GRIM), DYNAMIC_PLUGIN)
 PLUGIN := 1

@@ -484,9 +484,26 @@ static QualifiedGameDescriptor findGameMatchingName(const Common::String &name) 
 }
 
 static Common::String createTemporaryTarget(const Common::String &engineId, const Common::String &gameId) {
+#ifdef __LIBRETRO__
+	// Most of the games are launched like this from the frontend: their
+	// settings (volumes, keymaps, checks already done...) have to be there the
+	// next time. "libretro_hook" makes ConfMan save them; for everything else
+	// it's still a temporary target. The name doesn't change, since the saved
+	// games depend on it.
+	Common::String domainName(gameId);
+	for (int suffix = 1; ConfMan.hasGameDomain(domainName); suffix++) {
+		if (ConfMan.hasKey("libretro_hook", domainName) && ConfMan.get("engineid", domainName) == engineId)
+			return domainName;
+		domainName = gameId + Common::String::format("-%d", suffix);
+	}
+
+	ConfMan.addGameDomain(domainName);
+	ConfMan.set("libretro_hook", "1", domainName);
+#else
 	Common::String domainName = EngineMan.generateUniqueDomain(gameId);
 
 	ConfMan.addGameDomain(domainName);
+#endif
 	ConfMan.set("engineid", engineId, domainName);
 	ConfMan.set("gameid", gameId, domainName);
 

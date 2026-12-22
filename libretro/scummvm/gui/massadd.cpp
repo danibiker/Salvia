@@ -96,6 +96,10 @@ MassAddDialog::MassAddDialog(const Common::FSNode &startDir)
 	const Common::ConfigManager::DomainMap &domains = ConfMan.getGameDomains();
 	Common::ConfigManager::DomainMap::const_iterator iter;
 	for (iter = domains.begin(); iter != domains.end(); ++iter) {
+		// The temporary targets are not in the list of games: they can be added
+		if (iter->_value.contains("id_came_from_command_line"))
+			continue;
+
 		Common::Path path(Common::Path::fromConfig(iter->_value.getVal("path")));
 
 		// Remove trailing slash, so that "/foo" and "/foo/" match.

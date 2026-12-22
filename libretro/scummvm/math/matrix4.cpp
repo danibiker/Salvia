@@ -34,15 +34,13 @@ Matrix<4, 4>::Matrix(const MatrixBase<4, 4> &m) :
 }
 
 void Matrix<4, 4>::transform(Vector3d *v, bool trans) const {
-	Vector4d m;
-	m(0, 0) = v->x();
-	m(1, 0) = v->y();
-	m(2, 0) = v->z();
-	m(3, 0) = (trans ? 1.f : 0.f);
+	const float *m = getData();
+	const float x = v->x(), y = v->y(), z = v->z();
+	const float w = trans ? 1.f : 0.f;
 
-	m = *this * m;
-
-	v->set(m(0, 0), m(1, 0), m(2, 0));
+	v->x() = m[0] * x + m[1] * y + m[2] * z + m[3] * w;
+	v->y() = m[4] * x + m[5] * y + m[6] * z + m[7] * w;
+	v->z() = m[8] * x + m[9] * y + m[10] * z + m[11] * w;
 }
 
 Vector3d Matrix<4, 4>::getPosition() const {

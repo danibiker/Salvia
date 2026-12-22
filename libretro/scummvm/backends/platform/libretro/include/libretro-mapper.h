@@ -250,6 +250,7 @@ static struct retro_input_descriptor retro_input_desc[] = {
 };
 
 void mapper_poll_device(void);
+void mapper_ignore_device_keys(uint32 mask); /* until the next poll */
 bool mapper_set_device_keys(unsigned int retro_device_id, const char *retro_key_value);
 uint8 mapper_get_device_key_status(unsigned int retro_device_id);
 int16 mapper_get_device_key_value(unsigned int retro_device_id);

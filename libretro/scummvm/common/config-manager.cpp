@@ -350,8 +350,9 @@ void ConfigManager::writeDomain(WriteStream &stream, const String &name, const D
 
 	// WORKAROUND: Fix for bug #3746 "ALL: On-the-fly targets are
 	// written to the config file": Do not save domains that came from
-	// the command line
-	if (domain.contains("id_came_from_command_line"))
+	// the command line (except the ones of the libretro core, which keeps in
+	// them the settings of the games launched from the frontend)
+	if (domain.contains("id_came_from_command_line") && !domain.contains("libretro_hook"))
 		return;
 
 	String comment;

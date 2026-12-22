@@ -36,6 +36,7 @@
 #include "backends/platform/libretro/include/libretro-core.h"
 #include "backends/platform/libretro/include/libretro-timer.h"
 #include "backends/platform/libretro/include/libretro-os.h"
+#include "backends/platform/libretro/include/libretro-d3d9.h"
 #include "backends/platform/libretro/include/libretro-savestate.h"
 #include "backends/platform/libretro/include/libretro-graphics-surface.h"
 #ifdef USE_OPENGL
@@ -160,7 +161,8 @@ void OSystem_libretro::getScreen(const Graphics::ManagedSurface *&screen) {
 
 void OSystem_libretro::refreshScreen(void) {
 	LibretroGraphics *gfx = dynamic_cast<LibretroGraphics *>(_graphicsManager);
-	if (gfx)
+	/* Nothing to copy when the frontend is shown the texture */
+	if (gfx && (gfx->isOverlayVisible() || !rd3d_active()))
 		gfx->realUpdateScreen();
 }
 

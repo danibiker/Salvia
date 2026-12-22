@@ -758,7 +758,14 @@ Common::String EngineManager::createTargetForGame(const DetectedGame &game) {
 	Common::String domain = game.preferredTarget;
 
 	assert(!domain.empty());
-	domain = generateUniqueDomain(domain);
+	if (ConfMan.hasGameDomain(domain) && ConfMan.hasKey("libretro_hook", domain) && ConfMan.get("engineid", domain) == game.engineId) {
+		// It only had the settings of a game launched from the libretro
+		// frontend: now it's a target like the rest
+		ConfMan.removeKey("libretro_hook", domain);
+		ConfMan.removeKey("id_came_from_command_line", domain);
+	} else {
+		domain = generateUniqueDomain(domain);
+	}
 
 	// Add the name domain
 	ConfMan.addGameDomain(domain);

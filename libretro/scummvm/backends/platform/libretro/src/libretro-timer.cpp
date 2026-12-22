@@ -22,6 +22,7 @@
 #include "backends/platform/libretro/include/libretro-threads.h"
 #include "backends/platform/libretro/include/libretro-timer.h"
 #include "backends/platform/libretro/include/libretro-defs.h"
+#include "backends/platform/libretro/include/libretro-d3d9.h"
 #include "engines/engine.h"
 
 /* Longest time without giving the frontend a frame while loading. Every one
@@ -78,9 +79,10 @@ void LibretroTimerManager::ioYield(void) {
 /* On other platforms the timers and the mixer run in their own threads, so the
  * engines already protect what they share with them with mutexes. This is the
  * same, only that the "other threads" get their turn here: never with a mutex
- * held, which includes the timer procedures themselves. */
+ * held, which includes the timer procedures themselves. Neither in the middle
+ * of drawing with Direct3D, which would have to be interrupted. */
 void retro_io_yield(void) {
-	if (retro_mutex_depth > 0 || !g_engine || !g_system || !retro_emu_thread_is_current())
+	if (retro_mutex_depth > 0 || rd3d_frame_open() || !g_engine || !g_system || !retro_emu_thread_is_current())
 		return;
 	((LibretroTimerManager *)g_system->getTimerManager())->ioYield();
 }

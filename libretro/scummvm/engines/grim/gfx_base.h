@@ -300,6 +300,10 @@ protected:
 GfxBase *CreateGfxOpenGL();
 GfxBase *CreateGfxOpenGLShader();
 GfxBase *CreateGfxTinyGL();
+#if defined(USE_SALVIA_D3D9)
+// scale: size of the image over that of the game. nullptr if it can't be used
+GfxBase *CreateGfxD3D9(int screenW, int screenH, float scale);
+#endif
 
 extern GfxBase *g_driver;
 

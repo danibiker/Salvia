@@ -17,6 +17,11 @@
 #define FORBIDDEN_SYMBOL_EXCEPTION_strcpy
 #define FORBIDDEN_SYMBOL_EXCEPTION_strcat
 
+#include "common/config-manager.h"
+#include "backends/keymapper/action.h"
+#include "backends/keymapper/hardware-input.h"
+#include "backends/keymapper/keymapper.h"
+
 #include "backends/platform/libretro/include/libretro-defs.h"
 #include "backends/platform/libretro/include/libretro-os.h"
 #include "backends/platform/libretro/include/libretro-mapper.h"
@@ -114,6 +119,155 @@ void OSystem_libretro::getMouseXYFromButton(bool is_x, int16 sign) {
 	updateMouseXY(sign * *dpadVel * _adjusted_cursor_speed, dpadAcc, is_x);
 }
 
+Common::HardwareInputSet *OSystem_libretro::getHardwareInputSet() {
+	Common::CompositeHardwareInputSet *inputs = new Common::CompositeHardwareInputSet();
+	inputs->addHardwareInputSet(new Common::MouseHardwareInputSet(Common::defaultMouseButtons));
+	inputs->addHardwareInputSet(new Common::KeyboardHardwareInputSet(Common::defaultKeys, Common::defaultModifiers));
+	inputs->addHardwareInputSet(new Common::JoystickHardwareInputSet(Common::defaultJoystickButtons, Common::defaultJoystickAxes));
+	return inputs;
+}
+
+/* ---- The RetroPad as a gamepad of ScummVM ----------------------------------
+ *
+ * The buttons and sticks do what the core options say (moving the cursor,
+ * keys...), except the ones that have an action in the keymaps of ScummVM:
+ * - in the options dialog, while it waits for the new input of an action,
+ * - the ones that the user has assigned there,
+ * - in the games that are only played with the keyboard (Grim Fandango and
+ *   Escape from Monkey Island), also the ones assigned by the engine. */
+struct GamepadInput {
+	bool axis;
+	uint8 code;
+	int8 sign; /* half of the axis */
+};
+
+/* Same order as RETRO_DEVICE_ID_JOYPAD_* */
+static const GamepadInput gamepad_inputs[RETRO_DEVICE_ID_JOYPAD_LAST] = {
+	{ false, Common::JOYSTICK_BUTTON_B, 0 },
+	{ false, Common::JOYSTICK_BUTTON_Y, 0 },
+	{ false, Common::JOYSTICK_BUTTON_BACK, 0 },
+	{ false, Common::JOYSTICK_BUTTON_START, 0 },
+	{ false, Common::JOYSTICK_BUTTON_DPAD_UP, 0 },
+	{ false, Common::JOYSTICK_BUTTON_DPAD_DOWN, 0 },
+	{ false, Common::JOYSTICK_BUTTON_DPAD_LEFT, 0 },
+	{ false, Common::JOYSTICK_BUTTON_DPAD_RIGHT, 0 },
+	{ false, Common::JOYSTICK_BUTTON_A, 0 },
+	{ false, Common::JOYSTICK_BUTTON_X, 0 },
+	{ false, Common::JOYSTICK_BUTTON_LEFT_SHOULDER, 0 },
+	{ false, Common::JOYSTICK_BUTTON_RIGHT_SHOULDER, 0 },
+	{ true,  Common::JOYSTICK_AXIS_LEFT_TRIGGER, 1 },
+	{ true,  Common::JOYSTICK_AXIS_RIGHT_TRIGGER, 1 },
+	{ false, Common::JOYSTICK_BUTTON_LEFT_STICK, 0 },
+	{ false, Common::JOYSTICK_BUTTON_RIGHT_STICK, 0 },
+	{ true,  Common::JOYSTICK_AXIS_LEFT_STICK_X, 1 },
+	{ true,  Common::JOYSTICK_AXIS_LEFT_STICK_X, -1 },
+	{ true,  Common::JOYSTICK_AXIS_LEFT_STICK_Y, 1 },
+	{ true,  Common::JOYSTICK_AXIS_LEFT_STICK_Y, -1 },
+	{ true,  Common::JOYSTICK_AXIS_RIGHT_STICK_X, 1 },
+	{ true,  Common::JOYSTICK_AXIS_RIGHT_STICK_X, -1 },
+	{ true,  Common::JOYSTICK_AXIS_RIGHT_STICK_Y, 1 },
+	{ true,  Common::JOYSTICK_AXIS_RIGHT_STICK_Y, -1 }
+};
+
+/* A stick counts as pushed from here and until it's back here */
+#define GAMEPAD_STICK_ON  13107
+#define GAMEPAD_STICK_OFF 8192
+
+static Common::Event gamepad_event(const GamepadInput &input, bool pressed) {
+	Common::Event ev;
+	if (input.axis) {
+		ev.type = Common::EVENT_JOYAXIS_MOTION;
+		ev.joystick.axis = input.code;
+		ev.joystick.position = !pressed ? 0 : input.sign < 0 ? Common::JOYAXIS_MIN + 1 : Common::JOYAXIS_MAX;
+	} else {
+		ev.type = pressed ? Common::EVENT_JOYBUTTON_DOWN : Common::EVENT_JOYBUTTON_UP;
+		ev.joystick.button = input.code;
+	}
+	return ev;
+}
+
+static bool gamepad_has_action(const Common::Keymapper *keymapper, const GamepadInput &input) {
+	const Common::ConfigManager::Domain *game_domain = ConfMan.getActiveDomain();
+	const Common::ConfigManager::Domain *global_domain = ConfMan.getDomain(Common::ConfigManager::kKeymapperDomain);
+	const bool keyboard_game = game_domain && ConfMan.get("engineid") == "grim";
+	const Common::Event ev = gamepad_event(input, true);
+	const Common::KeymapArray &keymaps = keymapper->getKeymaps();
+
+	for (uint i = 0; i < keymaps.size(); i++) {
+		const Common::Keymap *keymap = keymaps[i];
+		const bool game = keymap->getType() == Common::Keymap::kKeymapTypeGame;
+		if (!keymap->isEnabled() || keymap->getType() == Common::Keymap::kKeymapTypeGui)
+			continue;
+
+		Common::Keymap::ActionArray actions;
+		keymap->getMappedActions(ev, actions);
+		if (actions.empty())
+			continue;
+		if (game && keyboard_game)
+			return true;
+
+		/* Only what is not the default is written in the configuration */
+		const Common::ConfigManager::Domain *domain = game ? game_domain : global_domain;
+		for (uint j = 0; domain && j < actions.size(); j++) {
+			if (domain->contains("keymap_" + keymap->getId() + "_" + actions[j]->id))
+				return true;
+		}
+	}
+	return false;
+}
+
+void OSystem_libretro::processGamepadKeymaps(void) {
+	static uint32 pressed = 0; /* keys that are down */
+	static uint32 owned = 0;   /* of those, the ones for ScummVM's keymaps */
+	static uint32 sent = 0;    /* of those, the ones it knows to be down */
+
+	Common::Keymapper *keymapper = getEventManager() ? getEventManager()->getKeymapper() : NULL;
+	if (!keymapper)
+		return;
+
+	/* The options dialog is waiting for an input */
+	const bool learning = !keymapper->isEnabled();
+	const bool playing = !learning && !isOverlayVisible() && keymapper->enabledKeymapType() == Common::Keymap::kKeymapTypeGame;
+
+	Common::List<Common::Event> downs;
+	for (uint8 i = 0; i < RETRO_DEVICE_ID_JOYPAD_LAST; i++) {
+		const uint32 bit = 1 << i;
+		const GamepadInput &input = gamepad_inputs[i];
+		const int value = mapper_get_device_key_value(i);
+
+		if (value && !(pressed & bit)) {
+			pressed |= bit;
+			if (learning || (playing && gamepad_has_action(keymapper, input)))
+				owned |= bit;
+		}
+
+		if (owned & bit) {
+			bool down = value != 0;
+			if (i >= RETRO_DEVICE_ID_JOYPAD_ANALOG)
+				down = value > ((sent & bit) ? GAMEPAD_STICK_OFF : GAMEPAD_STICK_ON);
+			if (down && !(sent & bit)) {
+				downs.push_back(gamepad_event(input, true));
+				sent |= bit;
+			} else if (!down && (sent & bit)) {
+				_events.push_back(gamepad_event(input, false));
+				sent &= ~bit;
+			}
+		}
+
+		if (!value) {
+			pressed &= ~bit;
+			owned &= ~bit;
+		}
+	}
+
+	/* The releases first: a stick can go from one side to the other at once */
+	for (Common::List<Common::Event>::const_iterator ev = downs.begin(); ev != downs.end(); ++ev)
+		_events.push_back(*ev);
+
+	/* While learning, nothing else: it would be taken as the new input */
+	mapper_ignore_device_keys(learning ? 0xFFFFFFFF : owned);
+}
+
 void OSystem_libretro::processInputs(void) {
 	int16 x, y;
 	float deltaAcc;
@@ -128,6 +282,7 @@ void OSystem_libretro::processInputs(void) {
 
 	// Process input from RetroPad
 	mapper_poll_device();
+	processGamepadKeymaps();
 
 	// Reduce cursor speed, if required
 	if (retro_get_input_device() == RETRO_DEVICE_JOYPAD && mapper_get_mapper_key_status(RETROKE_FINE_CONTROL)) {

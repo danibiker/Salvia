@@ -42,8 +42,8 @@
   <PropertyGroup Condition="'$(Platform)'=='Xbox 360'">
     <CORE_LIB>scummvm.lib</CORE_LIB>
     <CORE_LIB_DIR>$(SALVIA_DIR)libretro\scummvm\backends\platform\xbox360\scummvm\Release\Xbox 360\</CORE_LIB_DIR>
-    <CORE_LIBS_EXTRA></CORE_LIBS_EXTRA>
-    <CORE_LINK_OPTIONS></CORE_LINK_OPTIONS>
+    <CORE_LIBS_EXTRA>coredll_d3d9.lib;</CORE_LIBS_EXTRA>
+    <CORE_LINK_OPTIONS>/EXPORT:salvia_set_d3d9_table,@101 /NODEFAULTLIB:d3d9.lib /NODEFAULTLIB:d3d9ltcg.lib /NODEFAULTLIB:d3d9i.lib /NODEFAULTLIB:d3d9d.lib /NODEFAULTLIB:d3dx9.lib /NODEFAULTLIB:d3dx9i.lib /NODEFAULTLIB:d3dx9d.lib /NODEFAULTLIB:xgraphics.lib /NODEFAULTLIB:xgraphicsd.lib </CORE_LINK_OPTIONS>
     <CORE_LTCG>true</CORE_LTCG>
     <!-- El PE y su .lib se quedan en obj; a CORE_OUT_DIR solo va la imagen XEX -->
     <CORE_OUT_DIR>$(SALVIA_DIR)build\coredll\$(Configuration)\$(Platform)\</CORE_OUT_DIR>
@@ -53,7 +53,7 @@
     <CORE_LIB>scummvm.lib</CORE_LIB>
     <CORE_LIB_DIR>$(SALVIA_DIR)libretro\scummvm\backends\platform\xbox360\scummvm\Release\Win32\</CORE_LIB_DIR>
     <CORE_CRT>MultiThreaded</CORE_CRT>
-    <CORE_LIBS_EXTRA></CORE_LIBS_EXTRA>
+    <CORE_LIBS_EXTRA>d3d9.lib;d3dx9.lib;</CORE_LIBS_EXTRA>
     <CORE_LINK_OPTIONS></CORE_LINK_OPTIONS>
     <CORE_LTCG>true</CORE_LTCG>
     <CORE_IGNORE_LIBS></CORE_IGNORE_LIBS>

@@ -170,7 +170,7 @@ static Common::Error identifyGame(const Common::String &debugLevels, const Plugi
 		// If a temporary target failed to launch, remove it from the configuration manager
 		// so it not visible in the launcher.
 		// Temporary targets are created when starting games from the command line using the game id.
-		if (ConfMan.hasKey("id_came_from_command_line")) {
+		if (ConfMan.hasKey("id_came_from_command_line") && !ConfMan.hasKey("libretro_hook")) {
 			ConfMan.removeGameDomain(ConfMan.getActiveDomainName().c_str());
 		}
 	}
@@ -247,7 +247,7 @@ static Common::Error runGame(const Plugin *enginePlugin, OSystem &system, const 
 		// If a temporary target failed to launch, remove it from the configuration manager
 		// so it not visible in the launcher.
 		// Temporary targets are created when starting games from the command line using the game id.
-		if (ConfMan.hasKey("id_came_from_command_line")) {
+		if (ConfMan.hasKey("id_came_from_command_line") && !ConfMan.hasKey("libretro_hook")) {
 			ConfMan.removeGameDomain(target.c_str());
 		}
 

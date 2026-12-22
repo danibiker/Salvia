@@ -24,12 +24,14 @@ struct retro_keymap mapper_keys[RETRO_DEVICE_ID_JOYPAD_LAST] = {0};
 static int16 mapper_digital_buttons_status = 0;
 static uint32 mapper_digital_buttons_prev_status = 0;
 static int16 mapper_analog_stick_status [2][2] = {0};
+static uint32 mapper_ignored_keys = 0;
 
 void mapper_poll_device(void) {
 	//Store previous on/off status
-	mapper_digital_buttons_prev_status = mapper_digital_buttons_status;
+	mapper_digital_buttons_prev_status = (uint16)mapper_digital_buttons_status;
 	for (int8 i = RETRO_DEVICE_ID_JOYPAD_ANALOG; i < RETRO_DEVICE_ID_JOYPAD_LAST; i++)
 		mapper_digital_buttons_prev_status |= mapper_get_device_key_value(i) ? 1 << i : 0;
+	mapper_ignored_keys = 0;
 
 	//Get current status
 	mapper_digital_buttons_status = 0;
@@ -44,6 +46,12 @@ void mapper_poll_device(void) {
 	for (int8 i = 0; i < 2; i++)
 		for (int8 j = 0; j < 2; j++)
 			mapper_analog_stick_status[i][j] = retro_input_cb(0, RETRO_DEVICE_ANALOG, i, j);
+}
+
+/* Keys in use by something else: as if they were released */
+void mapper_ignore_device_keys(uint32 mask) {
+	mapper_ignored_keys = mask;
+	mapper_digital_buttons_status &= ~mask;
 }
 
 static int16 mapper_get_retro_key_index(const char *retro_key_value) {
@@ -79,6 +87,8 @@ int16 mapper_get_device_key_value(unsigned int retro_device_id) {
 	if (retro_device_id < RETRO_DEVICE_ID_JOYPAD_ANALOG) {
 		return (mapper_digital_buttons_status & (1 << retro_device_id)) > 0;
 	} else if (retro_device_id < RETRO_DEVICE_ID_JOYPAD_LAST) {
+		if (mapper_ignored_keys & (1 << retro_device_id))
+			return 0;
 		int16 res;
 		int16 sign;
 		switch (retro_device_id) {

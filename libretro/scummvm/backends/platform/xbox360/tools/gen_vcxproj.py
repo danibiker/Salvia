@@ -39,13 +39,12 @@ ENGINES = ('ENABLE_SCUMM=STATIC_PLUGIN;ENABLE_SCUMM_7_8;ENABLE_HE;ENABLE_BLADERU
 # are not set there, so neither the engine nor its detection is linked in.
 WIN32_ONLY_ENGINES = [
     ('engines/bladerunner/', 'ENABLE_BLADERUNNER=STATIC_PLUGIN'),
-    ('engines/grim/', 'ENABLE_GRIM=STATIC_PLUGIN;ENABLE_MONKEY4'),
     ('engines/stark/', 'ENABLE_STARK=STATIC_PLUGIN'),
 ]
 ENGINES_WIN = ENGINES
 _xbox_off = set(d for _, ds in WIN32_ONLY_ENGINES for d in ds.split(';'))
 ENGINES_XBOX = ';'.join(d for d in ENGINES.split(';') if d not in _xbox_off)
-FEATURES = ('__LIBRETRO__;NONSTANDARD_PORT;HAVE_CONFIG_H;DETECTION_STATIC;USE_LIBCO;RELEASE_BUILD;'
+FEATURES = ('USE_SALVIA_D3D9;__LIBRETRO__;NONSTANDARD_PORT;HAVE_CONFIG_H;DETECTION_STATIC;USE_LIBCO;RELEASE_BUILD;'
             'USE_RGB_COLOR;USE_OSD;USE_TRANSLATION;ENABLE_VKEYBD;USE_HIGHRES;USE_ZLIB;USE_MIDI;'
             'USE_BINK;USE_INDEO3;USE_INDEO45;USE_CDTOONS;USE_JYV1;USE_TRUEMOTION1;USE_XAN;USE_LUA;'
             'USE_FMTOWNS_PC98_AUDIO;USE_SID_AUDIO;USE_VGMTRANS_AUDIO;'
@@ -91,7 +90,7 @@ def cl_settings(cfg, plat):
     d.append('<WarningLevel>Level2</WarningLevel>')
     defs = (WIN_DEFS if win else XBOX_DEFS) + ';NDEBUG;' + FEATURES + ';' + (ENGINES_WIN if win else ENGINES_XBOX)
     d.append('<PreprocessorDefinitions>%s;%%(PreprocessorDefinitions)</PreprocessorDefinitions>' % defs)
-    d.append('<AdditionalIncludeDirectories>%s;%%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>' % INCS)
+    d.append('<AdditionalIncludeDirectories>%s;%%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>' % (INCS + (';$(DXSDK_DIR)Include' if win else '')))
     d.append('<Optimization>%s</Optimization>' % ('Disabled' if debug else 'MaxSpeed'))
     if debug:
         d.append('<DebugInformationFormat>ProgramDatabase</DebugInformationFormat>')

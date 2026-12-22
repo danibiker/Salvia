@@ -263,7 +263,8 @@ int OSystem_libretro::testGame(const char *filedata, bool autodetect) {
 	} else {
 
 		ConfMan.loadDefaultConfigFile(getDefaultConfigFileName().toString().c_str());
-		if (ConfMan.hasGameDomain(data)) {
+		/* (the ones with "libretro_hook" only keep settings, without the path) */
+		if (ConfMan.hasGameDomain(data) && !ConfMan.hasKey("libretro_hook", data)) {
 			res = TEST_GAME_OK_TARGET_FOUND;
 		} else {
 			parseGameName(data, engine_id, game_id);

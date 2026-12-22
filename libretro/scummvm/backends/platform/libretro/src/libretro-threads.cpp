@@ -18,6 +18,7 @@
 #include <libretro.h>
 #include "base/main.h"
 #include "backends/platform/libretro/include/libretro-core.h"
+#include "backends/platform/libretro/include/libretro-d3d9.h"
 #include "backends/platform/libretro/include/libretro-gl-context-handoff.h"
 #include "backends/platform/libretro/include/libretro-threads.h"
 
@@ -87,6 +88,8 @@ static cothread_t emu_thread;
 
 static void retro_exit_to_main_thread(void) {
 	check_stack_headroom();
+	/* the frontend draws with the same device */
+	rd3d_suspend();
 	co_switch(main_thread);
 }
 
@@ -270,6 +273,7 @@ void retro_switch_to_emu_thread(void) {
 }
 
 void retro_switch_to_main_thread(void) {
+	rd3d_suspend();
 	retro_gl_context_release();
 	slock_lock(state_lock);
 	turn = TURN_MAIN;

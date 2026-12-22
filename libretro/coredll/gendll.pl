@@ -6,6 +6,7 @@
 # marcas (separadas por espacios):
 #   d3d       la DLL de la 360 usa el proxy de Direct3D (d3d9proxy\d3d9proxy.txt):
 #             enlaza coredll_d3d9.lib (no d3d9, d3dx9 ni xgraphics) y exporta el 101
+#   chd       el core usa libs\libchdr (libchdr.lib)
 #   shutdown  el core tiene salvia_core_shutdown (ordinal 102, coredll_abi.h)
 # con los directorios relativos a la raiz de Salvia. Sin lib en una plataforma,
 # ese core no se compila para ella en coredll.sln.
@@ -53,13 +54,15 @@ sub libscan { # (hay objetos /GL, {simbolos externos sin definir en la bibliotec
   close $F; delete @u{keys %d}; return (0, \%u);
 }
 sub ltcg {
-  my ($dir, $lib, $plat) = @_;
+  my ($dir, $lib, $plat, $chd) = @_;
   return '' unless $lib ne '';
   (my $f = "$salvia/$dir/$lib") =~ tr{\\}{/};
   unless (-f $f) { print "  (sin compilar: $dir\\$lib, se enlaza con /LTCG)\n"; return 'true' }
   my ($gl, $und) = libscan($f);
   return 'true' if $gl;
-  for my $extra ("libs/zlib/Release/$plat/zlib.lib", "libs/minizip/Release/$plat/minizip.lib") {
+  for my $extra ("libs/zlib/Release/$plat/zlib.lib", "libs/minizip/Release/$plat/minizip.lib",
+                 $chd ? "libs/libchdr/Release/$plat/libchdr.lib" : ()) {
+    if ($extra =~ /libchdr/) { my ($g) = libscan("$salvia/$extra"); next unless $g }
     my %pub = armap("$salvia/$extra");
     return 'true' if grep { $pub{$_} } keys %$und;
   }
@@ -74,7 +77,9 @@ for my $c (@cores) {
   $xextra = defined $xextra && $xextra ne '' ? "$xextra;" : '';
   $wextra = defined $wextra && $wextra ne '' ? "$wextra;" : '';
   my ($xopts, $wopts) = ('', '');
-  my ($xltcg, $wltcg) = (ltcg($xdir, $xlib, 'Xbox 360'), ltcg($wdir, $wlib, 'Win32'));
+  my ($xltcg, $wltcg) = (ltcg($xdir, $xlib, 'Xbox 360', $flag{chd}), ltcg($wdir, $wlib, 'Win32', $flag{chd}));
+  my ($xchddir, $wchddir) = map { $flag{chd} ? "\$(SALVIA_DIR)libs\\libchdr\\Release\\$_;" : '' } ('Xbox 360', 'Win32');
+  my $chdlib = $flag{chd} ? 'libchdr.lib;' : '';
   if ($flag{d3d}) {
     $xextra = "coredll_d3d9.lib;$xextra";
     $xopts .= '/EXPORT:salvia_set_d3d9_table,@101 ';
@@ -210,8 +215,8 @@ $outs$only
       <!-- CORE_LTCG: si la biblioteca del core tiene objetos /GL (ver gendll.pl) -->
       <LinkTimeCodeGeneration Condition="'\$(CORE_LTCG)'=='true'">UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>
       <ModuleDefinitionFile>libretro_core.def</ModuleDefinitionFile>
-      <AdditionalLibraryDirectories>\$(CORE_LIB_DIR);\$(SALVIA_DIR)libs\\zlib\\Release\\Win32;\$(SALVIA_DIR)libs\\minizip\\Release\\Win32;\$(DXSDK_DIR)Lib\\x86;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>\$(CORE_LIB);\$(CORE_LIBS_EXTRA)zlib.lib;minizip.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>\$(CORE_LIB_DIR);\$(SALVIA_DIR)libs\\zlib\\Release\\Win32;\$(SALVIA_DIR)libs\\minizip\\Release\\Win32;\$(DXSDK_DIR)Lib\\x86;$wchddir%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>\$(CORE_LIB);\$(CORE_LIBS_EXTRA)zlib.lib;minizip.lib;$chdlib%(AdditionalDependencies)</AdditionalDependencies>
       <IgnoreSpecificDefaultLibraries>\$(CORE_IGNORE_LIBS);%(IgnoreSpecificDefaultLibraries)</IgnoreSpecificDefaultLibraries>
       <AdditionalOptions>\$(CORE_LINK_OPTIONS)%(AdditionalOptions)</AdditionalOptions>
     </Link>
@@ -238,8 +243,8 @@ copy /Y "\$(OutDir)\$(TargetName)\$(TargetExt)" "\$(SALVIA_DIR)DistroWin\\cores\
       <!-- Como el ejemplo DynamicLinkLibrary del SDK: punto de entrada de la
            biblioteca C para DLL, y la marca del kernel con el que se compila. -->
       <AdditionalOptions>/ignore:4089 /dll /entry:"_DllMainCRTStartup" /include:"XboxKrnlBuildNumber" \$(CORE_LINK_OPTIONS)%(AdditionalOptions)</AdditionalOptions>
-      <AdditionalLibraryDirectories>\$(CORE_LIB_DIR);\$(SALVIA_DIR)libs\\zlib\\Release\\Xbox 360;\$(SALVIA_DIR)libs\\minizip\\Release\\Xbox 360;\$(CORE_OUT_DIR);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>\$(CORE_LIB);\$(CORE_LIBS_EXTRA)zlib.lib;minizip.lib;coredll_compat.lib;libcmt.lib;xapilib.lib;xboxkrnl.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>\$(CORE_LIB_DIR);\$(SALVIA_DIR)libs\\zlib\\Release\\Xbox 360;\$(SALVIA_DIR)libs\\minizip\\Release\\Xbox 360;\$(CORE_OUT_DIR);$xchddir%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>\$(CORE_LIB);\$(CORE_LIBS_EXTRA)zlib.lib;minizip.lib;coredll_compat.lib;${chdlib}libcmt.lib;xapilib.lib;xboxkrnl.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <OptimizeReferences>true</OptimizeReferences>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>

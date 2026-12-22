@@ -45,6 +45,7 @@ const char *retro_get_save_dir(void);
 const char *retro_get_playlist_dir(void);
 
 float retro_setting_get_frame_rate(void);
+float retro_setting_get_3d_scale(void); /* 0: software renderer */
 uint16 retro_setting_get_sample_rate(void);
 bool retro_setting_get_browsing_mode_authorized(void);
 uint16 retro_setting_get_audio_samples_buffer_size(void);

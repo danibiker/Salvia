@@ -56,6 +56,9 @@
 #include "engines/grim/md5checkdialog.h"
 #include "engines/grim/debug.h"
 #include "engines/grim/grim.h"
+#if defined(USE_SALVIA_D3D9)
+#include "backends/platform/libretro/include/libretro-core.h"
+#endif
 #include "engines/grim/lua.h"
 #include "engines/grim/lua_v1.h"
 #include "engines/grim/emi/poolsound.h"
@@ -258,6 +261,23 @@ LuaBase *GrimEngine::createLua() {
 }
 
 GfxBase *GrimEngine::createRenderer(int screenW, int screenH) {
+#if defined(USE_SALVIA_D3D9)
+	// (the Korean and Chinese fan translations need things of the other ones)
+	if (retro_setting_get_3d_scale() > 0.0f && getGameLanguage() != Common::KO_KOR &&
+	    getGameLanguage() != Common::ZH_CHN && getGameLanguage() != Common::ZH_TWN) {
+		GfxBase *d3d = CreateGfxD3D9(screenW, screenH, retro_setting_get_3d_scale());
+		if (d3d) {
+			// For the GUI
+			const Graphics::PixelFormat format(2, 5, 6, 5, 0, 11, 5, 0, 0);
+			initGraphics(screenW, screenH, &format);
+			// Like TinyGL, it needs the splash screen to be flipped
+			_softRenderer = true;
+			d3d->setupScreen(screenW, screenH);
+			d3d->loadEmergFont();
+			return d3d;
+		}
+	}
+#endif
 	Common::String rendererConfig = ConfMan.get("renderer");
 	Graphics::RendererType desiredRendererType = Graphics::Renderer::parseTypeCode(rendererConfig);
 	uint32 availableRendererTypes = Graphics::Renderer::getAvailableTypes();
@@ -481,21 +501,25 @@ Common::KeymapArray GrimEngine::initKeymapsGrim(const char *target) {
 	act = new Action(kStandardActionMoveUp, _("Up"));
 	act->setKeyEvent(KEYCODE_UP);
 	act->addDefaultInputMapping("JOY_UP");
+	act->addDefaultInputMapping("JOY_LEFT_STICK_Y-");
 	engineKeyMap->addAction(act);
 
 	act = new Action(kStandardActionMoveDown, _("Down"));
 	act->setKeyEvent(KEYCODE_DOWN);
 	act->addDefaultInputMapping("JOY_DOWN");
+	act->addDefaultInputMapping("JOY_LEFT_STICK_Y+");
 	engineKeyMap->addAction(act);
 
 	act = new Action(kStandardActionMoveLeft, _("Left"));
 	act->setKeyEvent(KEYCODE_LEFT);
 	act->addDefaultInputMapping("JOY_LEFT");
+	act->addDefaultInputMapping("JOY_LEFT_STICK_X-");
 	engineKeyMap->addAction(act);
 
 	act = new Action(kStandardActionMoveRight, _("Right"));
 	act->setKeyEvent(KEYCODE_RIGHT);
 	act->addDefaultInputMapping("JOY_RIGHT");
+	act->addDefaultInputMapping("JOY_LEFT_STICK_X+");
 	engineKeyMap->addAction(act);
 
 	act = new Action("BRUN", _("Run"));
@@ -545,6 +569,7 @@ Common::KeymapArray GrimEngine::initKeymapsGrim(const char *target) {
 	act = new Action("GMNU", _("Menu"));
 	act->setKeyEvent(KeyState(KEYCODE_F1));
 	act->addDefaultInputMapping("JOY_GUIDE");
+	act->addDefaultInputMapping("JOY_BACK");
 	engineKeyMap->addAction(act);
 
 	act = new Action("PAUSE", _("Pause"));
@@ -563,21 +588,25 @@ Common::KeymapArray GrimEngine::initKeymapsEMI(const char *target) {
 	act = new Action(kStandardActionMoveUp, _("Up"));
 	act->setKeyEvent(KEYCODE_UP);
 	act->addDefaultInputMapping("JOY_UP");
+	act->addDefaultInputMapping("JOY_LEFT_STICK_Y-");
 	engineKeyMap->addAction(act);
 
 	act = new Action(kStandardActionMoveDown, _("Down"));
 	act->setKeyEvent(KEYCODE_DOWN);
 	act->addDefaultInputMapping("JOY_DOWN");
+	act->addDefaultInputMapping("JOY_LEFT_STICK_Y+");
 	engineKeyMap->addAction(act);
 
 	act = new Action(kStandardActionMoveLeft, _("Left"));
 	act->setKeyEvent(KEYCODE_LEFT);
 	act->addDefaultInputMapping("JOY_LEFT");
+	act->addDefaultInputMapping("JOY_LEFT_STICK_X-");
 	engineKeyMap->addAction(act);
 
 	act = new Action(kStandardActionMoveRight, _("Right"));
 	act->setKeyEvent(KEYCODE_RIGHT);
 	act->addDefaultInputMapping("JOY_RIGHT");
+	act->addDefaultInputMapping("JOY_LEFT_STICK_X+");
 	engineKeyMap->addAction(act);
 
 	// I18N: Cycle means rotate through
@@ -645,6 +674,7 @@ Common::KeymapArray GrimEngine::initKeymapsEMI(const char *target) {
 	act = new Action("GMNU", _("Menu"));
 	act->setKeyEvent(KeyState(KEYCODE_F1, 0));
 	act->addDefaultInputMapping("JOY_GUIDE");
+	act->addDefaultInputMapping("JOY_BACK");
 	engineKeyMap->addAction(act);
 
 	return Keymap::arrayOf(engineKeyMap);

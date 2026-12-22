@@ -136,8 +136,19 @@ void Costume::load(Common::SeekableReadStream *data) {
 		const char *line = ts.getCurrentLine();
 		Component *prevComponent = nullptr;
 
-		if (sscanf(line, " %d %d %d %d %n", &id, &tagID, &hash, &parentID, &namePos) < 4)
+		if (sscanf(line, " %d %d %d %d", &id, &tagID, &hash, &parentID) < 4)
 			error("Bad component specification line: `%s'", line);
+		// The name goes after the four numbers. (Not with %n: the sscanf of
+		// the Xbox 360 leaves it at 0)
+		namePos = 0;
+		for (int field = 0; field < 4; field++) {
+			while (Common::isSpace(line[namePos]))
+				namePos++;
+			while (line[namePos] && !Common::isSpace(line[namePos]))
+				namePos++;
+		}
+		while (Common::isSpace(line[namePos]))
+			namePos++;
 		ts.nextLine();
 
 		// A Parent ID of "-1" indicates that the component should

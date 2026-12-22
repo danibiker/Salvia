@@ -34,6 +34,18 @@
 
 namespace Grim {
 
+struct SkinMatrix {
+	float m[12];
+};
+
+// What the lighting of a vertex needs from a light
+struct ActiveLight {
+	Light::LightType type;
+	float color[3]; // with the intensity
+	float pos[3], dir[3];
+	float falloffNear, falloffNearSq, falloffFarSq, falloffScale;
+	float umbra, penumbra, penumbraScale;
+};
 struct Vector3int {
 	uint16 _x;
 	uint16 _y;
@@ -231,31 +243,54 @@ void EMIModel::prepareForRender() {
 	if (!_skeleton || !_vertexBoneInfo)
 		return;
 
+	// All that is done to a vertex for each of its bones: out of the bind pose,
+	// and then to where the joint is now. As a single 3x4 matrix per joint it's
+	// a fraction of the work.
+	Common::Array<SkinMatrix> skin;
+	skin.resize(_skeleton->_numJoints);
+	for (int j = 0; j < _skeleton->_numJoints; j++) {
+		const float *f = _skeleton->_joints[j]._finalMatrix.getData();
+		const float *b = _skeleton->_joints[j]._absMatrix.getData();
+		float *s = skin[j].m;
+		for (int r = 0; r < 12; r += 4) {
+			for (int c = 0; c < 3; c++)
+				s[r + c] = f[r] * b[c * 4] + f[r + 1] * b[c * 4 + 1] + f[r + 2] * b[c * 4 + 2];
+			s[r + 3] = f[r + 3] - (s[r] * b[3] + s[r + 1] * b[7] + s[r + 2] * b[11]);
+		}
+	}
+
 	for (int i = 0; i < _numVertices; i++) {
 		_drawVertices[i].set(0.0f, 0.0f, 0.0f);
 		_drawNormals[i].set(0.0f, 0.0f, 0.0f);
 	}
 
+	// The bones of each vertex are together, the first one has _incFac
 	int boneVert = -1;
-	for (int i = 0; i < _numBoneInfos; i++) {
+	for (int i = 0; i < _numBoneInfos;) {
 		if (_boneInfos[i]._incFac == 1) {
 			boneVert++;
 		}
 
-		int jointIndex = _vertexBoneInfo[i];
-		const Math::Matrix4 &jointMatrix = _skeleton->_joints[jointIndex]._finalMatrix;
-		const Math::Matrix4 &bindPose = _skeleton->_joints[jointIndex]._absMatrix;
+		const float *v = _vertices[boneVert].getData();
+		const float *n = _normals[boneVert].getData();
+		const float x = v[0], y = v[1], z = v[2];
+		const float nx = n[0], ny = n[1], nz = n[2];
+		float px = 0.0f, py = 0.0f, pz = 0.0f;
+		float qx = 0.0f, qy = 0.0f, qz = 0.0f;
+		do {
+			const float *m = skin[_vertexBoneInfo[i]].m;
+			const float w = _boneInfos[i]._weight;
+			px += (m[0] * x + m[1] * y + m[2] * z + m[3]) * w;
+			py += (m[4] * x + m[5] * y + m[6] * z + m[7]) * w;
+			pz += (m[8] * x + m[9] * y + m[10] * z + m[11]) * w;
+			qx += (m[0] * nx + m[1] * ny + m[2] * nz) * w;
+			qy += (m[4] * nx + m[5] * ny + m[6] * nz) * w;
+			qz += (m[8] * nx + m[9] * ny + m[10] * nz) * w;
+			i++;
+		} while (i < _numBoneInfos && _boneInfos[i]._incFac != 1);
 
-		Math::Vector3d vert = _vertices[boneVert];
-		vert -= bindPose.getPosition();
-		vert = vert * bindPose.getRotation();
-		jointMatrix.transform(&vert, true);
-		_drawVertices[boneVert] += vert * _boneInfos[i]._weight;
-
-		Math::Vector3d normal = _normals[boneVert];
-		normal = normal * bindPose.getRotation();
-		jointMatrix.transform(&normal, false);
-		_drawNormals[boneVert] += normal * _boneInfos[i]._weight;
+		_drawVertices[boneVert].set(px, py, pz);
+		_drawNormals[boneVert].set(qx, qy, qz);
 	}
 
 	for (int i = 0; i < _numVertices; i++) {
@@ -318,7 +353,8 @@ void EMIModel::updateLighting(const Math::Matrix4 &modelToWorld) {
 	// FastDyn is requested. We assume that FastDyn mode was used only for the purpose of
 	// performance optimization, but NormDyn mode is visually superior in all cases.
 
-	Common::Array<Grim::Light *> activeLights;
+
+	Common::Array<ActiveLight> activeLights;
 	bool hasAmbient = false;
 
 	Actor *actor = _costume->getOwner();
@@ -326,81 +362,107 @@ void EMIModel::updateLighting(const Math::Matrix4 &modelToWorld) {
 	{ auto &rfRange326 = g_grim->getCurrSet()->getLights(actor->isInOverworld()); for (auto rfIt326 = rfRange326.begin(), rfEnd326 = rfRange326.end(); rfIt326 != rfEnd326; ++rfIt326) {
 		Light *l = *rfIt326;
 		if (l->_enabled) {
-			activeLights.push_back(l);
+			ActiveLight a;
+			a.type = l->_type;
+			a.color[0] = l->_color.getRed() / 255.0f * l->_intensity;
+			a.color[1] = l->_color.getGreen() / 255.0f * l->_intensity;
+			a.color[2] = l->_color.getBlue() / 255.0f * l->_intensity;
+			for (int k = 0; k < 3; k++) {
+				a.pos[k] = l->_pos.getData()[k];
+				a.dir[k] = l->_dir.getData()[k];
+			}
+			a.falloffNear = l->_falloffNear;
+			a.falloffNearSq = l->_falloffNear * l->_falloffNear;
+			a.falloffFarSq = l->_falloffFar * l->_falloffFar;
+			a.falloffScale = l->_falloffFar != l->_falloffNear ? 1.0f / (l->_falloffFar - l->_falloffNear) : 0.0f;
+			a.umbra = l->_umbraangle;
+			a.penumbra = l->_penumbraangle;
+			a.penumbraScale = l->_penumbraangle != l->_umbraangle ? 1.0f / (l->_penumbraangle - l->_umbraangle) : 0.0f;
+			activeLights.push_back(a);
 			if (l->_type == Light::Ambient)
 				hasAmbient = true;
 		}
 	} }
 
+	const float *m = modelToWorld.getData();
+	const int numLights = (int)activeLights.size();
+
 	for (int i = 0; i < _numVertices; i++) {
-		Math::Vector3d &result = _lighting[i];
-		result.set(0.0f, 0.0f, 0.0f);
+		const float *v = _drawVertices[i].getData();
+		const float *n = _drawNormals[i].getData();
+		const float x = m[0] * v[0] + m[1] * v[1] + m[2] * v[2] + m[3];
+		const float y = m[4] * v[0] + m[5] * v[1] + m[6] * v[2] + m[7];
+		const float z = m[8] * v[0] + m[9] * v[1] + m[10] * v[2] + m[11];
+		const float nx = m[0] * n[0] + m[1] * n[1] + m[2] * n[2];
+		const float ny = m[4] * n[0] + m[5] * n[1] + m[6] * n[2];
+		const float nz = m[8] * n[0] + m[9] * n[1] + m[10] * n[2];
 
-		Math::Vector3d normal = _drawNormals[i];
-		Math::Vector3d vertex = _drawVertices[i];
-		modelToWorld.transform(&vertex, true);
-		modelToWorld.transform(&normal, false);
+		// If the set does not specify an ambient light, a default ambient light is used
+		// instead. The effect of this is visible for example in the set gmi.
+		float r = hasAmbient ? 0.0f : 0.5f;
+		float g = r, b = r;
 
-		for (uint j = 0; j < activeLights.size(); ++j) {
-			Light *l = activeLights[j];
-			float shade = l->_intensity;
+		for (int j = 0; j < numLights; ++j) {
+			const ActiveLight &l = activeLights[j];
+			float shade = 1.0f;
 
-			if (l->_type != Light::Ambient) {
+			if (l.type != Light::Ambient) {
 				// Direction of incident light
-				Math::Vector3d dir = l->_dir;
+				float dx = l.dir[0], dy = l.dir[1], dz = l.dir[2];
 
-				if (l->_type != Light::Direct) {
-					dir = l->_pos - vertex;
-					float distSq = dir.getSquareMagnitude();
-					if (distSq > l->_falloffFar * l->_falloffFar)
+				if (l.type != Light::Direct) {
+					dx = l.pos[0] - x;
+					dy = l.pos[1] - y;
+					dz = l.pos[2] - z;
+					const float distSq = dx * dx + dy * dy + dz * dz;
+					if (distSq > l.falloffFarSq)
 						continue;
 
-					dir.normalize();
-
-					if (distSq > l->_falloffNear * l->_falloffNear) {
-						float dist = sqrt(distSq);
-						float attn = 1.0f - (dist - l->_falloffNear) / (l->_falloffFar - l->_falloffNear);
-						shade *= attn;
+					const float dist = sqrtf(distSq);
+					if (dist > 0.0f) {
+						const float inv = 1.0f / dist;
+						dx *= inv;
+						dy *= inv;
+						dz *= inv;
 					}
+
+					if (distSq > l.falloffNearSq)
+						shade = 1.0f - (dist - l.falloffNear) * l.falloffScale;
 				}
 
-				if (l->_type == Light::Spot) {
-					float cosAngle = l->_dir.dotProduct(dir);
+				const float dot = nx * dx + ny * dy + nz * dz;
+				if (dot <= 0.0f)
+					continue;
+
+				if (l.type == Light::Spot) {
+					const float cosAngle = l.dir[0] * dx + l.dir[1] * dy + l.dir[2] * dz;
 					if (cosAngle < 0.0f)
 						continue;
 
-					float angle = acos(MIN(cosAngle, 1.0f));
-					if (angle > l->_penumbraangle)
+					const float angle = acosf(MIN(cosAngle, 1.0f));
+					if (angle > l.penumbra)
 						continue;
 
-					if (angle > l->_umbraangle)
-						shade *= 1.0f - (angle - l->_umbraangle) / (l->_penumbraangle - l->_umbraangle);
+					if (angle > l.umbra)
+						shade *= 1.0f - (angle - l.umbra) * l.penumbraScale;
 				}
 
-				float dot = MAX(0.0f, normal.dotProduct(dir));
 				shade *= dot;
 			}
 
-			Math::Vector3d color;
-			color.x() = l->_color.getRed() / 255.0f;
-			color.y() = l->_color.getGreen() / 255.0f;
-			color.z() = l->_color.getBlue() / 255.0f;
-
-			result += color * shade;
+			r += l.color[0] * shade;
+			g += l.color[1] * shade;
+			b += l.color[2] * shade;
 		}
 
-		if (!hasAmbient) {
-			// If the set does not specify an ambient light, a default ambient light is used
-			// instead. The effect of this is visible for example in the set gmi.
-			result += Math::Vector3d(0.5f, 0.5f, 0.5f);
-		}
-
-		float max = MAX(MAX(result.x(), result.y()), result.z());
+		const float max = MAX(MAX(r, g), b);
 		if (max > 1.0f) {
-			result.x() = result.x() / max;
-			result.y() = result.y() / max;
-			result.z() = result.z() / max;
+			const float inv = 1.0f / max;
+			r *= inv;
+			g *= inv;
+			b *= inv;
 		}
+		_lighting[i].set(r, g, b);
 	}
 }
 

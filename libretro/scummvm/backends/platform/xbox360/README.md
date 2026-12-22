@@ -38,7 +38,7 @@ Salida: `scummvm\<Configuración>\<Plataforma>\scummvm.lib`.
 * **SCUMM** (incluye v7/v8 y HE): `ENABLE_SCUMM=STATIC_PLUGIN;ENABLE_SCUMM_7_8;ENABLE_HE`
 * **Blade Runner**: `ENABLE_BLADERUNNER=STATIC_PLUGIN`
 * **The Longest Journey** (`stark`, TinyGL + FreeType): `ENABLE_STARK=STATIC_PLUGIN`
-* **Grim Fandango** y **Escape from Monkey Island** (`grim`, TinyGL):
+* **Grim Fandango** y **Escape from Monkey Island** (`grim`, Direct3D o TinyGL):
   `ENABLE_GRIM=STATIC_PLUGIN;ENABLE_MONKEY4`. Necesitan `grim-patch.lab` y
   `monkey4-patch.m4b` (de `dists/engine-data`) en la carpeta `extra` de ScummVM.
   Sin Theora no se ven los vídeos de la versión Remastered; sin MPEG-2 no va la
@@ -68,7 +68,7 @@ Salida: `scummvm\<Configuración>\<Plataforma>\scummvm.lib`.
   `neverhood.dat`, `ultima.dat` y `ultima8.dat`. Ya están copiados en `DistroWin\system`; en la Xbox 360 hay
   que copiarlos a `game:\system`.
 
-**Blade Runner**, **Grim Fandango / Monkey 4** y **The Longest Journey** solo se
+**Blade Runner** y **The Longest Journey** solo se
 compilan en Win32: en Xbox 360 van (o se espera que vayan, en el caso de The
 Longest Journey, también 3D con TinyGL) demasiado lentos por ahora. `gen_vcxproj.py` (lista
 `WIN32_ONLY_ENGINES`) marca sus fuentes como `ExcludedFromBuild` para la
@@ -93,7 +93,7 @@ Larry 7 y Grim Fandango en Windows; The Secret of Monkey Island en Xbox 360.
 | SCI (con SCI32)                         | Sí      | Sí       |
 | Stark (The Longest Journey)             | Sí      | No       |
 | Blade Runner                            | Sí      | No       |
-| Grim (Grim Fandango, Escape from Monkey Island) | Sí | No     |
+| Grim (Grim Fandango, Escape from Monkey Island) | Sí | Sí     |
 | Clásicos de prioridad 1 y 2 y Ultima (26 motores, ver arriba) | Sí | Sí |
 
 ### Windows y Xbox 360
@@ -173,14 +173,17 @@ Larry 7 y Grim Fandango en Windows; The Secret of Monkey Island en Xbox 360.
 * **Bud Tucker in Double Trouble** (`tucker`): Bud Tucker in Double Trouble.
 * **Ultima** (`ultima`): Ultima IV: Quest of the Avatar; Ultima VI: The False Prophet; Worlds of Ultima: The Savage Empire; Worlds of Ultima: Martian Dreams (las tres de Nuvie también en su versión "Enhanced"); Ultima VIII: Pagan; Crusader: No Remorse; Crusader: No Regret.
 
+**Grim: LucasArts en 3D** (con Direct3D, ver Notas)
+
+* Grim Fandango, incluida la Remastered, pero sin sus vídeos remasterizados (no
+  se compila Theora). Necesita `grim-patch.lab` en la carpeta `system`.
+* Escape from Monkey Island (PC). Necesita `monkey4-patch.m4b`.
+
 ### Solo Windows
 
 * **The Longest Journey** (`stark`): versión original, Steam y GOG.
 * **Blade Runner**: versión original de 1997 (CD o DVD) y la versión con el
   contenido restaurado (`bladerunner-final`).
-* **Grim Fandango**, incluida la Remastered, pero sin sus vídeos remasterizados
-  (no se compila Theora). Necesita `grim-patch.lab` en la carpeta `extra`.
-* **Escape from Monkey Island** (PC). Necesita `monkey4-patch.m4b`.
 
 ### Notas
 
@@ -192,7 +195,7 @@ Larry 7 y Grim Fandango en Windows; The Secret of Monkey Island en Xbox 360.
   remakes de fans hechos con AGS no, porque ese motor no se compila.
 * Las versiones de FM-Towns y PC-Engine necesitan las pistas de audio del CD
   extraídas para tener música.
-* Xbox 360: Discworld Noir (dentro de `tinsel`) es 3D con TinyGL y probablemente vaya lento, como Grim.
+* Xbox 360: Discworld Noir (dentro de `tinsel`) es 3D con TinyGL y probablemente vaya lento.
 * Xbox 360: los SCI32 a 640x480 con vídeo (Gabriel Knight 2, Phantasmagoria,
   Larry 7, Lighthouse) pueden ir justos; sin probar.
 * Explorador de archivos de ScummVM ("Añadir juego", "Añadir varios"): subiendo
@@ -202,6 +205,15 @@ Larry 7 y Grim Fandango en Windows; The Secret of Monkey Island en Xbox 360.
   lo están) y, si alguien las ha montado, `Hdd1:`, `UsbMu0:` e `IntMu:`. Solo se
   listan las que responden.
 * Mando: L3 abre el teclado virtual (Select queda libre).
+* Mando en Grim Fandango y Escape from Monkey Island (solo teclado): se usan las
+  asignaciones de ScummVM en lugar de las "RetroPad" del core. Cruceta o stick
+  izquierdo mover, A usar/hablar/confirmar, B coger/guardar/saltar escena, X
+  examinar, Y inventario, R correr, Select menú del juego; en Monkey 4, L salir
+  rápido y L2/R2 cambiar de objeto. Start sigue abriendo el menú de ScummVM.
+* Asignar el mando desde ScummVM (Options > Keymaps): el diálogo reconoce todos
+  los botones, la cruceta, los sticks y los gatillos. Lo que se asigne ahí manda
+  sobre las opciones "RetroPad" del core en ese juego; en los demás juegos, las
+  asignaciones "Joy" que ScummVM trae de serie no se aplican.
 * Hooks (`.scummvm`): al pulsar "Generar playlist" en las opciones del core
   (pestaña Libretro), además de la playlist y los hooks se escribe
   `merged_scummvm.xml` en el directorio system, con el mismo formato que
@@ -212,6 +224,23 @@ Larry 7 y Grim Fandango en Windows; The Secret of Monkey Island en Xbox 360.
   `engine`, `gameid`, `language` y `platform`. Se regenera cada vez, así que
   siempre coincide con los hooks creados (incluidos duplicados como
   `monkey-es-1` y targets renombrados).
+* Direct3D (`USE_SALVIA_D3D9`): Grim Fandango y Escape from Monkey Island se
+  dibujan con el `IDirect3DDevice9` de Salvia (environment 30002) en una textura
+  que se le entrega (30003). `libretro-d3d9.cpp` es la capa genérica (EDRAM y
+  `Resolve` en la 360, render targets en Windows; triángulos, luces, texturas) y
+  `engines/grim/gfx_d3d9.cpp` el renderer del motor. Opciones del core: "3D
+  renderer" (Direct3D o Software, que es TinyGL) y "3D resolution" (640x480,
+  960x720 por defecto, 1280x960). Si el frontend no da un device se usa TinyGL.
+  Con la GUI de ScummVM o el teclado virtual en pantalla se vuelve un momento a
+  la imagen por software. La DLL del core necesita la marca `d3d` en
+  `coredll\cores.txt`.
+* Estos dos juegos no admiten savestates: solo guardan desde su menú.
+* Ajustes de los juegos abiertos desde Salvia: si el hook no corresponde a un
+  target de `scummvm.ini`, ScummVM crea uno temporal con el id del juego y antes
+  perdía sus ajustes al salir (teclas, volúmenes, la verificación de ficheros ya
+  hecha de Grim y Monkey 4...). Ahora se guardan en `scummvm.ini` con la marca
+  `libretro_hook=1`. No salen en la lista de juegos ni generan hooks, y las
+  partidas conservan su nombre.
 * Caché de ficheros (opción del core "File cache", 32 MB por defecto): los
   motores leen sus datos con miles de saltos pequeños (la tabla de una canción
   de COMI son ~1500) y en la 360 cada uno era una lectura real del disco, con
@@ -241,8 +270,7 @@ motor y hoja **Otros que no funcionan** con los casos de abajo.
 
 ### Solo en Xbox 360 (motores excluidos)
 
-The Longest Journey; Blade Runner (original y con contenido restaurado);
-Grim Fandango (incluida la Remastered) y Escape from Monkey Island (PC).
+The Longest Journey y Blade Runner (original y con contenido restaurado).
 
 ### En ninguna plataforma, aunque su motor esté compilado
 
