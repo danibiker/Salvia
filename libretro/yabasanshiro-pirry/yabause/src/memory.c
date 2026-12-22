@@ -773,6 +773,12 @@ INLINE int getVramCycle(u32 addr) {
   return 2;
 }
 
+/* [yabause] Associative purge (0x40000000): any access drops the line of that address from the cache of the SH-2 that does
+   it (Mednafen, sh7095.inc). It was ignored, so the data cache of the interpreter (sh2core.c) went on giving the old
+   contents of memory the other CPU had written: Panzer Dragoon Saga drew neither scenery nor characters. The recompiler
+   does not use that cache. */
+#define MEM_ASSOC_PURGE(a) do { if (SH2Core->id == SH2CORE_INTERPRETER || SH2Core->id == SH2CORE_DEBUGINTERPRETER) SH2DCacheAssocPurge(CurrentSH2, (a)); } while (0)
+
 /* [yabause] Wait cycles only for the cache-through area (0x2xxxxxxx). The SH-2 cache is not emulated, and
    a cacheable access mostly hits the cache on the hardware: charging every one of them as an uncached
    access starved the interpreter (Windows build). Virtua Fighter computes its polygons on both SH-2s
@@ -861,6 +867,7 @@ u8 FASTCALL MappedMemoryReadByte(u32 addr, u32 * cycle)
       case 0x5:
       {
         // Purge Area
+        MEM_ASSOC_PURGE(addr);   /* [yabause] */
         return 0xFF;
       }
 
@@ -924,6 +931,7 @@ u16 FASTCALL MappedMemoryReadWord(u32 addr, u32 * cycle)
       case 0x5:
       {
         // Purge Area
+        MEM_ASSOC_PURGE(addr);   /* [yabause] */
         return 0xFFFFFFFF;
       }
 
@@ -986,6 +994,7 @@ u32 FASTCALL MappedMemoryReadLong(u32 addr, u32 * cycle)
       case 0x5:
       {
         // Purge Area
+        MEM_ASSOC_PURGE(addr);   /* [yabause] */
         return 0xFFFFFFFF;
       }
 
@@ -1052,6 +1061,7 @@ void FASTCALL MappedMemoryWriteByte(u32 addr, u8 val, u32 * cycle)
       case 0x5:
       {
          // Purge Area
+         MEM_ASSOC_PURGE(addr);   /* [yabause] */
          return;
       }
 
@@ -1115,6 +1125,7 @@ void FASTCALL MappedMemoryWriteWord(u32 addr, u16 val, u32 * cycle )
       case 0x5:
       {
         // Purge Area
+        MEM_ASSOC_PURGE(addr);   /* [yabause] */
         return;
       }
 
@@ -1178,6 +1189,7 @@ void FASTCALL MappedMemoryWriteLong(u32 addr, u32 val, u32 * cycle )
       case 0x5:
       {
         // Purge Area
+        MEM_ASSOC_PURGE(addr);   /* [yabause] */
         return;
       }
 
