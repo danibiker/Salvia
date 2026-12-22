@@ -287,4 +287,109 @@ bool extract(const std::string& archivePath, const std::string& destDir,
 	return ok;
 }
 
+bool extractOneFileByExt(const std::string& archivePath, const std::string& destDir,
+             const std::string& onlyTheseExt, float* progress, std::string* error, bool toMemory, unzippedFileInfo &ret) {
+	
+	UInt32 blockIndex = 0xFFFFFFFF;
+	Byte* outBuffer = NULL;
+	size_t outBufferSize = 0;
+	bool ok = true;
+	Archivo7z a;
+
+	if (progress) *progress = 0.0f;
+	if (!a.abrir(archivePath, error)) return false;
+
+	// 1. Buscar directamente el índice del primer archivo válido (evita recorrer dos veces)
+	std::vector<UInt16> nombreBuf;
+	UInt32 targetIndex = 0xFFFFFFFF;
+	std::string targetRelPath;
+	std::string currentExt;
+
+	for (UInt32 i = 0; i < a.db.NumFiles; i++) {
+		if (SzArEx_IsDir(&a.db, i)) continue;
+		std::string rel = a.nombre(i, nombreBuf);
+		currentExt = dirutil::getExtension(rel, false);
+		if (dirutil::foundFilter(onlyTheseExt, "", currentExt, "")) {
+			targetIndex = i;
+			targetRelPath = rel;
+			break; 
+		}
+	}
+
+	if (targetIndex == 0xFFFFFFFF) {
+		ponError(error, "No file found with proper extension");
+		LOG_DEBUG("SevenZip: no file found with proper extension '%s' en %s\n", onlyTheseExt.c_str(), archivePath.c_str());
+		return false;
+	}
+
+	UInt64 total = SzArEx_GetFileSize(&a.db, targetIndex);
+	ret.fileNameInsideZip = targetRelPath;
+	ret.romsize = (std::size_t)total;
+
+	if (toMemory && total > MAX_MEM_SIZE) {
+		ponError(error, "File too large for memory");
+		LOG_DEBUG("SevenZip: File too large for memory (%llu bytes)\n", (unsigned long long)total);
+		ret.errorCode = -2;
+		return false;
+	}
+
+	// 2. Extraer el archivo encontrado
+	size_t offset = 0;
+	size_t outSizeProcessed = 0;
+	const SRes res = SzArEx_Extract(&a.db, &a.lookStream.vt, targetIndex, &blockIndex,
+		&outBuffer, &outBufferSize, &offset, &outSizeProcessed,
+		&a.allocImp, &a.allocTempImp);
+
+	if (res != SZ_OK) {
+		ponError(error, targetRelPath + ": " + textoError(res));
+		if (outBuffer) ISzAlloc_Free(&a.allocImp, outBuffer);
+		return false;
+	}
+
+	// 3. Guardar en memoria o en disco
+	if (toMemory) {
+		// Adapta el nombre del puntero según tu struct unzippedFileInfo (ej. ret.buffer o ret.data)
+		ret.memoryBuffer = (uint8_t*)malloc(outSizeProcessed); 
+		if (!ret.memoryBuffer) {
+			ponError(error, "Out of memory allocating ROM buffer");
+			ret.errorCode = -2;
+			ok = false;
+		} else {
+			memcpy(ret.memoryBuffer, outBuffer + offset, outSizeProcessed);
+		}
+	} else {
+		const std::string sep = Constant::getFileSep();
+		dirutil dir;
+		dir.createDirRecursive(destDir.c_str());
+
+		// Extraer solo el nombre base para evitar fallos si el 7z tiene subcarpetas internas
+		size_t lastSlash = targetRelPath.find_last_of("/\\");
+		std::string fileNameOnly = (lastSlash != std::string::npos) ? targetRelPath.substr(lastSlash + 1) : targetRelPath;
+		//const std::string destino = destDir + sep + fileNameOnly;
+		ret.extractedPath = destDir + sep + "extractedRom." + currentExt;
+
+		FILE* f = fopen(ret.extractedPath.c_str(), "wb");
+		if (!f) {
+			ponError(error, "can't be created: " + ret.extractedPath);
+			ok = false;
+		} else {
+			const size_t escrito = outSizeProcessed ? fwrite(outBuffer + offset, 1, outSizeProcessed, f) : 0;
+			const bool cerradoOk = (fclose(f) == 0);
+			if (escrito != outSizeProcessed || !cerradoOk) {
+				remove(ret.extractedPath.c_str());
+				ponError(error, "write error: " + ret.extractedPath);
+				ok = false;
+			}
+		}
+	}
+
+	if (outBuffer) ISzAlloc_Free(&a.allocImp, outBuffer);
+
+	LOG_DEBUG("SevenZip: %s -> %s: %s\n", archivePath.c_str(), 
+		toMemory ? "MEMORY" : destDir.c_str(), ok ? "OK" : "ERROR");
+
+	if (ok && progress) *progress = 1.0f;
+	return ok;
+}
+
 } // namespace SevenZip

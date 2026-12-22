@@ -84,6 +84,10 @@
 #define HAVE_HKDF
 #define HAVE_FFDHE_2048
 #define WOLFSSL_SHA512
+/* Necesario para certificados con clave EC P-384 (p.ej. retroachievements.org):
+ * sin WOLFSSL_SHA384 no se anuncia ecdsa_secp384r1_sha384 en signature_algorithms
+ * y el servidor aborta el handshake TLS 1.3 con handshake_failure (-313). */
+#define WOLFSSL_SHA384
 
 /* ============================================================================
  * OpenSSL compatibility API (enables wolfSSL_CTX_set1_groups_list, etc.)

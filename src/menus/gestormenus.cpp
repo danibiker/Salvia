@@ -266,14 +266,14 @@ std::string GestorMenus::fillHistoryMenuAction(void* inst){
 		GameHistoryMenu menuElem;
 		menuElem.gameTitle = listHistory[i]->gameTitle;
 		menuElem.longFileName = listHistory[i]->longFileName;
-		menuElem.system = listHistory[i]->system;
+		menuElem.consoleName = listHistory[i]->consoleName;
 
-		if (lastSystem != menuElem.system){
-			lastSystem = menuElem.system;
+		if (lastSystem != menuElem.consoleName){
+			lastSystem = menuElem.consoleName;
 			GameHistoryMenu menuSection;
-			menuSection.gameTitle = listHistory[i]->system.substr(listHistory[i]->system.find("_") + 1);
+			menuSection.gameTitle = listHistory[i]->consoleName;
 			menuSection.longFileName = "";
-			menuSection.system = listHistory[i]->system;
+			menuSection.consoleName = listHistory[i]->consoleName;
 
 			menuSection.isSection = true;
 			OpcionHistory *historySection = new OpcionHistory(menuSection);
@@ -297,7 +297,7 @@ std::string GestorMenus::gameLaunchAction(void* inst, void* value){
 	GameHistoryMenu* gameHistoryMenu = static_cast<GameHistoryMenu*>(value);
 
 	if (gameHistoryMenu != NULL){
-		LOG_DEBUG("Launching %s from system %s", gameHistoryMenu->gameTitle.c_str(), gameHistoryMenu->system.c_str());
+		LOG_DEBUG("Launching %s from console %s", gameHistoryMenu->gameTitle.c_str(), gameHistoryMenu->consoleName.c_str());
 		gestorMenus->status = LAUNCH_GAME_HISTORY;
 	}
 		
@@ -309,12 +309,12 @@ std::string GestorMenus::removeHistory(void* inst, void* value){
 	GameHistoryMenu* gameHistoryMenu = static_cast<GameHistoryMenu*>(value);
 
 	if (gameHistoryMenu != NULL){
-		LOG_DEBUG("removing %s from system %s", gameHistoryMenu->gameTitle.c_str(), gameHistoryMenu->system.c_str());
+		LOG_DEBUG("removing %s from system %s", gameHistoryMenu->gameTitle.c_str(), gameHistoryMenu->consoleName.c_str());
 		RomHistory rh;
 		rh.open();
 		GameHistory gh;
-		gh.system = gameHistoryMenu->system;
-		rh.deleteSystem(gh);
+		gh.consoleName = gameHistoryMenu->consoleName;
+		rh.deleteByName(gh.consoleName);
 		fillHistoryMenuAction(inst);
 	}
 

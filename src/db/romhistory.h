@@ -15,7 +15,7 @@ public:
 	bool executeSQL(const char* sql);
 	bool open();
 	bool open(const std::string& dbPath);
-	bool deleteSystem(const GameHistory& game);
+	bool deleteByName(const string& consoleName);
 
 	// Control de transacciones (Vital para rendimiento en Xbox 360)
     bool beginTransaction();

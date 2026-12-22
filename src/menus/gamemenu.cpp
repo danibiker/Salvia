@@ -25,6 +25,7 @@ GameMenu::GameMenu(CfgLoader *cfgLoader) : m_csInited(false)
     status = EMU_MENU;
 	lastStatus = EMU_MENU;
 	onscreenKeyboard = false;
+
 	/* Reticula del lightgun: sin dibujar todavia, asi que no hay rect que borrar. */
 	for (int i = 0; i < MAX_PLAYERS; i++){
 		crosshairDrawn[i] = false;
@@ -36,6 +37,8 @@ GameMenu::GameMenu(CfgLoader *cfgLoader) : m_csInited(false)
 
 	this->cfgLoader = cfgLoader;
 	this->initEngine(cfgLoader);
+
+	showMessageBox(LanguageManager::instance()->get("msg.loading"), Constant::getAppExecutable());
 
 	selectedFsImage = 0;
 	fsImage.setX(0);
@@ -54,11 +57,6 @@ GameMenu::GameMenu(CfgLoader *cfgLoader) : m_csInited(false)
 	face_h_big = Fonts::getLineSkip(Fonts::FONTBIG);
 	face_h_small = Fonts::getLineSkip(Fonts::FONTSMALL);
 
-	std::string initMsg = "Loading " + Constant::getAppExecutable() + "...";
-	Fonts::drawTextCentTransparent(overlay, Fonts::getFont(Fonts::FONTBIG), initMsg.c_str(), 0, -face_h_big / 2, true, true, Constant::colors[clWhite].sdlColor, 0);
-	salviaFlip(gameScreen);
-
-	
 	int pixelDato = Fonts::getSize(Fonts::FONTSMALL, "FPS: 888.8");
 
 	rectFps.x = this->overlay->w - pixelDato - 3;
@@ -587,6 +585,14 @@ void GameMenu::drawTitle(ListMenu &listMenu, TTF_Font *fontBig){
 }
 
 void GameMenu::drawInfoButtons(SDL_Rect &rect){
+	//Allow to redraw the buttons if it's needed. The buttons can change due 
+	//to the use of a rom file that contains all the scanned roms. In that case we show the favorites enable/disable button
+	//In other case we disable the button
+	static bool canSetFavorites = cfgLoader->getCfgEmu()->use_rom_file;
+	if (canSetFavorites != cfgLoader->getCfgEmu()->use_rom_file){
+		canSetFavorites = cfgLoader->getCfgEmu()->use_rom_file;
+		joystick->infoButtonsDirty = true;
+	}
 
 	if (joystick->infoButtonsDirty){
 		if (infoBtnSrf){
@@ -627,8 +633,12 @@ void GameMenu::drawInfoButtons(SDL_Rect &rect){
 	SDL_Rect drawnRect = {0, 0, 0, 0};
 	int tw = 0, th = 0;
 	const int circleCenterY = posY;
-	
+
 	for (unsigned int i=0; i < joystick->infoButtons.size(); i++){
+		//No queremos mostrar el boton para anyadir a favoritos si no tenemos un 
+		//core habilitado para que pueda mostrar favoritos
+		if (joystick->infoButtons[i].joyBtn == JOY_BUTTON_R3 && !canSetFavorites) continue;
+
 		Fonts::getSize(fontSmall, joystick->infoButtons[i].text, tw, th);
 		const int circleCenterX = x + tw / 2;
 
@@ -729,7 +739,7 @@ std::string GameMenu::reduceWords(const std::string &sentence1, const std::strin
         lastWordHits = (sortedWords[i].count > 1) ? 1 : 0;
     }
 
-	// CORRECCION: Forzar la primera letra a may�scula si el texto no esta vacio
+	// CORRECCION: Forzar la primera letra a mayuscula si el texto no esta vacio
     if (!finalSentence.empty()) {
         finalSentence[0] = static_cast<char>(::toupper(static_cast<unsigned char>(finalSentence[0])));
     }
@@ -1510,103 +1520,150 @@ FILE_STATUS GameMenu::extractFileFromZip(const std::string& internalPath, const 
 }
 
 bool GameMenu::updateFps(){
-	bool shouldUpdateFps = false;
-	TTF_Font *font = Fonts::getFont(Fonts::FONTSMALL);
+	if (!*this->mustUpdateFps)
+		return false;
 
-    if (*this->mustUpdateFps) {
-        uint32_t currentTick = SDL_GetTicks();
-        
-        // Temporizadores independientes
-        shouldUpdateFps = (currentTick - lastFpsUpdate > 500) || fpsSurface == NULL;
-		//const bool shouldUpdateFps = (currentTick - lastFpsUpdate > 500);
-        const bool shouldUpdateMem = (currentTick - lastMemUpdate > 5000) || memSurface == NULL;
-		int lastCpuW = 0;
+	const uint32_t currentTick = SDL_GetTicks();
+	const bool firstInit       = (fpsSurface == NULL);
+	const bool shouldUpdateFps = (currentTick - lastFpsUpdate >= 500) || firstInit;
+	const bool shouldUpdateMem = (currentTick - lastMemUpdate >= 5000) || firstInit;
 
-        // 1. Actualizacion de contadores internos
-        this->sync->update_fps_counter(shouldUpdateFps, currentTick);
-        // CPU utilization basada en GetThreadTimes sampling cada
-        // frame (no solo cuando refrescamos el overlay) para que la
-        // ventana movil capture la actividad real del thread.  El
-        // valor suavizado queda en this->sync->utilization.
-        this->sync->sample_cpu_utilization();
+	// 1. Actualizacion de contadores internos
+	this->sync->update_fps_counter(shouldUpdateFps, currentTick);
 
-        // 2. Logica para FPS y CPU (cada 500ms)
-        if (shouldUpdateFps) {
-            if (fpsSurface) {
-				SDL_FreeSurface(fpsSurface);
-			}
-            if (cpuSurface) {
-				lastCpuW = cpuSurface->w;
-				SDL_FreeSurface(cpuSurface);
-			}
-            _snprintf(this->sync->cpuText, sizeof(this->sync->cpuText), CPU_FORMAT, this->sync->utilization);
-			//OutputDebugStringA(this->sync->cpuText);
-			//OutputDebugStringA(" fps: ");
-			_snprintf(this->sync->fpsText, sizeof(this->sync->fpsText), FPS_FORMAT, this->sync->g_actualFps);
-			//OutputDebugStringA(this->sync->fpsText);
-			//OutputDebugStringA("\n");
-			
-            fpsSurface = Fonts::renderUtf8Shaded(font, this->sync->fpsText, Constant::colors[clWhite].sdlColor, Constant::colors[clBlack].sdlColor);
-            cpuSurface = Fonts::renderUtf8Shaded(font, this->sync->cpuText, Constant::colors[clWhite].sdlColor, Constant::colors[clBlack].sdlColor);
-            
-            lastFpsUpdate = currentTick;
-        }
+	static char lastMemText[64] = {0};
+	bool needRebuild = firstInit;
 
-        // 3. Logica para MEMORIA (cada 5000ms / 5 segundos)
-		if (shouldUpdateMem) {
-			if (memSurface) SDL_FreeSurface(memSurface);
-			
-			double availMB = 0;
-			double totalPercent = 0;
-#ifdef _XBOX
-			MEMORYSTATUS ms;
-			ms.dwLength = sizeof(ms);
-			GlobalMemoryStatus(&ms);
-			availMB = (double)ms.dwAvailPhys / (1024.0 * 1024.0);
-			// Calculo manual del porcentaje: (Usado / Total) * 100
-			double totalPhys = (double)ms.dwTotalPhys;
-			if (totalPhys > 0) {
-				totalPercent = ((totalPhys - (double)ms.dwAvailPhys) / totalPhys) * 100.0;
-			} else {
-				totalPercent = 0.0;
-			}
-#else 
-			MEMORYSTATUSEX ms;
-			ms.dwLength = sizeof(ms); // <--- OBLIGATORIO para GlobalMemoryStatusEx
-			GlobalMemoryStatusEx(&ms);
-			availMB = (double)ms.ullAvailPhys / (1024.0 * 1024.0);
-			totalPercent = ms.dwMemoryLoad;
-#endif
-			char memText[64];
-			// Usamos double para mayor precision en los calculos de GB
-			if (availMB >= 1024.0) {
-				sprintf(memText, "MEM: %.0f%% (%.2fGB Free)", totalPercent, availMB / 1024.0);
-			} else {
-				sprintf(memText, "MEM: %.0f%% (%.0fMB Free)", totalPercent, availMB);
-			}
+	// 2. Logica para FPS y CPU (cada 500ms)
+	if (shouldUpdateFps) {
+		this->sync->sample_cpu_utilization();
 
-			memSurface = Fonts::renderUtf8Shaded(font, memText, Constant::colors[clWhite].sdlColor, Constant::colors[clBlack].sdlColor);
-			lastMemUpdate = currentTick;
+		char newCpuText[64];
+		char newFpsText[64];
+		_snprintf(newCpuText, sizeof(newCpuText), CPU_FORMAT, this->sync->utilization);
+		newCpuText[sizeof(newCpuText) - 1] = '\0';
+		_snprintf(newFpsText, sizeof(newFpsText), FPS_FORMAT, this->sync->g_actualFps);
+		newFpsText[sizeof(newFpsText) - 1] = '\0';
+
+		if (strcmp(newCpuText, this->sync->cpuText) != 0) {
+			strcpy(this->sync->cpuText, newCpuText);
+			needRebuild = true;
+		}
+		if (strcmp(newFpsText, this->sync->fpsText) != 0) {
+			strcpy(this->sync->fpsText, newFpsText);
+			needRebuild = true;
 		}
 
-        // 4. DIBUJO (En cada frame, usando las superficies actuales)
-        if (fpsSurface && cpuSurface && memSurface) {
-            // Dibujar MEM (Posicion relativa a CPU)
-            SDL_Rect rectMem = {this->overlay->w - memSurface->w -3, 1, memSurface->w, memSurface->h};
-			clearOverlayRect(rectMem);
-            SDL_BlitSurface(memSurface, NULL, this->overlay, &rectMem);
+		lastFpsUpdate = currentTick;
+	}
 
-            // Dibujar CPU (Posicion relativa a FPS)
-            SDL_Rect rectCpu = {rectFps.x, rectFps.y - fpsSurface->h, lastCpuW != cpuSurface->w ? lastCpuW : cpuSurface->w, cpuSurface->h};
-            clearOverlayRect(rectCpu);
-            SDL_BlitSurface(cpuSurface, NULL, this->overlay, &rectCpu);
-			lastCpuW = cpuSurface->w;
+	// 3. Logica para MEMORIA (cada 5000ms)
+	if (shouldUpdateMem) {
+		uint64_t availMB = 0;
+		uint32_t totalPercent = 0;
+#ifdef _XBOX
+		MEMORYSTATUS ms;
+		ms.dwLength = sizeof(ms);
+		GlobalMemoryStatus(&ms);
+		availMB = ms.dwAvailPhys / (1024u * 1024u);
+		if (ms.dwTotalPhys > 0) {
+			totalPercent = (uint32_t)(((uint64_t)(ms.dwTotalPhys - ms.dwAvailPhys) * 100u) / ms.dwTotalPhys);
+		}
+#else
+		MEMORYSTATUSEX ms;
+		ms.dwLength = sizeof(ms);
+		GlobalMemoryStatusEx(&ms);
+		availMB = ms.ullAvailPhys / (1024ULL * 1024ULL);
+		totalPercent = ms.dwMemoryLoad;
+#endif
+		char newMemText[64];
+		if (availMB >= 1024) {
+			_snprintf(newMemText, sizeof(newMemText), "MEM: %u%% (%.2fGB Free)",
+				(unsigned)totalPercent, (double)availMB / 1024.0);
+		} else {
+			_snprintf(newMemText, sizeof(newMemText), "MEM: %u%% (%uMB Free)",
+				(unsigned)totalPercent, (unsigned)availMB);
+		}
+		newMemText[sizeof(newMemText) - 1] = '\0';
 
-			// Dibujar FPS
-            SDL_FillRect(this->overlay, &rectFps, bkgTextFps);
-            SDL_BlitSurface(fpsSurface, NULL, this->overlay, &rectFps);
-        }
-    }
+		if (strcmp(newMemText, lastMemText) != 0) {
+			strcpy(lastMemText, newMemText);
+			needRebuild = true;
+		}
+
+		lastMemUpdate = currentTick;
+	}
+
+	// 4. Composicion en una unica superficie 32bpp con el formato del overlay
+	// (evita 3 SDL_FillRect + 3 conversiones 8bpp->32bpp en cada frame y
+	// elimina los restos al encoger el texto de CPU/MEM).
+	if (needRebuild) {
+		TTF_Font *font = Fonts::getFont(Fonts::FONTSMALL);
+		if (font) {
+			const SDL_Color &fg = Constant::colors[clWhite].sdlColor;
+			const SDL_Color &bg = Constant::colors[clBlack].sdlColor;
+
+			SDL_Surface *memLine = Fonts::renderUtf8Shaded(font, lastMemText, fg, bg);
+			SDL_Surface *cpuLine = Fonts::renderUtf8Shaded(font, this->sync->cpuText, fg, bg);
+			SDL_Surface *fpsLine = Fonts::renderUtf8Shaded(font, this->sync->fpsText, fg, bg);
+
+			int neededW = rectFps.w;
+			if (memLine && memLine->w + 3 > neededW) neededW = memLine->w + 3;
+			if (cpuLine && cpuLine->w > neededW)     neededW = cpuLine->w;
+			if (fpsLine && fpsLine->w > neededW)     neededW = fpsLine->w;
+			if (neededW > this->overlay->w)          neededW = this->overlay->w;
+
+			const int statsH = rectFps.y + rectFps.h - 1;
+			if (!fpsSurface || neededW > fpsSurface->w || statsH != fpsSurface->h) {
+				int allocW = neededW;
+				if (!fpsSurface) {
+					const int estMemW = Fonts::getSize(font, "MEM: 100% (8888MB Free)") + 3;
+					if (estMemW > allocW && estMemW <= this->overlay->w) allocW = estMemW;
+				}
+				if (fpsSurface) SDL_FreeSurface(fpsSurface);
+				const SDL_PixelFormat *fmt = this->overlay->format;
+				fpsSurface = SDL_CreateRGBSurface(SDL_SWSURFACE, allocW, statsH,
+					fmt->BitsPerPixel, fmt->Rmask, fmt->Gmask, fmt->Bmask, fmt->Amask);
+				SDL_SetAlpha(fpsSurface, SDL_RLEACCEL, 0xFF);
+			}
+
+			if (fpsSurface) {
+				// Fondo transparente: al blitear sin SDL_SRCALPHA borra restos previos
+				SDL_FillRect(fpsSurface, NULL, 0);
+
+				const int statsX = this->overlay->w - fpsSurface->w;
+				const int fpsLocalX = rectFps.x - statsX;
+
+				if (memLine) {
+					SDL_Rect dstMem = { (Sint16)(fpsSurface->w - memLine->w - 3), 0, fpsSurface->w, memLine->h };
+					SDL_FillRect(fpsSurface, &dstMem, bkgTextFps);
+					SDL_BlitSurface(memLine, NULL, fpsSurface, &dstMem);
+				}
+				if (cpuLine) {
+					SDL_Rect dstCpu = { (Sint16)fpsLocalX, (Sint16)(rectFps.y - cpuLine->h - 1), fpsSurface->w, cpuLine->h };
+					SDL_FillRect(fpsSurface, &dstCpu, bkgTextFps);
+					SDL_BlitSurface(cpuLine, NULL, fpsSurface, &dstCpu);
+				}
+		
+				if (fpsLine) {
+					SDL_Rect dstFps = { (Sint16)fpsLocalX, (Sint16)(rectFps.y - 1), fpsSurface->w, (Uint16)rectFps.h };
+					SDL_FillRect(fpsSurface, &dstFps, bkgTextFps);
+					SDL_BlitSurface(fpsLine, NULL, fpsSurface, &dstFps);
+				}
+			}
+
+			if (memLine) SDL_FreeSurface(memLine);
+			if (cpuLine) SDL_FreeSurface(cpuLine);
+			if (fpsLine) SDL_FreeSurface(fpsLine);
+		}
+	}
+
+	// 5. Dibujo: un unico blit 32bpp->32bpp directo sobre el overlay
+	if (fpsSurface) {
+		SDL_Rect dstStats = { (Sint16)(this->overlay->w - fpsSurface->w), 1, fpsSurface->w, fpsSurface->h };
+		SDL_BlitSurface(fpsSurface, NULL, this->overlay, &dstStats);
+	}
+
 	return shouldUpdateFps;
 }
 
@@ -2774,7 +2831,7 @@ void GameMenu::clearOverlayRect(SDL_Rect& rect){
 }
 
 void GameMenu::fillOverlay(int colorIndex){
-	if (colorIndex < clTotalColors){
+	if (colorIndex < clTotalColors && this->overlay != NULL){
 		SDL_FillRect(this->overlay, NULL, Constant::colors[colorIndex].color);
 	}
 	/* Un borrado de TODA la superficie invalida el rect de la reticula: si no,
@@ -3036,41 +3093,224 @@ void GameMenu::checkDisplayOptions(){
 void GameMenu::drawLoadingProgressBar(SDL_Surface*& screen, float progress) {
 	if (!screen) return;
 
-	// Configuración de dimensiones
-	const int face_h_big = Fonts::getLineSkip(Fonts::FONTBIG);
-	const int barW = screen->w / 2;
-	const int barH = 20;
-	const int barX = (screen->w - barW) / 2;
-	const int barY = (screen->h / 2) + 1; // Debajo del texto de "Loading..."
-
-	//Dibujar fondo de la barra
-	SDL_Rect bgRect = { (Sint16)barX, (Sint16)barY, (Uint16)barW, (Uint16)barH };
-	//Actualizamos el area de la barra y el area del texto para que se puedan ver
-	SDL_Rect bgRectFill = { bgRect.x, bgRect.y, bgRect.w, barH * 5};
-	SDL_FillRect(screen, &bgRectFill, Constant::colors[clBackground].color);
-	//Mostramos el fondo de la barra
-	SDL_FillRect(screen, &bgRect, Constant::colors[clBG].color);
-
-	//Dibujar el progreso real
+	// Clamp progress between 0.0 and 1.0
+	if (progress < 0.0f) progress = 0.0f;
 	if (progress > 1.0f) progress = 1.0f;
-	int fillW = (int)(barW * progress);
+
+	std::string titleMsg = LanguageManager::instance()->get("msg.loading") + "...";
+	TTF_Font* fontTitle  = Fonts::getFont(Fonts::FONTBIG);
+
+	// Define unified Warm Gold color palette mapped to the screen pixel format
+	SDL_PixelFormat* fmt              = screen->format;
+	const Uint32 COLOR_BOX_SHADOW      = SDL_MapRGB(fmt, 12, 10, 8);
+	const Uint32 COLOR_BOX_BORDER      = SDL_MapRGB(fmt, 247, 221, 114); // Base gold accent
+	const Uint32 COLOR_BOX_HEADER_BG   = SDL_MapRGB(fmt, 115, 96, 36);   // Deep warm bronze/gold
+	const Uint32 COLOR_BOX_HIGHLIGHT   = SDL_MapRGB(fmt, 255, 242, 180); // Bright pale gold highlight
+	const Uint32 COLOR_BOX_BODY_BG     = SDL_MapRGB(fmt, 30, 27, 22);    // Dark warm charcoal
+	const Uint32 COLOR_BOX_TRACK_BG    = SDL_MapRGB(fmt, 18, 16, 13);    // Recessed bar track
+	const Uint32 COLOR_BOX_TRACK_SHADE = SDL_MapRGB(fmt, 10, 9, 7);      // Inner top shadow for depth
+	const Uint32 COLOR_BOX_FILL_TOP    = SDL_MapRGB(fmt, 255, 238, 160); // Bright gold top half
+	const Uint32 COLOR_BOX_FILL_BOT    = SDL_MapRGB(fmt, 212, 178, 68);  // Rich gold bottom half
+	const Uint32 COLOR_BOX_FILL_GLOW   = SDL_MapRGB(fmt, 255, 250, 220); // Specular highlight line
+	const Uint32 COLOR_BOX_GOLD_TEXT   = SDL_MapRGB(fmt, 247, 221, 114); // Percentage text color
+
+	// 1. Measure title text dimensions
+	int titleW = 0, titleH = 0;
+	Fonts::getSize(fontTitle, titleMsg, titleW, titleH);
+
+	// 2. Define unified layout proportions
+	const int screenW        = screen->w;
+	const int screenH        = screen->h;
+	const int paddingX       = 30;
+	const int headerPaddingY = 10;
+	const int bodyPaddingY   = 18;
+	const int gapBetweenRows = 12;
+	const int percentRowH    = 18;
+	const int barH           = 20;
+
+	// Window width: 50% of the screen, expanding if title text is wider
+	int minBoxW = screenW / 2;
+	if (minBoxW < 380) minBoxW = 380;
+
+	int requiredTextW = titleW + (paddingX * 2);
+	int boxW = (requiredTextW > minBoxW) ? requiredTextW : minBoxW;
+	if (boxW > screenW - 40) boxW = screenW - 40;
+
+	int headerH = titleH + (headerPaddingY * 2);
+	int bodyH   = bodyPaddingY + percentRowH + gapBetweenRows + barH + bodyPaddingY;
+	int boxH    = headerH + bodyH;
+
+	// Center the unified dialog on screen
+	int boxX = (screenW - boxW) / 2;
+	int boxY = (screenH - boxH) / 2;
+
+	// 3. Drop shadow
+	SDL_Rect shadowRect = { static_cast<Sint16>(boxX + 6), static_cast<Sint16>(boxY + 6), static_cast<Uint16>(boxW), static_cast<Uint16>(boxH) };
+	SDL_FillRect(screen, &shadowRect, COLOR_BOX_SHADOW);
+
+	// 4. Outer gold border
+	SDL_Rect borderRect = { static_cast<Sint16>(boxX - 2), static_cast<Sint16>(boxY - 2), static_cast<Uint16>(boxW + 4), static_cast<Uint16>(boxH + 4) };
+	SDL_FillRect(screen, &borderRect, COLOR_BOX_BORDER);
+
+	// 5. Header background (top title bar)
+	SDL_Rect headerRect = { static_cast<Sint16>(boxX), static_cast<Sint16>(boxY), static_cast<Uint16>(boxW), static_cast<Uint16>(headerH) };
+	SDL_FillRect(screen, &headerRect, COLOR_BOX_HEADER_BG);
+
+	// 6. Subtle top edge highlight
+	SDL_Rect topHighlight = { static_cast<Sint16>(boxX), static_cast<Sint16>(boxY), static_cast<Uint16>(boxW), 2 };
+	SDL_FillRect(screen, &topHighlight, COLOR_BOX_HIGHLIGHT);
+
+	// 7. Main dialog body background (clears previous frame's bar and percentage cleanly)
+	SDL_Rect bodyRect = { static_cast<Sint16>(boxX), static_cast<Sint16>(boxY + headerH), static_cast<Uint16>(boxW), static_cast<Uint16>(bodyH) };
+	SDL_FillRect(screen, &bodyRect, COLOR_BOX_BODY_BG);
+
+	// 8. Divider line between header and body
+	SDL_Rect dividerRect = { static_cast<Sint16>(boxX), static_cast<Sint16>(boxY + headerH), static_cast<Uint16>(boxW), 1 };
+	SDL_FillRect(screen, &dividerRect, COLOR_BOX_BORDER);
+
+	// 9. Draw Header Title (centered inside the header)
+	int titleX = boxX + (boxW - titleW) / 2;
+	int titleY = boxY + headerPaddingY;
+	Fonts::drawTextCent(screen, fontTitle, titleMsg.c_str(), titleX, titleY, false, false, Constant::colors[clWhite].sdlColor, 0);
+
+	// 10. Draw Percentage centered inside the body above the progress bar
+	int contentX = boxX + paddingX;
+	int contentW = boxW - (paddingX * 2);
+	int infoRowY = boxY + headerH + bodyPaddingY;
+
+	int percentVal = static_cast<int>(progress * 100.0f);
+	int percentX   = boxX + (boxW / 2);
+	PB_drawPercent(screen, percentVal, percentX, infoRowY + 8, 2, COLOR_BOX_GOLD_TEXT);
+
+	// 11. Draw Progress Bar aligned with the inner margins of the dialog
+	int barX = contentX;
+	int barY = infoRowY + percentRowH + gapBetweenRows;
+	int barW = contentW;
+
+	// Bar outer gold border (1px)
+	SDL_Rect barBorderRect = { static_cast<Sint16>(barX - 1), static_cast<Sint16>(barY - 1), static_cast<Uint16>(barW + 2), static_cast<Uint16>(barH + 2) };
+	SDL_FillRect(screen, &barBorderRect, COLOR_BOX_BORDER);
+
+	// Bar dark recessed track
+	SDL_Rect trackRect = { static_cast<Sint16>(barX), static_cast<Sint16>(barY), static_cast<Uint16>(barW), static_cast<Uint16>(barH) };
+	SDL_FillRect(screen, &trackRect, COLOR_BOX_TRACK_BG);
+
+	// Bar inner top shadow
+	SDL_Rect innerShadowRect = { static_cast<Sint16>(barX), static_cast<Sint16>(barY), static_cast<Uint16>(barW), 3 };
+	SDL_FillRect(screen, &innerShadowRect, COLOR_BOX_TRACK_SHADE);
+
+	// Bar metallic gold fill
+	const int innerPad = 2;
+	const int maxFillW = barW - (innerPad * 2);
+	const int fillH    = barH - (innerPad * 2);
+	int fillW          = static_cast<int>(maxFillW * progress);
+
 	if (fillW > 0) {
-		SDL_Rect fillRect = { (Sint16)barX, (Sint16)barY, (Uint16)fillW, (Uint16)(barH / 2.0) };
-		SDL_FillRect(screen, &fillRect, Constant::colors[clBkgMenuLighter].color);
-		fillRect.y += (Uint16)(barH / 2);
-		SDL_FillRect(screen, &fillRect, Constant::colors[clBkgMenu].color);
+		int fillX = barX + innerPad;
+		int fillY = barY + innerPad;
+		int halfH = fillH / 2;
+
+		SDL_Rect fillTopRect = { static_cast<Sint16>(fillX), static_cast<Sint16>(fillY), static_cast<Uint16>(fillW), static_cast<Uint16>(halfH) };
+		SDL_FillRect(screen, &fillTopRect, COLOR_BOX_FILL_TOP);
+
+		SDL_Rect fillBotRect = { static_cast<Sint16>(fillX), static_cast<Sint16>(fillY + halfH), static_cast<Uint16>(fillW), static_cast<Uint16>(fillH - halfH) };
+		SDL_FillRect(screen, &fillBotRect, COLOR_BOX_FILL_BOT);
+
+		SDL_Rect glowLineRect = { static_cast<Sint16>(fillX), static_cast<Sint16>(fillY), static_cast<Uint16>(fillW), 1 };
+		SDL_FillRect(screen, &glowLineRect, COLOR_BOX_FILL_GLOW);
 	}
 
-	const int txtW = 40;
-	SDL_Rect percentRect = { barX + barW / 2 - txtW, barY + barH, 80, barH * 4 };
-	percentRect.x += txtW;
-	percentRect.y += 15;
-	PB_drawPercent(screen, (int)(progress * 100.0), percentRect.x, percentRect.y, 3, PBUtil::rgb(screen, 100, 210, 255));
+	salviaFlip(gameScreen);
+}
 
-	//Dibujar borde (opcional, 1px)
-	//SDL_FillRect no tiene "drawRect" vacío, así que usamos 4 líneas si quieres borde fino
-	//Actualizar solo la región de la barra para ganar rendimiento
-	//SDL_UpdateRect(screen, barX, barY, barW, 3*barH);
-	SDL_FillRect(gameScreen, NULL, Constant::colors[clBackground].color);
+
+void GameMenu::showMessageBox(const std::string& titleMsg, const std::string& gameMsg){
+	TTF_Font* fontMsg   = Fonts::getFont(Fonts::FONTSMALL);
+	TTF_Font* fontTitle = Fonts::getFont(Fonts::FONTBIG); 
+
+	// Define color constants mapped to the overlay pixel format (Warm Gold theme)
+	SDL_PixelFormat* fmt        = overlay->format;
+	const Uint32 COLOR_BOX_SHADOW    = SDL_MapRGB(fmt, 12, 10, 8);
+	const Uint32 COLOR_BOX_BORDER    = SDL_MapRGB(fmt, 247, 221, 114); // Base gold accent
+	const Uint32 COLOR_BOX_HEADER_BG = SDL_MapRGB(fmt, 115, 96, 36);   // Deep warm bronze/gold
+	const Uint32 COLOR_BOX_HIGHLIGHT = SDL_MapRGB(fmt, 255, 242, 180); // Bright pale gold highlight
+	const Uint32 COLOR_BOX_BODY_BG   = SDL_MapRGB(fmt, 30, 27, 22);    // Dark warm charcoal
+
+	// 1. Calculate text dimensions using Fonts::getSize
+	int titleW = 0, titleH = 0;
+	int gameW = 0, gameH = 0;
+	Fonts::getSize(fontTitle, titleMsg, titleW, titleH);
+	Fonts::getSize(fontMsg, gameMsg, gameW, gameH);
+
+	// 2. Define margins and calculate window dimensions
+	int paddingX = 40;
+	int headerPaddingY = 10;
+	int bodyPaddingY = 24;
+
+	int headerH = titleH + (headerPaddingY * 2);
+	int bodyH   = gameH + (bodyPaddingY * 2);
+
+	int maxTextW = (titleW > gameW) ? titleW : gameW;
+	int boxW = maxTextW + (paddingX * 2);
+	int boxH = headerH + bodyH;
+
+	int screenW = overlay->w;
+	int screenH = overlay->h;
+
+	// Enforce minimum and maximum width to keep the dialog proportional
+	if (boxW < 340) boxW = 340;
+	if (boxW > screenW - 40) boxW = screenW - 40;
+
+	// Absolute coordinates for centering the dialog on screen
+	int boxX = (screenW - boxW) / 2;
+	int boxY = (screenH - boxH) / 2;
+
+#ifndef LIBRETRO_DYNAMIC
+	fillOverlay(clBackground);
+#endif
+
+	// 3. Dim the background (modal overlay effect)
+	SDL_Surface* dimSurface = SDL_CreateRGBSurface(SDL_SWSURFACE, screenW, screenH, 32, 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000);
+	if (dimSurface) {
+		SDL_FillRect(dimSurface, NULL, SDL_MapRGBA(dimSurface->format, 0, 0, 0, 165));
+		SDL_BlitSurface(dimSurface, NULL, overlay, NULL);
+		SDL_FreeSurface(dimSurface);
+	}
+
+	// 4. Drop shadow
+	SDL_Rect shadowRect = { static_cast<Sint16>(boxX + 6), static_cast<Sint16>(boxY + 6), static_cast<Uint16>(boxW), static_cast<Uint16>(boxH) };
+	SDL_FillRect(overlay, &shadowRect, COLOR_BOX_SHADOW);
+
+	// 5. Outer accent border
+	SDL_Rect borderRect = { static_cast<Sint16>(boxX - 2), static_cast<Sint16>(boxY - 2), static_cast<Uint16>(boxW + 4), static_cast<Uint16>(boxH + 4) };
+	SDL_FillRect(overlay, &borderRect, COLOR_BOX_BORDER);
+
+	// 6. Header background (top title bar)
+	SDL_Rect headerRect = { static_cast<Sint16>(boxX), static_cast<Sint16>(boxY), static_cast<Uint16>(boxW), static_cast<Uint16>(headerH) };
+	SDL_FillRect(overlay, &headerRect, COLOR_BOX_HEADER_BG);
+
+	// 7. Subtle top edge highlight for 3D depth
+	SDL_Rect topHighlight = { static_cast<Sint16>(boxX), static_cast<Sint16>(boxY), static_cast<Uint16>(boxW), 2 };
+	SDL_FillRect(overlay, &topHighlight, COLOR_BOX_HIGHLIGHT);
+
+	// 8. Main dialog body background
+	SDL_Rect bodyRect = { static_cast<Sint16>(boxX), static_cast<Sint16>(boxY + headerH), static_cast<Uint16>(boxW), static_cast<Uint16>(bodyH) };
+	SDL_FillRect(overlay, &bodyRect, COLOR_BOX_BODY_BG);
+
+	// 9. Divider line between header and body
+	SDL_Rect dividerRect = { static_cast<Sint16>(boxX), static_cast<Sint16>(boxY + headerH), static_cast<Uint16>(boxW), 1 };
+	SDL_FillRect(overlay, &dividerRect, COLOR_BOX_BORDER);
+
+	// 10. Draw text using exact absolute coordinates (centx = false, centy = false)
+	// Title centered horizontally inside the header
+	int titleX = boxX + (boxW - titleW) / 2;
+	int titleY = boxY + headerPaddingY;
+	Fonts::drawTextCent(overlay, fontTitle, titleMsg.c_str(), titleX, titleY, false, false, Constant::colors[clWhite].sdlColor, 0);
+
+	// Game title centered horizontally inside the body
+	int gameX = boxX + (boxW - gameW) / 2;
+	int gameY = boxY + headerH + bodyPaddingY;
+	Fonts::drawTextCent(overlay, fontMsg, gameMsg.c_str(), gameX, gameY, false, false, Constant::colors[clWhite].sdlColor, 0);
+
 	salviaFlip(gameScreen);
 }

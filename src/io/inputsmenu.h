@@ -6,13 +6,65 @@
 #include <video/HLSLBackground.h>
 #include <db/romhistory.h>
 
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#ifdef _XBOX
+#include <xtl.h>
+#else
+#include <windows.h>
+#endif
+
 extern int launchGame(std::string rompath, bool tmpDelete=true);
 extern t_rom_paths romPaths;
 extern GameMenu *gameMenu;
-int saveMenuStatus(ListMenu &listMenu);
+
+struct t_save_status{
+	ListStatus* status;
+	GameHistory* gh;
+	
+	t_save_status(){
+		status = NULL;
+		gh = NULL;
+	}
+
+	~t_save_status(){
+		if (status != NULL)
+			delete status;
+		if (gh != NULL)
+			delete gh;
+	}
+};
 
 std::vector<struct MenuStatus> historyNavigation;
+void setStatusFromListMenu(ListMenu &listMenu, struct ListStatus &status);
 
+
+DWORD WINAPI saveToDiskThread(LPVOID lpParam) {
+	t_save_status *saveStatus = static_cast<t_save_status *>(lpParam);
+	if (!saveStatus) return 1;
+
+	Uint32 time = SDL_GetTicks();
+	//Saving the history
+	if (saveStatus->gh != NULL){
+		RomHistory rh;
+		rh.open();
+		LOG_DEBUG("RomHistory abierta %d ms", SDL_GetTicks() - time);
+		time = SDL_GetTicks();
+		rh.beginTransaction();
+		rh.insertGame(*saveStatus->gh);
+		rh.commitTransaction();
+		LOG_DEBUG("RomHistory insertada %d ms", SDL_GetTicks() - time);
+		time = SDL_GetTicks();
+	}
+
+	if (saveStatus->status != NULL){
+		saveStatus->status->saveMenuPos();
+		LOG_DEBUG("Posicion del menu guardado %d ms", SDL_GetTicks() - time);
+	}
+
+	delete saveStatus;
+	return 0;
+}
 
 int launch(std::string romToLaunch, bool deleteTmpDir, std::string gameTitle){
 	//Launch the game with the proper emulator if the actual is not correct
@@ -20,10 +72,8 @@ int launch(std::string romToLaunch, bool deleteTmpDir, std::string gameTitle){
 	//Launch the game if the actual emulator is correct
 	if (!romToLaunch.empty()){
 		LOG_DEBUG("Launching rom %s", romToLaunch.c_str());
-		gameMenu->clearOverlay();
 		if (launchGame(romToLaunch, deleteTmpDir)){
 			gameMenu->setEmuStatus(EMU_STARTED);
-
 			//Setting the romname to the Faqs downloader menu
 			if (gameTitle.empty()){
 				gameMenu->configMenus->setGameLoaded(gameTitle);
@@ -42,8 +92,8 @@ void launchGameHistory(ListMenu &listMenu){
 	OpcionHistory* opc = gameMenu->configMenus->getSelectedHistory();
 
 	if (opc != NULL){
-		LOG_DEBUG("About to launch %s from system %s", opc->valor.gameTitle.c_str(), opc->valor.system.c_str());
-		if (gameMenu->getCfgLoader()->setCfgEmuForSystem(opc->valor.system) != NULL){
+		LOG_DEBUG("About to launch %s from console %s", opc->valor.gameTitle.c_str(), opc->valor.consoleName.c_str());
+		if (gameMenu->getCfgLoader()->setCfgEmuForConsoleName(opc->valor.consoleName) != NULL){
 			std::string rompath;
 			FILE_STATUS fs = FS_ZIP_EXTRACT_ERROR;
 			std::string lowerLongFilename = opc->valor.longFileName;
@@ -79,15 +129,17 @@ void launchGameHistory(ListMenu &listMenu){
 			}
 
 			if (!rompath.empty()){
-				saveMenuStatus(listMenu);
+				ListStatus status;
+				setStatusFromListMenu(listMenu, status);
+				status.saveMenuPos();
 				launch(rompath, true, opc->valor.gameTitle);
 			} else {
 				LOG_DEBUG("File not found %s", rompath.c_str());
 				gameMenu->showSystemMessage(Constant::string_format(LanguageManager::instance()->get("msg.error.history.filenotfound"), rompath.c_str()), 3000);
 			}
 		} else {
-			LOG_DEBUG("Error finding emulator for system %s", opc->valor.system.c_str());
-			gameMenu->showSystemMessage(Constant::string_format(LanguageManager::instance()->get("msg.error.history.systemnotfound"), opc->valor.system.c_str()), 3000);
+			LOG_DEBUG("Error finding emulator for console %s", opc->valor.consoleName.c_str());
+			gameMenu->showSystemMessage(Constant::string_format(LanguageManager::instance()->get("msg.error.history.systemnotfound"), opc->valor.consoleName.c_str()), 3000);
 		}
 	}
 }
@@ -327,20 +379,64 @@ void restoreHistory(ListMenu &listMenu){
 	}
 }
 
-int saveMenuStatus(ListMenu &listMenu){
-	struct ListStatus status(gameMenu->getCfgLoader()->emuCfgPos, listMenu.iniPos, listMenu.endPos, 
-	listMenu.curPos, listMenu.maxLines, listMenu.layout, listMenu.animateBkg, 
-	listMenu.gameDataFields.getPosManufacturer(), listMenu.gameDataFields.getPosSystem(), 
-	listMenu.gameDataFields.getPosYear(), listMenu.gameDataFields.isOnlyParents(), listMenu.gameDataFields.isOnlyFavorites());
-
+void setStatusFromListMenu(ListMenu &listMenu, struct ListStatus &status){
+	status.emuLoaded = gameMenu->getCfgLoader()->emuCfgPos;
+    status.iniPos = listMenu.iniPos;
+    status.endPos = listMenu.endPos;
+    status.curPos = listMenu.curPos;
+    status.maxLines = listMenu.maxLines;
+    status.layout = listMenu.layout;
+    status.animateBkg = listMenu.animateBkg;
+	status.posManufacturer = listMenu.gameDataFields.getPosManufacturer();
+	status.posSystem = listMenu.gameDataFields.getPosSystem();
+	status.posYear = listMenu.gameDataFields.getPosYear();
+	status.onlyParents = listMenu.gameDataFields.isOnlyParents();
+	status.onlyFavorites = listMenu.gameDataFields.isOnlyFavorites();
 	//Guardando los datos si se ha seleccionado un fichero zip
 	strcpy_s(status.zipname, sizeof(status.zipname), (listMenu.listZipped.dir + Constant::getFileSep() + listMenu.listZipped.file).c_str());
 	strcpy_s(status.zippedPath, sizeof(status.zippedPath), listMenu.listZipped.getInternalDir().c_str());
 	//Guardando los datos cuando se selecciona un directorio relativo al directorio de roms del emulador
 	strcpy_s(status.relativePath, sizeof(status.relativePath), listMenu.listDir.getRelativePath().c_str());
+}
 
-	//Saving the position
-	return status.saveMenuPos();
+void startSaveThread(ListMenu &listMenu, const std::string& romToLaunch, const FILE_STATUS& fs){
+	GameFile *game = NULL;
+	ConfigEmu* emu = gameMenu->getCfgLoader()->getCfgEmu();
+
+	if (listMenu.curPos >= 0 && listMenu.curPos < (int)listMenu.filteredGames.size()){
+		game = listMenu.filteredGames.at(listMenu.curPos);
+	} else {
+		return;
+	}
+
+	//Update the startPlaying counter
+	game->startPlaying = SDL_GetTicks();
+
+	t_save_status* saveStatus = new t_save_status();
+	saveStatus->status = new ListStatus();
+	setStatusFromListMenu(listMenu, *saveStatus->status);
+
+	saveStatus->gh = new GameHistory();
+	if (!game->gameTitle.empty()){
+		saveStatus->gh->gameTitle = game->gameTitle;
+	} else {
+		saveStatus->gh->gameTitle = dirutil::getFileNameNoExt(romToLaunch);
+	}
+
+	if (fs == FS_DIR_ISFILE){
+		saveStatus->gh->longFileName = romToLaunch;
+	} else if (fs == FS_ZIP_FILE_EXTRACTED){
+		saveStatus->gh->longFileName = listMenu.listZipped.dir + listMenu.listZipped.file + Constant::getFileSep() 
+			+ listMenu.listZipped.getInternalDir() + dirutil::getFileName(romToLaunch);
+	}
+	saveStatus->gh->consoleName = emu->name;
+
+	HANDLE hSaveToDiskThread = CreateThread(NULL, 0, saveToDiskThread, saveStatus, CREATE_SUSPENDED, NULL);
+	if (hSaveToDiskThread) {
+		Constant::setup_and_run_thread(hSaveToDiskThread, IO_THREAD, true);
+	} else {
+		delete saveStatus;
+	}
 }
 
 int procesarAccionesMenu(ListMenu &listMenu){
@@ -393,8 +489,6 @@ int procesarAccionesMenu(ListMenu &listMenu){
 			return 1;
 		}
 
-		saveMenuStatus(listMenu);
-
 		//Save the actual positions to the history to be able to step back and highlight the proper menu
 		MenuStatus ms = {listMenu.iniPos, listMenu.endPos, listMenu.curPos, 0, 0, 0, NULL};
 
@@ -409,6 +503,7 @@ int procesarAccionesMenu(ListMenu &listMenu){
 			return 1;
 		}
 
+		Uint32 time = SDL_GetTicks();
 		//Call to listableZip to load a zip with games inside. The name of the file 
 		//should start with the character "@"
 		FILE_STATUS fs = gameMenu->listableZip(listMenu, FS_ZIP_CD, listMenu.getSelectedFileName());
@@ -442,29 +537,10 @@ int procesarAccionesMenu(ListMenu &listMenu){
 				return 1;
 			}
 		}
+		LOG_DEBUG("Tiempo de navegacion %d ms", SDL_GetTicks() - time);
 
-		//Update the startPlaying counter
-		game->startPlaying = SDL_GetTicks();
-
-		//Saving the history
-		RomHistory rh;
-		rh.open();
-		GameHistory gh;
-		if (!game->gameTitle.empty()){
-			gh.gameTitle = game->gameTitle;
-		} else {
-			gh.gameTitle = dirutil::getFileNameNoExt(romToLaunch);
-		}
-
-		if (fs == FS_DIR_ISFILE){
-			gh.longFileName = romToLaunch;
-		} else if (fs == FS_ZIP_FILE_EXTRACTED){
-			gh.longFileName = listMenu.listZipped.dir + listMenu.listZipped.file + Constant::getFileSep() 
-				+ listMenu.listZipped.getInternalDir() + dirutil::getFileName(romToLaunch);
-		}
-		
-		gh.system = emu->system;
-		rh.insertGame(gh);
+		//Starting the thread to save the menu position and the history in the database
+		startSaveThread(listMenu, romToLaunch, fs);
 
 		if (launch(romToLaunch, deleteTmpDir, game->gameTitle) == 0){
 			return 0;
@@ -741,4 +817,3 @@ void updateMenuOverlay(GameMenu*& gameMenu, ListMenu &listMenu){
 		gameMenu->showUpdateDbProcess(listMenu);
 	}
 }	
-

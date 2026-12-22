@@ -446,7 +446,7 @@ public:
 class GameHistory{
 public:
 	// id de consola
-	std::string system;
+	std::string consoleName;
 	// Path del fichero
     std::string longFileName;
 	// Nombre del titulo
@@ -468,7 +468,7 @@ public:
 
     virtual ~GameHistoryMenu() {
     }
-}; 
+};
 
 class FileName8_3 {
     std::string shortFN;

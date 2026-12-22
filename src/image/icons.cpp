@@ -4,6 +4,8 @@
 #include <const/constant.h>
 #include <font/fonts.h>
 #include <io/dirutil.h>
+#include <cmath>
+#include <algorithm>
 
 // El constructor ya no necesita inicializar los arrays manualmente a NULL 
 // porque la inicializacion agregada '{}' en la cabecera ya se encarga de ello.
@@ -125,9 +127,132 @@ bool Icons::drawIconCart(SDL_Surface* dest, SDL_Rect* dstRect, std::size_t icoPo
     return true;
 }
 
+// Compone un pixel con cobertura 'sa' (0..255) sobre el pixel de destino.
+// Se hace a mano en vez de usar _putPixelAlpha/aacircleColor porque SDL_gfx
+// mezcla el RGB contra el destino pero en superficies ARGB deja el canal
+// alfa opaco (ALPHA_PIXEL_ADDITIVE_BLEND): el borde sale oscurecido y sin
+// cobertura real. Aqui se calcula el compositing straight-alpha correcto.
+static void blendCirclePixel(SDL_Surface * dst, int px, int py, Uint8 sr, Uint8 sg, Uint8 sb, Uint8 sa) {
+	Uint8 * p = (Uint8 *)dst->pixels + py * dst->pitch + px * dst->format->BytesPerPixel;
+	Uint32 dc = 0;
+	switch (dst->format->BytesPerPixel) {
+		case 1:
+			dc = *p;
+			break;
+		case 2:
+			dc = *(Uint16 *)p;
+			break;
+		case 3:
+#if SDL_BYTEORDER == SDL_BIG_ENDIAN
+			dc = ((Uint32)p[0] << 16) | ((Uint32)p[1] << 8) | p[2];
+#else
+			dc = p[0] | ((Uint32)p[1] << 8) | ((Uint32)p[2] << 16);
+#endif
+			break;
+		case 4:
+			dc = *(Uint32 *)p;
+			break;
+	}
+
+	Uint8 dr, dg, db, da;
+	SDL_GetRGBA(dc, dst->format, &dr, &dg, &db, &da);
+
+	Uint8 r, g, b, a;
+	if (sa == 255) {
+		r = sr;
+		g = sg;
+		b = sb;
+		a = 255;
+	} else {
+		const int inv = 255 - sa;
+		if (dst->format->Amask) {
+			const int dw = (int)da * inv / 255;
+			const int outA = sa + dw;
+			if (outA == 0)
+				return;
+			r = (Uint8)(((int)sr * sa + (int)dr * dw) / outA);
+			g = (Uint8)(((int)sg * sa + (int)dg * dw) / outA);
+			b = (Uint8)(((int)sb * sa + (int)db * dw) / outA);
+			a = (Uint8)outA;
+		} else {
+			r = (Uint8)(((int)sr * sa + (int)dr * inv + 127) / 255);
+			g = (Uint8)(((int)sg * sa + (int)dg * inv + 127) / 255);
+			b = (Uint8)(((int)sb * sa + (int)db * inv + 127) / 255);
+			a = 255;
+		}
+	}
+
+	const Uint32 oc = SDL_MapRGBA(dst->format, r, g, b, a);
+	switch (dst->format->BytesPerPixel) {
+		case 1:
+			*p = (Uint8)oc;
+			break;
+		case 2:
+			*(Uint16 *)p = (Uint16)oc;
+			break;
+		case 3:
+#if SDL_BYTEORDER == SDL_BIG_ENDIAN
+			p[0] = (Uint8)(oc >> 16);
+			p[1] = (Uint8)(oc >> 8);
+			p[2] = (Uint8)oc;
+#else
+			p[0] = (Uint8)oc;
+			p[1] = (Uint8)(oc >> 8);
+			p[2] = (Uint8)(oc >> 16);
+#endif
+			break;
+		case 4:
+			*(Uint32 *)p = oc;
+			break;
+	}
+}
+
 void Icons::drawFillCircleColorAA(SDL_Surface * dst, Sint16 x, Sint16 y, Sint16 rad, Uint32 color) {
-	filledCircleColor(dst, x, y, rad, color);
-	aacircleColor(dst, x, y, rad, color);
+	if (dst == NULL || rad < 0)
+		return;
+	if (dst->clip_rect.w == 0 || dst->clip_rect.h == 0)
+		return;
+
+	const Uint8 sr = (Uint8)((color >> 24) & 0xFF);
+	const Uint8 sg = (Uint8)((color >> 16) & 0xFF);
+	const Uint8 sb = (Uint8)((color >> 8) & 0xFF);
+	const Uint8 sAlpha = (Uint8)(color & 0xFF);
+
+	// Se usa (std::min)/(std::max) entre parentesis para evitar las macros
+	// min/max de <windows.h> en la build de MSVC Win32.
+	const int minX = (std::max)((int)dst->clip_rect.x, (std::max)(0, (int)x - rad - 1));
+	const int maxX = (std::min)((int)dst->clip_rect.x + (int)dst->clip_rect.w - 1, (std::min)(dst->w - 1, (int)x + rad + 1));
+	const int minY = (std::max)((int)dst->clip_rect.y, (std::max)(0, (int)y - rad - 1));
+	const int maxY = (std::min)((int)dst->clip_rect.y + (int)dst->clip_rect.h - 1, (std::min)(dst->h - 1, (int)y + rad + 1));
+	if (minX > maxX || minY > maxY)
+		return;
+
+	if (SDL_MUSTLOCK(dst) && SDL_LockSurface(dst) < 0)
+		return;
+
+	// Cobertura analitica: un pixel se cubre 1 cuando su centro esta a
+	// distancia <= rad - 0.5 y baja linealmente hasta 0 en rad + 0.5.
+	for (int py = minY; py <= maxY; ++py) {
+		const float dy = (float)(py - y);
+		for (int px = minX; px <= maxX; ++px) {
+			const float dx = (float)(px - x);
+			const float cov = (float)rad + 0.5f - std::sqrt(dx * dx + dy * dy);
+			if (cov <= 0.0f)
+				continue;
+			Uint8 sa;
+			if (cov >= 1.0f) {
+				sa = sAlpha;
+			} else {
+				sa = (Uint8)(((float)sAlpha * cov) + 0.5f);
+				if (sa == 0)
+					continue;
+			}
+			blendCirclePixel(dst, px, py, sr, sg, sb, sa);
+		}
+	}
+
+	if (SDL_MUSTLOCK(dst))
+		SDL_UnlockSurface(dst);
 }
 
 // Función auxiliar para dibujar la cápsula redondeada con antialiasing
@@ -137,12 +262,11 @@ void Icons::drawPillGFX(SDL_Surface *surface, Sint16 x, Sint16 y, Sint16 w, Sint
 	Sint16 cxLeft = x + rad;
 	Sint16 cxRight = x + w - rad;
 
-	// Extremos redondeados
-	filledCircleRGBA(surface, cxLeft, cy, rad, r, g, b, a);
-	aacircleRGBA(surface, cxLeft, cy, rad, r, g, b, a);
+	const Uint32 circleColor = ((Uint32)r << 24) | ((Uint32)g << 16) | ((Uint32)b << 8) | (Uint32)a;
 
-	filledCircleRGBA(surface, cxRight, cy, rad, r, g, b, a);
-	aacircleRGBA(surface, cxRight, cy, rad, r, g, b, a);
+	// Extremos redondeados
+	drawFillCircleColorAA(surface, cxLeft, cy, rad, circleColor);
+	drawFillCircleColorAA(surface, cxRight, cy, rad, circleColor);
 
 	// Cuerpo central
 	if (cxRight > cxLeft) {
@@ -178,9 +302,7 @@ void Icons::drawBooleanSwitch(bool enabled, const SDL_Rect &bounds, SDL_Surface 
 
 	// 4. Dibujar sombra sutil y botón blanco suavizado
 	if (thumbRadius > 0) {
-		filledCircleRGBA(video_page, cx, cy + 1, thumbRadius, 0, 0, 0, 70);
-		
-		filledCircleRGBA(video_page, cx, cy, thumbRadius, 255, 255, 255, 255);
-		aacircleRGBA(video_page, cx, cy, thumbRadius, 255, 255, 255, 255);
+		drawFillCircleColorAA(video_page, cx, cy + 1, thumbRadius, 0x00000046u); // Negro con alfa 70
+		drawFillCircleColorAA(video_page, cx, cy, thumbRadius, 0xFFFFFFFFu);
 	}
 }

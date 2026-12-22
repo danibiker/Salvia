@@ -35,6 +35,7 @@ CfgLoader::CfgLoader(){
 	emuCfgPos = 0;
 	idxRegion = 0;
 	idxIdioma = 0;
+	loadSavedMenuPos();
 	initMainConfig();
 	loadMainConfig();
 	loadCoreParams();
@@ -667,7 +668,7 @@ void CfgLoader::loadEmuConfig(std::string emuname){
 					} else if (key.compare("music_file") == 0){
 						cfgEmu->config.music_file = value;
 					} else if (key.compare("use_rom_file") == 0){
-						cfgEmu->config.use_rom_file = value.compare("no") == 0 ? false : true;
+						cfgEmu->config.use_rom_file = value.compare("yes") == 0 ? true : false;
 					} else if (key.compare("rom_directory") == 0){
 						cfgEmu->config.rom_directory = value;
 					} else if (key.compare("rom_extension") == 0){
@@ -719,7 +720,7 @@ void CfgLoader::loadEmuConfig(std::string emuname){
 					} else if (key.compare("path_replace") == 0){
 						cfgEmu->config.path_replace = value;
 					} else if (key.compare("enable_rewind") == 0){
-						cfgEmu->config.enableRewind = value.compare("no") == 0 ? false : true;
+						cfgEmu->config.enableRewind = value.compare("yes") == 0 ? true : false;
 					}
 				}
 			}             
@@ -825,10 +826,10 @@ ConfigEmu* CfgLoader::findCfgEmu(std::string execName){
 	return NULL;
 }
 
-ConfigEmu* CfgLoader::setCfgEmuForSystem(std::string system){
-	LOG_DEBUG("Buscando el system %s\n", system.c_str());
+ConfigEmu* CfgLoader::setCfgEmuForConsoleName(const std::string& consoleName){
+	LOG_DEBUG("Buscando el system %s\n", consoleName.c_str());
 	for (unsigned int i=0; i < emulators.size(); i++){
-		if (emulators.at(i)->config.system.find(system) != std::string::npos){
+		if (emulators.at(i)->config.name.find(consoleName) != std::string::npos){
 			LOG_DEBUG("Ejecutable %s\n", emulators.at(i)->config.executable.c_str());
 			emuCfgPos = i;
 			//menuBeforeExit.emuLoaded = emuCfgPos;
@@ -916,15 +917,15 @@ bool CfgLoader::deleteCoreParams(){
 	return false;
 }
 
-void CfgLoader::loadCoreParams(){
-
+void CfgLoader::loadSavedMenuPos(){
 	struct ListStatus menuBeforeExit;
-	int retMenu = menuBeforeExit.recoverMenuPos();
-    if (retMenu == 0){
-		//Setting the emulator previously selected        
+    if (menuBeforeExit.recoverMenuPos() == 0){
+		//Setting the emulator previously selected
         this->emuCfgPos = menuBeforeExit.emuLoaded;
 	}
-	
+}
+
+void CfgLoader::loadCoreParams(){
 	if (!this->coreSystemOpt().empty()){
 		//We recover the menu status to set the emuCfgPos and to store the cfg::lastOptSel
 		this->configMain[cfg::lastOptSel].setPropValue(this->emuCfgPos);

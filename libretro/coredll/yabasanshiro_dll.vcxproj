@@ -1,16 +1,16 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <!--
-    Core yabasanshiro-pirri como DLL para la configuracion Release_dynamic de Salvia.
+    Core yabasanshiro como DLL para la configuracion Release_dynamic de Salvia.
     Generado con gendll.pl desde cores.txt: cambiar alli y regenerar.
 
     Enlaza la biblioteca de siempre del core (la misma que la configuracion
     de Salvia de ese core; compilarla antes) con libretro_core.def, que
     exporta las retro_* por ordinal. La salida se llama como el ejecutable
-    del core en los .cfg de config (yabasanshiro-pirri), que es como la busca Salvia en
+    del core en los .cfg de config (yabasanshiro), que es como la busca Salvia en
     cores\:
-      - Xbox 360: build\coredll\Release\Xbox 360\yabasanshiro-pirri.dll -> copiar a cores\ en la consola (imagen XEX)
-      - Win32:    se copia sola a DistroWin\cores\yabasanshiro-pirri.dll
+      - Xbox 360: build\coredll\Release\Xbox 360\yabasanshiro.dll -> copiar a cores\ en la consola (imagen XEX)
+      - Win32:    se copia sola a DistroWin\cores\yabasanshiro.dll
 
     zlib.lib y minizip.lib (libs\), y en la 360 coredll_compat.lib (compat\:
     getenv, gethostbyname...), van detras por si el core los usaba de Salvia:
@@ -29,13 +29,13 @@
     </ProjectConfiguration>
   </ItemGroup>
   <PropertyGroup Label="Globals">
-    <ProjectName>yabasanshiro-pirri_dll</ProjectName>
+    <ProjectName>yabasanshiro_dll</ProjectName>
     <ProjectGuid>{D3BE4563-26D0-48CB-95C1-C2508855970A}</ProjectGuid>
-    <RootNamespace>yabasanshiro-pirri_dll</RootNamespace>
+    <RootNamespace>yabasanshiro_dll</RootNamespace>
     <Keyword>Win32Proj</Keyword>
   </PropertyGroup>
   <PropertyGroup Label="UserMacros">
-    <CORE_NAME>yabasanshiro-pirri</CORE_NAME>
+    <CORE_NAME>yabasanshiro</CORE_NAME>
     <SALVIA_DIR>$(MSBuildProjectDirectory)\..\..\</SALVIA_DIR>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />

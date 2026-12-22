@@ -8756,7 +8756,6 @@
     <ClInclude Include="src\utils\logger.h" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="ClassDiagram1.cd" />
     <None Include="DistroWin\assets\i18n\en.ini" />
     <None Include="DistroWin\assets\i18n\es.ini" />
   </ItemGroup>

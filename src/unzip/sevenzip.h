@@ -3,6 +3,8 @@
 #include <string>
 #include <vector>
 
+#include <unzip/unziptool_common.h>
+
 /* Descompresion de ficheros .7z (LZMA SDK 19.00 en C, copia en src/unzip/lzma,
  * solo la parte de descompresion).
  *
@@ -28,6 +30,18 @@ namespace SevenZip {
 	bool extract(const std::string& archivePath, const std::string& destDir,
 	             const std::vector<std::string>* onlyThese = NULL,
 	             float* progress = NULL, std::string* error = NULL);
+
+	/* Extrae el primer fichero de archivePath en destDir, sin crear subcarpetas.
+	 *
+	 * onlyThese: solo se extrae el fichero si su extension coincide
+	 * progress:  si no es NULL, recibe la fraccion 0..1 de bytes extraidos
+	 *            (se actualiza al terminar cada fichero).
+	 * error:     si no es NULL, recibe el motivo cuando devuelve false.
+	 *
+	 * Devuelve true si se extrajo todo lo pedido sin errores. */
+	bool extractOneFileByExt(const std::string& archivePath, const std::string& destDir,
+             const std::string& onlyTheseExt, float* progress, std::string* error, bool toMemory, unzippedFileInfo &ret);
+
 
 	/* Lista las rutas de los ficheros (no carpetas) que contiene el .7z, con
 	 * '/' como separador. Devuelve false si no se puede abrir. */

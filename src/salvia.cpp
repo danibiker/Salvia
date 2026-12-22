@@ -65,8 +65,6 @@ DeltaRewindBuffer *rewindBuffer;
  * main, como gameMenu y listMenu. */
 MusicPlayer* g_music = NULL;
 
-#define RETRO_LOG_BUFFER_SIZE 256
-
 /* ---------- Memory map descriptors from the core ----------
  * Capturados cuando el core llama RETRO_ENVIRONMENT_SET_MEMORY_MAPS.
  * Se usan para obtener punteros a regiones de memoria que no estan
@@ -415,15 +413,11 @@ void update_load_progress(const char *){
 }
 
 void retro_log_printf(enum retro_log_level level, const char *fmt, ...) {
+	#ifdef DEBUG_LOG
 	if (fmt == NULL)
 		return;
 
-	#ifndef DEBUG_LOG
-	if (level != RETRO_LOG_ERROR && gameMenu != NULL && gameMenu->romLoaded)
-		return;
-	#endif		
-
-	char buffer[RETRO_LOG_BUFFER_SIZE];
+	char buffer[MAX_MSG_BUFFER_LEN];
 	va_list args;
 
 	buffer[0] = '\0';
@@ -434,6 +428,7 @@ void retro_log_printf(enum retro_log_level level, const char *fmt, ...) {
 
 	//Log the output of the core
 	LOG_DEBUG("%s", buffer);   // the core text is not a format: a "%" in it (e.g. "35% msh2") crashed vsnprintf
+	#endif
 }
 
 /**
@@ -2743,12 +2738,7 @@ int launchGame(std::string rompath, bool tmpDelete){
 	 * de fichero y llamamos retro_load_game(NULL) directamente. */
 	const bool bios_only = rompath.find(BIOS_ONLY) != std::string::npos;
 	const std::string displayName = bios_only ? std::string("BIOS") : dir.getFileName(rompath);
-
-	std::string initMsg = LanguageManager::instance()->get("msg.loading") + displayName + "...";
-	const int face_h_big = Fonts::getLineSkip(Fonts::FONTBIG);
-	gameMenu->fillOverlay(clBackground);
-	Fonts::drawTextCentTransparent(gameMenu->overlay, Fonts::getFont(Fonts::FONTBIG), initMsg.c_str(), 0, -face_h_big / 2, true, true, Constant::colors[clWhite].sdlColor, 0);
-	salviaFlip(gameMenu->gameScreen);
+	gameMenu->showMessageBox(LanguageManager::instance()->get("msg.loading") + "...", displayName);
 
 	// [XBOX360] Opciones de core POR JUEGO: si existe <juego>.opt junto al juego,
 	// aplicarlas ANTES de extractAndLoadGame -> retro_load_game, para que el core
@@ -3183,7 +3173,11 @@ static int LogCrash(DWORD code, EXCEPTION_POINTERS *ep) {
 static void __declspec(noinline) printAndDelay(){
 	const int face_h_big = Fonts::getLineSkip(Fonts::FONTBIG);
 	gameMenu->fillOverlay(clBackground);
-	Fonts::drawTextCentTransparent(gameMenu->overlay, Fonts::getFont(Fonts::FONTBIG), LanguageManager::instance()->get("msg.error.fatal").c_str(), 0, -face_h_big / 2, true, true, Constant::colors[clWhite].sdlColor, 0);
+	
+	Fonts::drawTextCentTransparent(gameMenu->overlay, Fonts::getFont(Fonts::FONTBIG), 
+		LanguageManager::instance()->get("msg.error.fatal").c_str(), 0, -face_h_big / 2, 
+		true, true, Constant::colors[clWhite].sdlColor, 0);
+
 	salviaFlip(gameMenu->gameScreen);
 	SDL_Delay(3000);
 
@@ -3307,6 +3301,9 @@ void initObjects(int argc, char *argv[]){
 		logger->errorLevel = L_DEBUG;
 	}
 
+	CurlClient curlClient;
+	curlClient.init();
+
 	LOG_DEBUG("appdir: %s\n", Constant::getAppDir().c_str());
 	LOG_DEBUG("appexe: %s\n", Constant::getAppExecutable().c_str());
 	gameMenu = new GameMenu(cfgLoader);
@@ -3371,8 +3368,6 @@ void initObjects(int argc, char *argv[]){
 	ConfigEmu *emu = cfgLoader->getCfgEmu();
 	gameMenu->keyb->setKeyboardLayout(emu->keyboard_type, gameMenu->overlay->w, gameMenu->overlay->h);
 	gameMenu->statesSram.initSaveSystem();
-	CurlClient curlClient;
-	curlClient.init();
 
 	if (curlClient.getNetInitStat() == NET_NONE){
 		gameMenu->showLangSystemMessage("msg.network.none", 3000);
@@ -3448,6 +3443,8 @@ static void loadDynamicCoreAtStart(int argc, char *argv[]){
 * (CfgLoader, opciones, mandos, menus).
 */
 bool switchDynamicCore(const std::string& core){
+	gameMenu->showMessageBox(LanguageManager::instance()->get("msg.core.reloading"), core);
+
 	/* Sin atajo si ya es el core cargado: se recarga igual (ver
 	 * GameMenu::launchProgram). Para reutilizar la DLL entre juegos del mismo
 	 * core, volver a poner aqui:

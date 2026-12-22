@@ -203,6 +203,7 @@ class GameMenu : public Engine{
 		void drawLoadingProgressBar(SDL_Surface*& screen, float progress);
 		void loadRetroJoyIni(std::string ruta);
 		void resetRetroJoyIni();
+		void showMessageBox(const std::string& titleMsg, const std::string& gameMsg);
 
     private:
 		std::vector<Message> messages;

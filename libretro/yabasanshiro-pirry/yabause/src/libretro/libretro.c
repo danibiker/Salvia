@@ -84,6 +84,7 @@ static int current_height;
 static bool renderer_running = false;
 static void yab_set_memory_maps(void);   /* [yabause] below, with retro_get_memory_data */
 static void yab_apply_region(void);     /* [yabause] below, with retro_get_region */
+static void disk_register_interface(void);   /* [yabause] below, disk-control callbacks */
 static bool hle_bios_force = false;
 /* read by vdp2.cpp: HLE BIOS in use (OSD hint when a game needs the real BIOS) */
 int g_emulated_bios = 0;
@@ -102,6 +103,16 @@ static int g_sh2coretype = 3;
 static int g_sh2coretype = SH2CORE_INTERPRETER;
 #endif
 
+//Set the selectable bios 
+#define BIOS_USA_UE 0
+#define BIOS_JP 1
+
+static const char* const bios_files[] = {
+    "SAT_1.00-(U_E).bin",
+    "SAT_1.01-(J).bin"
+};
+static int bios_type = BIOS_USA_UE;
+
 static int g_frame_skip = 1;
 #if defined(YAB_YGL_RENDER)
 static int g_ygl_gpu = 1;   /* yabasanshiro_videocore: GPU renderer (ygl_master) or VIDSoft */
@@ -109,6 +120,7 @@ static int g_ygl_gpu = 1;   /* yabasanshiro_videocore: GPU renderer (ygl_master)
 static int g_rbg_resolution_mode = 0;
 static int g_rbg_use_compute_shader = 1;
 static int addon_cart_type = CART_DRAM32MBIT;
+
 static int resolution_mode = 1;
 static int initial_resolution_mode = 0;
 static int g_resolution_mode = 0;
@@ -147,8 +159,9 @@ extern struct retro_hw_render_callback hw_render;
 void retro_set_environment(retro_environment_t cb)
 {
    static const struct retro_variable vars[] = {
-      { "yabasanshiro_skip_bios", "Skip the BIOS intro (restart); disabled|enabled" },
-      { "yabasanshiro_force_hle_bios", "Force HLE BIOS (restart, deprecated, debug only); disabled|enabled" },
+      { "yabasanshiro_skip_bios", "BIOS skip the intro (restart); disabled|enabled" },
+      //{ "yabasanshiro_force_hle_bios", "Force HLE BIOS (restart, deprecated, debug only); disabled|enabled" },
+	  { "yabasanshiro_bios", "BIOS selection; SAT_1.00-(U+E).bin|SAT_1.01-(J).bin" },
       { "yabasanshiro_frameskip", "Auto-frameskip (prevent fast-forwarding); enabled|disabled" },
       { "yabasanshiro_audio_normalize", "Same volume for every game (automatic gain); enabled|disabled" },
       { "yabasanshiro_perline", "Per-line timing (faster: 2 SH2 slices per line); enabled|disabled" },
@@ -215,6 +228,16 @@ void retro_set_environment(retro_environment_t cb)
 
    cb(RETRO_ENVIRONMENT_SET_VARIABLES, (void*)vars);
    environ_cb(RETRO_ENVIRONMENT_SET_CONTROLLER_INFO, (void*)ports);
+
+   /* Publish the disk-control interface so the frontend can call
+      set_initial_image() before retro_load_game() (M3U resume). */
+   disk_register_interface();
+
+   /* Accept retro_load_game(NULL): boot the Saturn BIOS with no disc. */
+   {
+      bool no_game = true;
+      environ_cb(RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME, &no_game);
+   }
 }
 void retro_set_video_refresh(retro_video_refresh_t cb) { video_cb = cb; }
 void retro_set_audio_sample(retro_audio_sample_t cb) { (void)cb; }
@@ -1095,7 +1118,7 @@ void retro_get_system_info(struct retro_system_info *info)
    info->library_version  = "v" VERSION GIT_VERSION;
    info->need_fullpath    = true;
    info->block_extract    = false;
-   info->valid_extensions = "cue|iso|mds|ccd|chd";
+   info->valid_extensions = "cue|iso|mds|ccd|chd|m3u";
 }
 
 void check_variables(void)
@@ -1120,6 +1143,16 @@ void check_variables(void)
          hle_bios_force = false;
       else if (strcmp(var.value, "enabled") == 0 && !hle_bios_force)
          hle_bios_force = true;
+   }
+
+   var.key = "yabasanshiro_bios";
+   var.value = NULL;
+   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value)
+   {
+      if (strcmp(var.value, bios_files[BIOS_USA_UE]) == 0 && bios_type != BIOS_USA_UE)
+         bios_type = BIOS_USA_UE;
+      else if (strcmp(var.value, bios_files[BIOS_JP]) == 0 && bios_type != BIOS_JP)
+         bios_type = BIOS_JP;
    }
 
    var.key = "yabasanshiro_frameskip";
@@ -1807,49 +1840,425 @@ static struct retro_input_descriptor input_desc[] = {
    { 0 },
 };
 
+/* ======================================================================
+ * DISK CONTROL (multi-disc M3U support)
+ *
+ * Exposes the libretro disk-control (+ EXT) interface so the frontend can
+ * swap discs at runtime.  Saturn has no PSX-style lid interrupt: the CD
+ * block is driven through CS2 and the CD core (CDCORE_ISO / DummyCD).
+ *
+ * Swap cycle:
+ *   1. Frontend -> set_eject_state(true)
+ *      Cs2ForceOpenTray(): the CD core reports CDCORE_OPEN and Cs2Reset()
+ *      leaves the CD block in CDB_STAT_OPEN (isdiskchanged = 1), so the
+ *      game/BIOS sees the tray open.
+ *   2. Frontend -> set_image_index(n)    (only valid while ejected)
+ *      We record the new index.
+ *   3. Frontend -> set_eject_state(false)
+ *      Cs2ForceCloseTray(CDCORE_ISO, path): Cs2ChangeCDCore() DeInit()s the
+ *      old core (stopping ISOCD read-ahead and closing CHD/CUE files),
+ *      Init()s the new image, then Cs2Reset() + ReadTOC() expose the new
+ *      disc.  With a real BIOS yabsys.emulatebios is 0, so no console reset
+ *      is done: games that support disc swapping keep their state.
+ * ====================================================================== */
+
+#define DISK_MAX_IMAGES  16
+#define DISK_PATH_MAX    1024
+#define DISK_LABEL_MAX   256
+
+static char     disk_images[DISK_MAX_IMAGES][DISK_PATH_MAX];
+static char     disk_labels[DISK_MAX_IMAGES][DISK_LABEL_MAX];
+static unsigned disk_count        = 0;
+static unsigned disk_current      = 0;
+static bool     disk_ejected      = false;
+static unsigned disk_initial_idx  = 0;
+static char     disk_initial_path[DISK_PATH_MAX];
+
+/* Derive a short label (basename without extension) from a path. */
+static void disk_derive_label(char *out, const char *path, size_t outlen) {
+    const char *base = path;
+    size_t i = 0;
+    const char *p;
+
+    if (!out || outlen == 0) return;
+    out[0] = '\0';
+    if (!path) return;
+
+    for (p = path; *p; ++p) {
+        if (*p == '/' || *p == '\\' || *p == ':')
+            base = p + 1;
+    }
+
+    while (base[i] && i + 1 < outlen && base[i] != '.') {
+        out[i] = base[i];
+        ++i;
+    }
+    out[i] = '\0';
+}
+
+static bool disk_path_is_absolute(const char *p) {
+    const char *q;
+    if (!p || !p[0]) return false;
+    /* Xbox 360 absolute: "hdd1:\...", "game:\...", "d:\..." - colon present */
+    for (q = p; *q; ++q) {
+        if (*q == ':') return true;
+        if (*q == '/' || *q == '\\') return (q == p); /* leading slash = absolute */
+    }
+    return false;
+}
+
+/* Directory (with trailing separator) part of a path, written into `out`. */
+static void disk_dirname(char *out, size_t outlen, const char *path) {
+    size_t lastsep = 0, i;
+    out[0] = '\0';
+    if (!path) return;
+    for (i = 0; path[i]; ++i) {
+        if (path[i] == '/' || path[i] == '\\' || path[i] == ':')
+            lastsep = i + 1;
+    }
+    if (lastsep == 0) return;
+    if (lastsep >= outlen) lastsep = outlen - 1;
+    memcpy(out, path, lastsep);
+    out[lastsep] = '\0';
+}
+
+/* Case-insensitive suffix check. */
+static bool disk_path_ends_with(const char *s, const char *suffix) {
+    size_t ls, lx, i;
+    char a, b;
+    if (!s || !suffix) return false;
+    ls = strlen(s), lx = strlen(suffix);
+    if (lx > ls) return false;
+    for (i = 0; i < lx; ++i) {
+        a = s[ls - lx + i];
+        b = suffix[i];
+        if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+        if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+        if (a != b) return false;
+    }
+    return true;
+}
+
+/* [yabause] A .bin given directly (the frontend lists it next to its .cue)
+   was opened as a single data track, so the CD audio tracks were missing: no
+   music in Darius Gaiden.  Use the .cue of the same name when there is one. */
+static void disk_resolve_bin_to_cue(char *path, size_t pathlen) {
+    size_t len;
+    char cue[DISK_PATH_MAX];
+    if (!path || pathlen == 0) return;
+    len = strlen(path);
+    if (len > 4 && len < sizeof(cue) && path[len - 4] == '.' &&
+        ((unsigned char)path[len - 3] | 0x20) == 'b' &&
+        ((unsigned char)path[len - 2] | 0x20) == 'i' &&
+        ((unsigned char)path[len - 1] | 0x20) == 'n')
+    {
+        snprintf(cue, sizeof(cue), "%s", path);
+        cue[sizeof(cue) - 1] = '\0';
+        memcpy(cue + len - 3, "cue", 3);
+        if (does_file_exist(cue) != 1)
+            memcpy(cue + len - 3, "CUE", 3);
+        if (does_file_exist(cue) == 1)
+        {
+            if (log_cb)
+                log_cb(RETRO_LOG_INFO, "using %s instead of the .bin\n", cue);
+            snprintf(path, pathlen, "%s", cue);
+            path[pathlen - 1] = '\0';
+        }
+    }
+}
+
+/* Parse an M3U file and populate disk_images / disk_labels.
+ * Returns the number of entries added (0 on failure). */
+static unsigned disk_parse_m3u(const char *m3u_path) {
+    char dir[DISK_PATH_MAX];
+    char line[DISK_PATH_MAX];
+    size_t len;
+    char *p;
+    char full[DISK_PATH_MAX];
+    size_t dl;
+    size_t pl;
+    FILE *f;
+
+    f = fopen(m3u_path, "rb");
+    if (!f) return 0;
+
+    disk_dirname(dir, sizeof(dir), m3u_path);
+    disk_count = 0;
+
+    while (disk_count < DISK_MAX_IMAGES && fgets(line, sizeof(line), f)) {
+        /* Strip CR/LF and trailing whitespace */
+        len = strlen(line);
+        while (len > 0 &&
+               (line[len - 1] == '\n' || line[len - 1] == '\r' ||
+                line[len - 1] == ' '  || line[len - 1] == '\t')) {
+            line[--len] = '\0';
+        }
+        /* Strip leading whitespace */
+        p = line;
+        while (*p == ' ' || *p == '\t') ++p;
+        /* Skip a UTF-8 BOM at the start of the playlist */
+        if ((unsigned char)p[0] == 0xEF && p[1] && (unsigned char)p[1] == 0xBB &&
+            p[2] && (unsigned char)p[2] == 0xBF)
+            p += 3;
+        /* Skip empty / comments / playlist directives */
+        if (*p == '\0' || *p == '#') continue;
+
+        if (disk_path_is_absolute(p)) {
+            strncpy(full, p, sizeof(full) - 1);
+            full[sizeof(full) - 1] = '\0';
+        } else {
+            /* XDK CRT has _snprintf, not C99 snprintf: build it manually
+               with bounds checks. */
+            dl = strlen(dir);
+            pl = strlen(p);
+            if (dl >= sizeof(full)) dl = sizeof(full) - 1;
+            memcpy(full, dir, dl);
+            if (dl + pl >= sizeof(full)) pl = sizeof(full) - 1 - dl;
+            memcpy(full + dl, p, pl);
+            full[dl + pl] = '\0';
+        }
+
+        /* Never treat a nested playlist as a disc image. */
+        if (disk_path_ends_with(full, ".m3u")) {
+            if (log_cb)
+                log_cb(RETRO_LOG_WARN, "M3U: ignoring nested playlist %s\n", full);
+            continue;
+        }
+
+        disk_resolve_bin_to_cue(full, sizeof(full));
+
+        strncpy(disk_images[disk_count], full, DISK_PATH_MAX - 1);
+        disk_images[disk_count][DISK_PATH_MAX - 1] = '\0';
+        disk_derive_label(disk_labels[disk_count], full, DISK_LABEL_MAX);
+        disk_count++;
+    }
+
+    fclose(f);
+    return disk_count;
+}
+
+/* ---------- libretro disk control callbacks ---------- */
+
+static bool dc_set_eject_state(bool ejected) {
+    /* No early return when the flag already matches: in BIOS-only mode we
+     * start with disk_ejected=true and the frontend calls set_eject_state(true)
+     * (redundant flag) followed by set_image_index + set_eject_state(false).
+     * Calling Cs2ForceOpenTray/Cs2ForceCloseTray is idempotent and leaves a
+     * clean state for the next swap. */
+    if (ejected) {
+        if (renderer_running && Cs2Area != NULL && Cs2Area->cdi != NULL)
+            Cs2ForceOpenTray();
+        disk_ejected = true;
+        return true;
+    }
+
+    /* Insert the selected image (if any) and close the tray. */
+    if (disk_current < disk_count && disk_images[disk_current][0] != '\0') {
+        if (does_file_exist(disk_images[disk_current]) != 1) {
+            if (log_cb)
+                log_cb(RETRO_LOG_ERROR, "Disk control: image not found: %s\n",
+                       disk_images[disk_current]);
+            return false;
+        }
+        snprintf(full_path, sizeof(full_path), "%s", disk_images[disk_current]);
+        full_path[sizeof(full_path) - 1] = '\0';
+        yinit.cdpath = full_path;
+
+        if (renderer_running && Cs2Area != NULL) {
+            if (Cs2ForceCloseTray(CDCORE_ISO, full_path) != 0) {
+                if (log_cb)
+                    log_cb(RETRO_LOG_ERROR, "Disk control: cannot open %s\n", full_path);
+                return false;
+            }
+        }
+        disk_ejected = false;
+        return true;
+    }
+
+    /* No valid image selected: close the tray with no disc (DummyCD). */
+    full_path[0] = '\0';
+    if (renderer_running && Cs2Area != NULL && Cs2Area->cdi != NULL) {
+        Cs2ChangeCDCore(CDCORE_DUMMY, "");
+        if (Cs2Area->cdi != NULL) {
+            Cs2Area->cdi->SetStatus(CDCORE_NODISC);
+            Cs2Reset();
+        }
+    }
+    disk_ejected = false;
+    return true;
+}
+
+static bool dc_get_eject_state(void) {
+    return disk_ejected;
+}
+
+static unsigned dc_get_image_index(void) {
+    return disk_current;
+}
+
+static bool dc_set_image_index(unsigned index) {
+    /* Spec: only valid while ejected.  Allow index >= count ("no disc"). */
+    if (!disk_ejected) return false;
+    disk_current = index;
+    return true;
+}
+
+static unsigned dc_get_num_images(void) {
+    return disk_count;
+}
+
+static bool dc_replace_image_index(unsigned index, const struct retro_game_info *info) {
+    unsigned i;
+    char resolved[DISK_PATH_MAX];
+
+    if (index >= disk_count) return false;
+
+    if (info == NULL) {
+        /* Remove entry `index`, shifting the rest down */
+        for (i = index; i + 1 < disk_count; ++i) {
+            memcpy(disk_images[i], disk_images[i + 1], sizeof(disk_images[0]));
+            memcpy(disk_labels[i], disk_labels[i + 1], sizeof(disk_labels[0]));
+        }
+        disk_count--;
+        if (disk_current >= disk_count && disk_count > 0)
+            disk_current = disk_count - 1;
+        return true;
+    }
+    if (!info->path || !info->path[0]) return false;
+
+    /* An .m3u is a playlist, not a disc image: it must be launched as the
+       game content, not inserted through replace_image_index(). */
+    if (disk_path_ends_with(info->path, ".m3u")) {
+        if (log_cb)
+            log_cb(RETRO_LOG_ERROR,
+                   "Disk control: .m3u cannot be inserted as a disc: %s\n", info->path);
+        return false;
+    }
+
+    strncpy(resolved, info->path, sizeof(resolved) - 1);
+    resolved[sizeof(resolved) - 1] = '\0';
+    disk_resolve_bin_to_cue(resolved, sizeof(resolved));
+
+    strncpy(disk_images[index], resolved, DISK_PATH_MAX - 1);
+    disk_images[index][DISK_PATH_MAX - 1] = '\0';
+    disk_derive_label(disk_labels[index], resolved, DISK_LABEL_MAX);
+    return true;
+}
+
+static bool dc_add_image_index(void) {
+    if (disk_count >= DISK_MAX_IMAGES) return false;
+    disk_images[disk_count][0] = '\0';
+    disk_labels[disk_count][0] = '\0';
+    disk_count++;
+    return true;
+}
+
+static bool dc_set_initial_image(unsigned index, const char *path) {
+    if (!path) return false;
+    disk_initial_idx = index;
+    strncpy(disk_initial_path, path, sizeof(disk_initial_path) - 1);
+    disk_initial_path[sizeof(disk_initial_path) - 1] = '\0';
+    return true;
+}
+
+static bool dc_get_image_path(unsigned index, char *path, size_t len) {
+    if (!path || len == 0 || index >= disk_count) return false;
+    strncpy(path, disk_images[index], len - 1);
+    path[len - 1] = '\0';
+    return true;
+}
+
+static bool dc_get_image_label(unsigned index, char *label, size_t len) {
+    if (!label || len == 0 || index >= disk_count) return false;
+    strncpy(label, disk_labels[index], len - 1);
+    label[len - 1] = '\0';
+    return true;
+}
+
+static void disk_register_interface(void) {
+    static const struct retro_disk_control_ext_callback dc_ext = {
+        dc_set_eject_state,
+        dc_get_eject_state,
+        dc_get_image_index,
+        dc_set_image_index,
+        dc_get_num_images,
+        dc_replace_image_index,
+        dc_add_image_index,
+        dc_set_initial_image,
+        dc_get_image_path,
+        dc_get_image_label
+    };
+    static const struct retro_disk_control_callback dc_basic = {
+        dc_set_eject_state,
+        dc_get_eject_state,
+        dc_get_image_index,
+        dc_set_image_index,
+        dc_get_num_images,
+        dc_replace_image_index,
+        dc_add_image_index
+    };
+
+    if (!environ_cb) return;
+
+    if (!environ_cb(RETRO_ENVIRONMENT_SET_DISK_CONTROL_EXT_INTERFACE, (void*)&dc_ext))
+        environ_cb(RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE, (void*)&dc_basic);
+}
+
+void notify_user(const char *msg, unsigned frames) {
+    struct retro_message rmsg;
+	if (!environ_cb || !msg) return;
+    rmsg.msg    = msg;
+    rmsg.frames = frames ? frames : 600; /* ~10 s @ 60 fps */
+    environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &rmsg);
+}
+
 bool retro_load_game(const struct retro_game_info *info)
 {
-   if (!info)
-      return false;
+   const bool bios_only = (info == NULL || info->path == NULL || info->path[0] == '\0');
 
    check_variables();
 
-   snprintf(full_path, sizeof(full_path), "%s", info->path);
-   /* [yabause] A .bin given directly (the frontend lists it next to its .cue) was opened as a single data
-      track, so the CD audio tracks were missing: no music in Darius Gaiden. Use the .cue of the same name
-      when there is one. */
-   {
-      const size_t len = strlen(full_path);
-      if (len > 4 && full_path[len - 4] == '.' &&
-          (full_path[len - 3] | 0x20) == 'b' && (full_path[len - 2] | 0x20) == 'i' && (full_path[len - 1] | 0x20) == 'n')
-      {
-         char cue[PATH_MAX];
-         snprintf(cue, sizeof(cue), "%s", full_path);
-         memcpy(cue + len - 3, "cue", 3);
-         if (does_file_exist(cue) != 1)
-            memcpy(cue + len - 3, "CUE", 3);
-         if (does_file_exist(cue) == 1)
-         {
-            log_cb(RETRO_LOG_INFO, "using %s instead of the .bin\n", cue);
-            snprintf(full_path, sizeof(full_path), "%s", cue);
+   /* Reset the disc list for every load. */
+   disk_count = 0;
+   disk_current = 0;
+   disk_ejected = bios_only;
+   full_path[0] = '\0';
+
+   if (bios_only) {
+      /* No disc: empty cdpath makes ISOCDInit() fail and CS2 fall back to
+         DummyCD (CDB_STAT_NODISC), which boots the real BIOS menu. */
+      log_cb(RETRO_LOG_INFO, "retro_load_game: BIOS-only mode (no disc)\n");
+   } else {
+      snprintf(full_path, sizeof(full_path), "%s", info->path);
+      full_path[sizeof(full_path) - 1] = '\0';
+      disk_resolve_bin_to_cue(full_path, sizeof(full_path));
+
+      if (disk_path_ends_with(full_path, ".m3u")) {
+         if (disk_parse_m3u(full_path) == 0) {
+            log_cb(RETRO_LOG_ERROR, "M3U parse failed or empty: %s\n", full_path);
+            return false;
          }
+         /* Honor set_initial_image() only if its cached path matches the
+            game we are actually loading (the M3U may have been edited). */
+         if (disk_initial_idx < disk_count && disk_initial_path[0] &&
+             strcmp(disk_initial_path, info->path) == 0) {
+            disk_current = disk_initial_idx;
+         }
+         snprintf(full_path, sizeof(full_path), "%s", disk_images[disk_current]);
+         full_path[sizeof(full_path) - 1] = '\0';
+         log_cb(RETRO_LOG_INFO, "M3U %s: %u discs, booting disc %u (%s)\n",
+                info->path, disk_count, disk_current, full_path);
+      } else {
+         /* Single disc image: build a one-entry list. */
+         snprintf(disk_images[0], DISK_PATH_MAX, "%s", full_path);
+         disk_images[0][DISK_PATH_MAX - 1] = '\0';
+         disk_derive_label(disk_labels[0], full_path, DISK_LABEL_MAX);
+         disk_count = 1;
+         disk_current = 0;
       }
    }
-   snprintf(bios_path, sizeof(bios_path), "%s%csaturn_bios.bin", g_system_dir, slash);
-   if (does_file_exist(bios_path) != 1)
-   {
-      log_cb(RETRO_LOG_WARN, "%s NOT FOUND\n", bios_path);
-      snprintf(bios_path, sizeof(bios_path), "%s%csega_101.bin", g_system_dir, slash);
-      if (does_file_exist(bios_path) != 1)
-      {
-         log_cb(RETRO_LOG_WARN, "%s NOT FOUND\n", bios_path);
-         snprintf(bios_path, sizeof(bios_path), "%s%cmpr-17933.bin", g_system_dir, slash);
-         if (does_file_exist(bios_path) != 1)
-         {
-            log_cb(RETRO_LOG_WARN, "%s NOT FOUND\n", bios_path);
-         }
-      }
-   }
+
+   snprintf(bios_path, sizeof(bios_path), "%s%c%s", g_system_dir, slash, bios_files[bios_type]);
 
    // Real bios is REQUIRED, even if we support HLE bios
    // HLE bios is deprecated and causing more issues than it solves
@@ -1857,6 +2266,7 @@ bool retro_load_game(const struct retro_game_info *info)
    if (does_file_exist(bios_path) != 1)
    {
       log_cb(RETRO_LOG_ERROR, "We are missing the bios, ABORTING\n");
+	  notify_user("Bios not found", 300);
       return false;
    }
    if (hle_bios_force)
@@ -1865,7 +2275,6 @@ bool retro_load_game(const struct retro_game_info *info)
    }
 
    snprintf(bup_path, sizeof(bup_path), "%s%cyabasanshiro%cbackup.bin", g_save_dir, slash, slash);
-
 
    environ_cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, input_desc);
 

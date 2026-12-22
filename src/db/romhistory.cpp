@@ -41,11 +41,11 @@ bool RomHistory::open(const std::string& dbPath) {
     const char* createTablesSQL = 
         "CREATE TABLE IF NOT EXISTS history ("
         "    id INTEGER PRIMARY KEY AUTOINCREMENT,"
-        "    system TEXT NOT NULL,"
+        "    console_name TEXT NOT NULL,"
         "    long_file_name TEXT NOT NULL UNIQUE,"
         "    game_title TEXT NOT NULL"
         ");"
-        "CREATE INDEX IF NOT EXISTS idx_games_title ON games(system, game_title COLLATE NOCASE);";
+        "CREATE INDEX IF NOT EXISTS idx_games_title ON games(console_name, game_title COLLATE NOCASE);";
 
     if (!executeSQL(createTablesSQL)) {
         return false;
@@ -75,7 +75,7 @@ bool RomHistory::rollbackTransaction() {
 
 bool RomHistory::insertGame(const GameHistory& game) {
     const char* sqlGame = 
-        "INSERT INTO history (system, long_file_name, game_title) "
+        "INSERT INTO history (console_name, long_file_name, game_title) "
         "VALUES (?, ?, ?);";
 
     sqlite3_stmt* stmtGame = NULL;
@@ -83,7 +83,7 @@ bool RomHistory::insertGame(const GameHistory& game) {
         return false;
     }
 
-    sqlite3_bind_text(stmtGame, 1, game.system.c_str(), -1, SQLITE_STATIC);
+    sqlite3_bind_text(stmtGame, 1, game.consoleName.c_str(), -1, SQLITE_STATIC);
     sqlite3_bind_text(stmtGame, 2, game.longFileName.c_str(), -1, SQLITE_STATIC);
     sqlite3_bind_text(stmtGame, 3, game.gameTitle.c_str(), -1, SQLITE_STATIC);
 
@@ -93,16 +93,16 @@ bool RomHistory::insertGame(const GameHistory& game) {
     return success;
 }
 
-bool RomHistory::deleteSystem(const GameHistory& game) {
+bool RomHistory::deleteByName(const string& consoleName) {
     const char* sql = 
-        "DELETE FROM history WHERE system = ?;";
+        "DELETE FROM history WHERE console_name = ?;";
 
     sqlite3_stmt* stmt = NULL;
     if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, NULL) != SQLITE_OK) {
         return false;
     }
 
-	sqlite3_bind_text(stmt, 1, game.system.c_str(), -1, SQLITE_STATIC);
+	sqlite3_bind_text(stmt, 1, consoleName.c_str(), -1, SQLITE_STATIC);
 
     bool success = (sqlite3_step(stmt) == SQLITE_DONE);
     sqlite3_finalize(stmt);
@@ -115,15 +115,10 @@ bool RomHistory::loadHistory(std::vector<std::unique_ptr<GameHistory>>& outHisto
     if (!m_db) return false;
 
     std::string sql = 
-		"SELECT "
-		"CASE "
-		"  WHEN IFNULL(INSTR(h.system, '_'), 0) > 0 THEN substr(h.system, INSTR(h.system, '_') + 1) "
-		"  ELSE h.system "
-		"END system, "
-		"h.long_file_name, h.game_title "
+		"SELECT h.console_name, h.long_file_name, h.game_title "
 		"FROM history h ";
 
-    sql += "ORDER BY 1 COLLATE NOCASE ASC, h.game_title COLLATE NOCASE ASC;";
+    sql += "ORDER BY h.console_name COLLATE NOCASE ASC, h.game_title COLLATE NOCASE ASC;";
 
     sqlite3_stmt* stmt = NULL;
     if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, NULL) != SQLITE_OK) {
@@ -141,8 +136,8 @@ bool RomHistory::loadHistory(std::vector<std::unique_ptr<GameHistory>>& outHisto
 std::unique_ptr<GameHistory> RomHistory::readHistoryRow(sqlite3_stmt* stmt) {
     std::unique_ptr<GameHistory> gf(new GameHistory());
 
-	const unsigned char* system = sqlite3_column_text(stmt, 0);
-	if (system) gf->system = reinterpret_cast<const char*>(system);
+	const unsigned char* consoleName = sqlite3_column_text(stmt, 0);
+	if (consoleName) gf->consoleName = reinterpret_cast<const char*>(consoleName);
 
     const unsigned char* path = sqlite3_column_text(stmt, 1);
     if (path) gf->longFileName = reinterpret_cast<const char*>(path);

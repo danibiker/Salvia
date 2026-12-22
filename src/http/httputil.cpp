@@ -2,7 +2,7 @@
 #include <stdarg.h>
 #include <io/dirutil.h>
 
-static const char* USERAGENT = "Mozilla/5.0 (Windows NT 6.1; WOW64; rv:45.0) Gecko/20100101 Firefox/45.0";
+static const char* USERAGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
 volatile long CurlClient::g_abortScrapping;
 
 CurlClient::CurlClient(){

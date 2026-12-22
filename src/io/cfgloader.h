@@ -53,6 +53,7 @@ public:
 	std::string cm32lRomDir;
 
 	std::string saveCoreParams();
+	void loadSavedMenuPos();
 	void loadCoreParams();
 	// Sincronizacion efectiva: el override del core (ConfigEmu::syncMode, 0 =
 	// Auto) o, si esta en Auto, la general (configMain[cfg::syncMode]).
@@ -87,7 +88,7 @@ public:
     ConfigEmu *getPrevCfgEmu();
 	ConfigEmu *getCfgEmu();
 	ConfigEmu *findCfgEmu(std::string execName);
-	ConfigEmu* setCfgEmuForSystem(std::string system);
+	ConfigEmu* setCfgEmuForConsoleName(const std::string&);
 	std::string getCoreCfgPath(bool save=false);
 	//system_opt del core en marcha (ver ConfigEmu::system_opt), o vacio
 	std::string coreSystemOpt();

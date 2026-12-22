@@ -1,5 +1,8 @@
 ﻿#include "listmenu.h"
 
+#include <ostream>
+#include <cctype>
+
 #include <io/dirutil.h>
 #include <beans/structures.h>
 #include <font/fonts.h>
@@ -7,7 +10,6 @@
 #include <gfx/gfx_utils.h>
 #include <io/cfgloader.h>
 #include <uiobjects/image.h>
-#include <ostream>
 
 #ifdef _XBOX
 	#include <xtl.h> // Cabecera obligatoria del XDK de Xbox
@@ -1079,14 +1081,19 @@ void ListMenu::navigateLetter(int direction) {
         return;
     }
 
-    const char actualLetter = filteredGames[this->curPos]->gameTitle.empty() ? 0 : filteredGames[this->curPos]->gameTitle[0];
+    // Función auxiliar (lambda) para obtener el primer carácter en mayúscula de forma segura
+    auto getFirstUpperChar = [](const std::string& title) -> char {
+        return title.empty() ? 0 : static_cast<char>(std::toupper(static_cast<unsigned char>(title[0])));
+    };
+
+    const char actualLetter = getFirstUpperChar(filteredGames[this->curPos]->gameTitle);
     const int startPos = this->curPos;
     
     // Avanzamos o retrocedemos una posición de forma circular
     int nextLetterPos = (this->curPos + direction + this->listSize) % this->listSize;
 
-    // Buscamos la siguiente letra diferente
-    while (nextLetterPos != startPos && actualLetter == (filteredGames[nextLetterPos]->gameTitle.empty() ? 0 : filteredGames[nextLetterPos]->gameTitle[0])) {
+    // Buscamos la siguiente letra diferente (comparando ambas en mayúsculas)
+    while (nextLetterPos != startPos && actualLetter == getFirstUpperChar(filteredGames[nextLetterPos]->gameTitle)) {
         nextLetterPos = (nextLetterPos + direction + this->listSize) % this->listSize;
     }
 

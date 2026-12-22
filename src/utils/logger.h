@@ -8,7 +8,7 @@
 #include <vector>
 
 #define NUM_LOGS_TO_FLUSH 20
-#define MAX_MSG_BUFFER_LEN 512
+#define MAX_MSG_BUFFER_LEN 2048
 
 typedef enum {
     L_DEBUG = 0,
@@ -27,7 +27,6 @@ private:
 	char* logFilepath;
 public:
     Logger(const char* filename);
-	static void vwrite(Level level, const char* fmt, va_list args);
     ~Logger() {
 		delete [] logFilepath;
     }

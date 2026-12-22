@@ -1,4 +1,7 @@
 #pragma once
+
+const std::size_t MAX_MEM_SIZE = 64 * 1024 * 1024; // 64 MB
+
 // Estructura de salida
 struct unzippedFileInfo {
     int errorCode;

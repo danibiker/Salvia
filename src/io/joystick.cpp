@@ -1449,6 +1449,12 @@ void Joystick::setInfoButtons(){
 		else
 			btn.shape = BS_CIRCLE;
 
+		if (buttonsToShowInfo[i].front_btn > 0 && buttonsToShowInfo[i].front_btn < num_port_buttons){
+			btn.joyBtn = FRONTEND_BTN_VAL[buttonsToShowInfo[i].front_btn];
+		} else {
+			btn.joyBtn = -1;
+		}
+
 		infoButtons.push_back(btn);
 		LOG_DEBUG("Added  key info: %s -> %s", btn.description.c_str(), btn.text.c_str());
 	}

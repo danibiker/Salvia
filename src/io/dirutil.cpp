@@ -114,17 +114,22 @@ bool dirutil::isChild(const std::string& parent, const std::string& child){
 /**
 * Obtiene la extension del fichero (incluyendo el punto)
 */
-string dirutil::getExtension(string file) {
+string dirutil::getExtension(string file, bool includeDot) {
     if (file.empty()) return "";
 
-    // 1. Buscamos el ultimo separador de carpeta para aislar el nombre
+    // Buscamos el ultimo separador de carpeta para aislar el nombre
     size_t lastSep = file.find_last_of("/\\");
     size_t startSearch = (lastSep == string::npos) ? 0 : lastSep + 1;
 
-    // 2. Buscamos el punto solo a partir del nombre del archivo
+    // Buscamos el punto solo a partir del nombre del archivo
     size_t lastDot = file.find_last_of(".");
 
-    // 3. Verificamos que el punto este despues del separador y no sea el primer caracter del nombre
+	// Devolvemos solo la extension sin el punto
+	if (!includeDot && lastDot < file.length() - 1){
+		lastDot++;
+	}
+
+    // Verificamos que el punto este despues del separador y no sea el primer caracter del nombre
     // (Esto evita archivos ocultos sin extension como ".bashrc")
     if (lastDot != string::npos && lastDot >= startSearch && lastDot > 0) {
         string ext = file.substr(lastDot);
@@ -134,7 +139,6 @@ string dirutil::getExtension(string file) {
 
     return "";
 }
-
 
 /**
  *

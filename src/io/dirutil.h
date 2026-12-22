@@ -49,7 +49,7 @@ class dirutil{
         char * getDir(char *buffer);
         char * getDirActual();
 		bool isChild(const std::string& parent, const std::string& child);
-        string getExtension(string file);
+        
         bool setFileProperties(FileProps *propFile, string ruta);
         unsigned int listFiles(const char *strdir, vector<unique_ptr<FileProps>> &filelist, string filtro, bool order, bool properties);
 		unsigned int listFiles(const char *strdir, vector<unique_ptr<FileProps>> &filelist, string filtroExt, string filtroName, bool order, bool properties);
@@ -72,6 +72,7 @@ class dirutil{
 		static bool isDir(const char* ruta);
 		static std::string getRelativeDir(std::string filepath, std::string basePath);
 		static string dirutil::getFileNameNoExt(const string& file);
+		static string getExtension(string file, bool includeDot = true);
 		static string getFileName(string file);
 		static uint32_t computeRomCrcFromFile(const std::string& path);
 		static uint32_t computeRomCrc(const uint8_t* data, std::size_t size);
@@ -79,11 +80,11 @@ class dirutil{
 		 * si se pudo leer entero: un CRC de 0 tambien es valido. */
 		static uint32_t computeCrcFromFile(const std::string& path, bool* ok = NULL);
 		static bool isDirectChildOf(const std::string& filePath, const std::string& dirPath);
+		static bool foundFilter(std::string filtroExt, std::string filtroName, std::string extension, std::string name);
     private:
         char rutaActual[PATH_MAX]; //Ruta actual que se esta navegando
         char* formatdate(char* str, time_t val);
         int findIcon(const char *filename);
-		bool foundFilter(std::string filtroExt, std::string filtroName, std::string extension, std::string name);
 		static void checkXboxDrive(std::string &path);
 };
 

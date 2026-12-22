@@ -7,13 +7,15 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <cstddef>
+
+#include "sevenzip.h"
 #include <minizip/unzip.h>
 #include <zlib/zlib.h>
-#include "unziptool_common.h"
 #include <io/dirutil.h>
+#include "unziptool_common.h"
 
 const int WRITE_BUFFER_SIZE = 65536;
-const std::size_t MAX_MEM_SIZE = 64 * 1024 * 1024; // 64 MB
 
 #if defined(_XBOX) || defined(_XBOX360)
     #include <xtl.h>
@@ -143,85 +145,28 @@ inline int getZipFileCountFiltered(const std::string& rompath) {
     return realCount;
 }
 
-inline unzippedFileInfo unzipOrLoad(const std::string& rompath, const std::string& extensions, bool toMemory, const std::string& tempDir) {
-    unzippedFileInfo ret;
-    ret.originalPath = rompath;
-    ret.errorCode = -1; // Por defecto error
-    ret.memoryBuffer = NULL;
-    ret.romsize = 0;
+inline bool unzip7z(const std::string& rompath,const std::string& extensions, bool toMemory, const std::string& tempDir, unzippedFileInfo &ret){
+	float prog;
+	std::string err;
+	bool extracted = SevenZip::extractOneFileByExt(rompath, tempDir, extensions, &prog, &err, toMemory, ret);
+	return extracted;
+}
 
-    std::vector<std::string> allowedExts = splitExtensions(extensions);
-
-    // 1. Detección de ZIP por Magic Number (Endian-Safe)
-    FILE* fTest = fopen(rompath.c_str(), "rb");
-    if (!fTest) {
-        LOG_DEBUG("Unable to open file: %s\n", rompath.c_str());
-        return ret;
-    }
-    uint32_t magic = 0;
-    fread(&magic, 4, 1, fTest);
-    fclose(fTest);
-
-    // En Xbox (Big Endian), el magic de PKZip (0x50 0x4B 0x03 0x04) 
-    // se lee de forma distinta. Normalizamos para la comparación.
-    #ifdef _XBOX
-        magic = _byteswap_ulong(magic); 
-    #endif
-
-    // --- CASO 1: NO ES UN ZIP (Carga directa) ---
-    if (magic != 0x04034b50) {
-        FILE* f = fopen(rompath.c_str(), "rb");
-        if (f) {
-            fseek(f, 0, SEEK_END);
-            ret.romsize = ftell(f);
-            fseek(f, 0, SEEK_SET);
-
-            if (toMemory) {
-                if (ret.romsize > MAX_MEM_SIZE) {
-                    fclose(f);
-                    ret.errorCode = -2; 
-                    LOG_DEBUG("File too big for RAM: %Iu\n", ret.romsize);
-                    return ret;
-                }
-                ret.memoryBuffer = malloc(ret.romsize);
-                if (ret.memoryBuffer) fread(ret.memoryBuffer, 1, ret.romsize, f);
-            }
-            ret.extractedPath = rompath;
-            ret.errorCode = 0;
-            fclose(f);
-            LOG_DEBUG("Normal file loaded. Size: %Iu\n", ret.romsize);
-        }
-        return ret;
-    }
-
-    // --- CASO 2: ES UN ZIP (Extracción con Minizip) ---
-    LOG_DEBUG("Zip detected. Searching for compatible extension...\n");
+inline bool unzip(const std::string& rompath,const std::string& extensions, bool toMemory, const std::string& tempDir, unzippedFileInfo &ret){
+	bool found = false;
+	LOG_DEBUG("Zip detected. Searching for compatible extension...\n");
     unzFile uf = unzOpen(rompath.c_str());
-    if (!uf) return ret;
-
-    bool found = false;
+    if (!uf) return found;
+	    
     int res = unzGoToFirstFile(uf);
     while (res == UNZ_OK) {
         char filenameInZip[256];
         unz_file_info fileInfo;
         unzGetCurrentFileInfo(uf, &fileInfo, filenameInZip, sizeof(filenameInZip), NULL, 0, NULL, 0);
 
-        std::string currentFile = filenameInZip;
-        std::string currentExt = "";
-        std::size_t dotPos = currentFile.find_last_of(".");
-        if (dotPos != std::string::npos) {
-            currentExt = currentFile.substr(dotPos);
-            std::transform(currentExt.begin(), currentExt.end(), currentExt.begin(), ::tolower);
-        }
-
-        // Comprobación de extensión
-        bool match = false;
-        for (std::size_t i = 0; i < allowedExts.size(); ++i) {
-            if (currentExt == allowedExts[i]) {
-                match = true;
-                break;
-            }
-        }
+        const std::string currentFile = filenameInZip;
+		const std::string currentExt = dirutil::getExtension(currentFile, false);
+        const bool match = dirutil::foundFilter(extensions, "", currentExt, "");
 
         if (match) {
             if (unzOpenCurrentFile(uf) == UNZ_OK) {
@@ -239,14 +184,14 @@ inline unzippedFileInfo unzipOrLoad(const std::string& rompath, const std::strin
                     }
                 } else {
                     // Extracción a disco (Temp)
-                    ret.extractedPath = tempDir + Constant::getFileSep() + "extractedRom" + currentExt;
+                    ret.extractedPath = tempDir + Constant::getFileSep() + "extractedRom." + currentExt;
                     FILE* fout = fopen(ret.extractedPath.c_str(), "wb");
                     if (fout) {
-                        // Buffer de 64KB: Óptimo para el DMA del HDD de Xbox 360
+                        // Buffer de 64KB: Optimo para el DMA del HDD de Xbox 360
                         char writeBuf[WRITE_BUFFER_SIZE]; 
                         int bytesRead;
                         while ((bytesRead = unzReadCurrentFile(uf, writeBuf, WRITE_BUFFER_SIZE)) > 0) {
-							if (fwrite(writeBuf, 1, bytesRead, fout) != (size_t)bytesRead) {
+							if (fwrite(writeBuf, 1, bytesRead, fout) != (std::size_t)bytesRead) {
 								LOG_DEBUG("Error de escritura en disco (disco lleno?)\n");
 								break;
 							}
@@ -273,14 +218,75 @@ inline unzippedFileInfo unzipOrLoad(const std::string& rompath, const std::strin
         }
         res = unzGoToNextFile(uf);
     }
-
     unzClose(uf);
+	return found;
+}
+
+inline unzippedFileInfo unzipOrLoad(const std::string& rompath, const std::string& extensions, bool toMemory, const std::string& tempDir) {
+    unzippedFileInfo ret;
+	bool found;
+
+    ret.originalPath = rompath;
+    ret.errorCode = -1; // Por defecto error
+    ret.memoryBuffer = NULL;
+    ret.romsize = 0;
+
+    // Deteccion de ZIP por Magic Number (Endian-Safe)
+    FILE* fTest = fopen(rompath.c_str(), "rb");
+    if (!fTest) {
+        LOG_DEBUG("Unable to open file: %s\n", rompath.c_str());
+        return ret;
+    }
+    uint32_t magic = 0;
+    fread(&magic, 4, 1, fTest);
+    fclose(fTest);
+
+    // En Xbox (Big Endian), el magic de PKZip (0x50 0x4B 0x03 0x04) 
+    // se lee de forma distinta. Normalizamos para la comparación.
+    #ifdef _XBOX
+        magic = _byteswap_ulong(magic); 
+    #endif
+
+    // Si no es un zip, lo cargamos directamente
+    if (magic != 0x04034B50 && magic != 0xAFBC7A37) {
+        FILE* f = fopen(rompath.c_str(), "rb");
+        if (f) {
+            fseek(f, 0, SEEK_END);
+            ret.romsize = ftell(f);
+            fseek(f, 0, SEEK_SET);
+
+            if (toMemory) {
+                if (ret.romsize > MAX_MEM_SIZE) {
+                    fclose(f);
+                    ret.errorCode = -2; 
+                    LOG_DEBUG("File too big for RAM: %Iu\n", ret.romsize);
+                    return ret;
+                }
+                ret.memoryBuffer = malloc(ret.romsize);
+                if (ret.memoryBuffer) fread(ret.memoryBuffer, 1, ret.romsize, f);
+            }
+            ret.extractedPath = rompath;
+            ret.errorCode = 0;
+            fclose(f);
+            LOG_DEBUG("Normal file loaded. Size: %Iu\n", ret.romsize);
+        }
+        return ret;
+    } else if (magic == 0x04034B50) {
+		// Es un ZIP (PK\x03\x04)
+		found = unzip(rompath, extensions, toMemory, tempDir, ret);
+	} else if (magic == 0xAFBC7A37){
+		// Es un 7Z (7z\xBC\xAF)
+		found = unzip7z(rompath, extensions, toMemory, tempDir, ret);
+	}
+
     if (found) {
         ret.errorCode = 0;
         LOG_DEBUG("Extraction successful: %s\n", toMemory ? "RAM" : "DISK");
     }
     return ret;
 }
+
+
 
 /* Ruta en minusculas y con '\' como separador.  En el zip las rutas van con
  * '/' ("Databases/colecodb.xml") y las de destino con '\', y asi se comparan. */

@@ -9,10 +9,7 @@
 
 class AudioRateControl;
 
-//Only to set the number of frames to count on a buffer
-#define FPS_AVG_COUNT 20
 #define FPS_DESIRED 60
-const uint32_t TIME_AVG_COUNT = FPS_AVG_COUNT * 1000;
 
 static const char *FPS_FORMAT = "FPS: %.1f";
 static const char *CPU_FORMAT = "CPU: %.0f%%";
@@ -128,17 +125,17 @@ private:
     unsigned int      vblAncla;
     double            cpuAncla;
     bool              finDeGrupo;   // este frame es el ultimo de su vblank
+    unsigned int      sinEsperaVbl; // frames seguidos con objetivo == ahora
+    unsigned int      esperaExtraCooldown;
 
     /* Contadores de FPS / CPU */
-    uint32_t g_lastFrameTick;
-    int      g_frameTimeIndex;
-    uint32_t g_frameTimes[FPS_AVG_COUNT];
-    uint64_t cpu_prev_us;
-    double   wall_prev_ms;
-    bool     cpu_prev_valid;
-    float    cpu_util_buffer[FPS_AVG_COUNT];
-    int      cpu_util_index;
-    int      cpu_util_filled;
+    uint32_t  fpsFrames;
+    uint32_t  fpsWindowStartTick;
+#if defined(_XBOX) || defined(WIN)
+    uint64_t  cpuPrev100ns;
+    long long wallPrevRaw;
+    bool      cpuPrevValid;
+#endif
 
 #ifdef SYNC_STATS
     double   statIni;
