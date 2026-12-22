@@ -92,6 +92,12 @@ static int v2snap_all = 1;
 static u8 v2disp_dirty[V2SNAP_PAGES];   /* [yabause] pages written since the start of the display of this field (Vdp2RasterFieldEnd) */
 /* Set by the VDP1 PTMR=1 write (vdp1.cpp); see the VOUT dispatch in Vdp2HBlankOUT. */
 extern "C" { volatile int g_ptmr_this_frame = 0; }
+/* [yabause] Manual frame change requested in lines 1 to 4. The hardware changes the frame buffers at the end of line 0, so
+   such a request waits for the next field; here the decision is taken at line 5 and it went into this one. The Need for
+   Speed ends up there at every cut of its videos: the picture was shown a field before its palette. Only with drawing at
+   the frame change (PTMR 2), where change and drawing move together; the other games keep the decision at line 5. */
+extern "C" { int g_v1change_late = 0; }   /* the request of this field came late (vdp1.cpp) */
+static int v1change_wait = 0;             /* a late request of the previous field */
 
 struct CellScrollData cell_scroll_data[270];
 Vdp2 Vdp2Lines[270];
@@ -232,6 +238,7 @@ extern "C" void Vdp2AfterLoadState(void)
    Vdp1External.frame_change_plot = (Vdp1Regs->PTMR == 2);
    Vdp1External.manualchange = ((Vdp1Regs->FBCR & 3) == 3);
    Vdp1External.manualerase = 0;
+   g_v1change_late = 0; v1change_wait = 0;   /* [yabause] */
    vdp1_manualerase_armed = 0; g_vbe_armed = 0;
    vdp1_evt_ridx = vdp1_evt_widx; pre_swap_frame_buffer = 0; vdp1_erase_latched = 0;
    /* current_frame is kept: it is tied to the renderer GL buffer index */
@@ -1733,9 +1740,18 @@ void Vdp2HBlankOUT(void) {
     Vdp1JoinPendingRenders();
 #endif
     // Manual Change
-    if (Vdp1External.manualchange == 1) {
-      Vdp1External.swap_frame_buffer = 1;
-      Vdp1External.manualchange = 0;
+    {
+      const int waited = v1change_wait;
+      v1change_wait = 0;
+      if (Vdp1External.manualchange == 1) {
+        if (g_v1change_late && Vdp1Regs->PTMR == 2 && (Vdp1Regs->FBCR & 3) == 3)
+          v1change_wait = 1;                       /* [yabause] for the next field */
+        else
+          Vdp1External.swap_frame_buffer = 1;
+        Vdp1External.manualchange = 0;
+      }
+      if (waited) Vdp1External.swap_frame_buffer = 1;
+      g_v1change_late = 0;
     }
 
     // One Cyclemode

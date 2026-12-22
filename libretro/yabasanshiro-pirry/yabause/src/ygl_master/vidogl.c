@@ -128,8 +128,11 @@ static void VIDYglVdp1EraseWrite(void)
 
 static void VIDYglVdp1WriteFrameBuffer(u32 type, u32 addr, u32 val);   /* [yabause] below */
 void YglV1CpuWriteFlush(void);
+void YglV1Recolor(int change);   /* [yabause] ygles.c */
+void YglV1RecolorForget(void);
 static void VIDYglVdp1FrameChange(void)
 {
+   YglV1Recolor(1);   /* [yabause] with the colour RAM of now */
    YglV1CpuWriteFlush();   /* [yabause] dots the CPU wrote, onto the buffer being changed */
    YglFrameChangeVDP1();
 }
@@ -3727,7 +3730,7 @@ static int Vdp1GpuTex(vdp1cmd_struct *cmd, YglSprite *sprite, float *col)
 }
 
 /* colour RAM as R G B A for the GPU, alpha = MSB of the CRAM entry (special colour calculation) */
-static void YglmBuildPal(u32 *pal)
+void YglmBuildPal(u32 *pal)
 {
    int i;
    for (i = 0; i < 2048; i++)
@@ -5131,6 +5134,7 @@ void VIDOGLVdp2DrawStart(void)
 static void YglDrawBackLines(void);   /* [yabause] below */
 void VIDOGLVdp2DrawEnd(void)
 {
+   YglV1Recolor(0);   /* [yabause] the VDP1 picture on screen, if its colours changed */
    YglDrawBackLines();   /* [yabause] per-line back screen */
    Vdp1SpriteColorOffset();   /* [yabause] the sprite colour offset of this frame, also without VDP1 drawing */
    YPERF_PUSH(YPERF_YR2);
@@ -7326,6 +7330,7 @@ static void VIDYglVdp1WriteFrameBuffer(u32 type, u32 addr, u32 val)
       if (y > v1cw_y1) v1cw_y1 = y;
    }
    v1cw_target = _Ygl->drawframe;
+   YglV1RecolorForget();
 }
 
 /* render thread: the dots written since the last copy onto their GPU frame buffer */

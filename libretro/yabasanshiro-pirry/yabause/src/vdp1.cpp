@@ -57,6 +57,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301  USA
 #include "yab_pthread.h"  /* pthreads, or a small replacement on VS2010/XDK */
 #include "yab_perf.h"
 extern "C" { extern volatile int g_ptmr_this_frame; }   /* vdp2.cpp */
+extern "C" { extern int g_v1change_late; }   /* [yabause] vdp2.cpp */
 
 
 using std::atomic;
@@ -91,7 +92,7 @@ the snapshot copies only the marked ones. Deliberately not hooked into
 Vdp1MarkVramWrite(), whose bookkeeping depends on g_texcache_persist. */
 #define V1SNAP_PAGES 128            /* 0x80000 / 4096 */
 static u8  v1_snap_dirty[V1SNAP_PAGES];
-static int v1_snap_all = 1;        /* first snapshot: copy everything */
+static int v1_snap_all = 1;        /* first snapshot: copy everything */
 /* [yabause] pages written since the last upload of VDP1 RAM to the GPU (VDP1 textures decoded on the GPU,
    YglUploadVdp1Tables): same marking as the snapshot, cleared by the renderer */
 extern "C" { u8 g_v1gpu_dirty[V1SNAP_PAGES]; int g_v1gpu_all = 1; }
@@ -246,7 +247,7 @@ extern "C" void FASTCALL Vdp1RamWriteWord(u32 addr, u16 val) {
    addr &= 0x7FFFF;
    T1WriteWord(Vdp1Ram, addr, val);
    vdp1_clock = 0;
-   v1_snap_dirty[addr >> 12] = 1; v1_snap_dirty[((addr + 1) & 0x7FFFF) >> 12] = 1;
+   v1_snap_dirty[addr >> 12] = 1; v1_snap_dirty[((addr + 1) & 0x7FFFF) >> 12] = 1;
    g_v1gpu_dirty[addr >> 12] = 1; g_v1gpu_dirty[((addr + 1) & 0x7FFFF) >> 12] = 1;
    Vdp1MarkVramWrite(addr, 2);
 }
@@ -258,7 +259,7 @@ extern "C" void FASTCALL Vdp1RamWriteLong(u32 addr, u32 val) {
    //LOG("Vdp1RamWriteLong @ %08X", CurrentSH2->regs.PC);
    T1WriteLong(Vdp1Ram, addr, val);
    vdp1_clock = 0;
-   v1_snap_dirty[addr >> 12] = 1; v1_snap_dirty[((addr + 3) & 0x7FFFF) >> 12] = 1;
+   v1_snap_dirty[addr >> 12] = 1; v1_snap_dirty[((addr + 3) & 0x7FFFF) >> 12] = 1;
    g_v1gpu_dirty[addr >> 12] = 1; g_v1gpu_dirty[((addr + 3) & 0x7FFFF) >> 12] = 1;
    Vdp1MarkVramWrite(addr, 4);
 }
@@ -642,6 +643,8 @@ extern "C" void FASTCALL Vdp1WriteWord(u32 addr, u16 val) {
       Vdp1Regs->FBCR = val;
       if ((Vdp1Regs->FBCR & 3) == 3) {
         //FRAMELOG("[VDP1] FCBR swtich to manual change");
+        /* [yabause] requested after line 0: for the next frame change (vdp2.cpp) */
+        if (Vdp1External.manualchange == 0) g_v1change_late = (yabsys.LineCount >= 1 && yabsys.LineCount < 5);
         Vdp1External.manualchange = 1;
       }
       else if ((Vdp1Regs->FBCR & 3) == 2) {

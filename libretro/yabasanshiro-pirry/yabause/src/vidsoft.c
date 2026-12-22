@@ -3542,6 +3542,12 @@ void VIDSoftVdp1WriteFrameBuffer(u32 type, u32 addr, u32 val)
    switch (type)
    {
    case 0:
+#ifndef WORDS_BIGENDIAN
+      /* [yabause] 16 bits a dot: the buffer holds host-order words (cases 1 and 2), so on a little-endian host a byte
+         goes to the other half of its word. The Need for Speed writes its loading picture byte by byte and reads it back
+         as words: every pair of bytes came out swapped on Windows (the Xbox 360 was right) */
+      if (vdp1pixelsize == 2) addr ^= 1;
+#endif
       T1WriteByte(vdp1backframebuffer, addr, val);
       break;
    case 1:

@@ -272,6 +272,7 @@ extern int vdp1cog;
 extern int vdp1cob;
 extern int yglm_v1shadow_ok;   /* [yabause] yglshaderes.c: the VDP1 shadow program compiled */
 void YglV1CpuWriteFlush(void);   /* [yabause] vidogl.c */
+void YglV1RecolorForget(void);   /* [yabause] below */
 int YglV1EraseWindow(u16 color, u16 alpha);   /* [yabause] vidogl.c */
 void YglV1CpuWriteReset(void);   /* [yabause] vidogl.c */
 void YglBlitResetPrograms(void);   /* [yabause] yglshaderes.c */
@@ -752,6 +753,7 @@ int YglGLInit(int width, int height) {
    GLuint error;
    const char* extensions;
 
+   YglV1RecolorForget();   /* [yabause] the frame buffers are made again */
    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
 
    YglLoadIdentity(&_Ygl->mtxModelView);
@@ -2346,6 +2348,150 @@ void YglCacheQuadGrowShading(YglSprite * input, float * colors,YglCache * cache)
 
 //////////////////////////////////////////////////////////////////////////////
 int yglm_v1_selfclear = 0;   /* [yabause] set by YglmV1SelfClear (vidogl.c) */
+
+/* [yabause] Colour RAM at display time. The VDP1 frame buffer holds palette numbers and the VDP2 looks the colours up
+   while it shows them; this renderer stores colours, looked up when VDP1 draws. A video that sends the first pictures of a
+   scene before their palette was shown with the palette of the previous scene (The Need for Speed, at every cut). The
+   palette sprites of the last VDP1 list are kept, with their parameters for the GPU decode (the texture of VDP1 RAM keeps
+   what they were drawn from), and they are drawn again over their picture when a colour they use has changed, at the frame
+   change that shows it and while it is on screen. Only lists where that gives the exact picture, and short ones (full
+   screen pictures): no CPU decoded quad, blending or user clipping from the first palette sprite on, V1RC_MAX quads. */
+#define V1RC_MAX 64
+extern void YglmBuildPal(u32 *pal);   /* vidogl.c */
+static int v1rc_n = 0;                /* quads kept, 0: nothing to do */
+static int v1rc_target;               /* frame buffer they were drawn into */
+static int v1rc_mode;                 /* colour RAM mode, and colour RAM when they were drawn */
+static u8 v1rc_cram[0x1000];
+static YglProgram v1rc_prg;
+static float v1rc_pos[V1RC_MAX * 12];
+static float v1rc_tex[V1RC_MAX * 24];
+static float v1rc_va[V1RC_MAX * 24];
+static float v1rc_va2[V1RC_MAX * 24];
+
+void YglV1RecolorForget(void)
+{
+   v1rc_n = 0;
+}
+
+/* from YglRenderVDP1, before the quads of the list are drawn */
+static void YglV1RecolorKeep(const YglLevel * level)
+{
+   int j, q, total = 0, clip = 0, n = 0;
+
+   v1rc_n = 0;
+   for (j = 0; j <= level->prgcurrent; j++)
+      total += level->prg[j].currentQuad / 12;
+   if (total == 0 || total > V1RC_MAX)
+      return;
+   for (j = 0; j <= level->prgcurrent; j++)
+   {
+      const YglProgram * p = &level->prg[j];
+      const int nq = p->currentQuad / 12;
+      if (p->prgid == PG_VFP1_STARTUSERCLIP) clip = 1;
+      else if (p->prgid == PG_VFP1_ENDUSERCLIP) clip = 0;
+      if (p->prgid != PG_VFP1_GOURAUDSAHDING || p->vertexAttribute == NULL || p->vertexAttribute2 == NULL)
+      {
+         if (n > 0 && nq > 0) return;
+         continue;
+      }
+      for (q = 0; q < nq; q++)
+      {
+         const int par = (int)p->vertexAttribute2[q * 24 + 1];   /* width + 512 mode + flags, 0: not decoded on the GPU */
+         const int mode = (par >> 9) & 7;
+         if (n == 0 && (par == 0 || mode == 1 || mode > 4)) continue;   /* below the first palette sprite: stays as it is */
+         if (par == 0 || clip) return;
+         if (n == 0) v1rc_prg = *p;
+         memcpy(v1rc_pos + n * 12, p->quads + q * 12, 12 * sizeof(float));
+         memcpy(v1rc_tex + n * 24, p->textcoords + q * 24, 24 * sizeof(float));
+         memcpy(v1rc_va + n * 24, p->vertexAttribute + q * 24, 24 * sizeof(float));
+         memcpy(v1rc_va2 + n * 24, p->vertexAttribute2 + q * 24, 24 * sizeof(float));
+         n++;
+      }
+   }
+   if (n == 0)
+      return;
+   v1rc_prg.quads = v1rc_pos;
+   v1rc_prg.textcoords = v1rc_tex;
+   v1rc_prg.vertexAttribute = v1rc_va;
+   v1rc_prg.vertexAttribute2 = v1rc_va2;
+   v1rc_prg.currentQuad = n * 12;
+   memcpy(v1rc_cram, Vdp2ColorRam, sizeof(v1rc_cram));
+   v1rc_mode = Vdp2Internal.ColorMode;
+   v1rc_target = _Ygl->drawframe;
+   v1rc_n = n;
+}
+
+/* has a colour of the kept sprites changed since they were drawn? */
+static int YglV1RecolorChanged(void)
+{
+   const int shift = (v1rc_mode == 2) ? 2 : 1;
+   int q;
+
+   if (Vdp2Internal.ColorMode != v1rc_mode) return 1;
+   if (memcmp(v1rc_cram, Vdp2ColorRam, sizeof(v1rc_cram)) == 0) return 0;
+   for (q = 0; q < v1rc_n; q++)
+   {
+      const int par = (int)v1rc_va2[q * 24 + 1];
+      const int mode = (par >> 9) & 7;
+      const u32 z = (u32)v1rc_va2[q * 24 + 2];   /* colour bank + 65536 (colour RAM offset / 256) */
+      const u32 first = (z & 0xFFFF) + ((z >> 16) << 8);
+      const u32 cnt = (mode == 0) ? 16 : ((mode == 2) ? 64 : ((mode == 3) ? 128 : 256));
+      u32 i;
+      if (mode == 1 || mode > 4) continue;
+      for (i = 0; i < cnt; i++)
+      {
+         const u32 a = ((first + i) << shift) & 0xFFF;
+         if (memcmp(v1rc_cram + a, Vdp2ColorRam + a, (size_t)1 << shift) != 0) return 1;
+      }
+   }
+   return 0;
+}
+
+/* change 1: at the frame change, before the swap; 0: before the VDP2 picture */
+void YglV1Recolor(int change)
+{
+   if (v1rc_n == 0 || v1rc_target != (int)(change ? _Ygl->drawframe : _Ygl->readframe) || _Ygl->v1pal_tex == 0)
+      return;
+   if (!YglV1RecolorChanged())
+      return;
+   memcpy(v1rc_cram, Vdp2ColorRam, sizeof(v1rc_cram));
+   v1rc_mode = Vdp2Internal.ColorMode;
+
+   /* row 0 of the palette texture: the colour RAM of now */
+   glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+   glActiveTexture(GL_TEXTURE0);
+   YglmBuildPal(yglm_v1palbuf);
+   memset(yglm_v1rows, 0, sizeof(yglm_v1rows));
+   yglm_v1rows[0] = 1;
+   glBindTexture(GL_TEXTURE_2D, _Ygl->v1pal_tex);
+   YglTexRows(2048, 64, yglm_v1rows, yglm_v1palbuf);
+   glBindTexture(GL_TEXTURE_2D, _Ygl->texture);
+
+   glBindFramebuffer(GL_FRAMEBUFFER, _Ygl->vdp1fbo);
+   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, _Ygl->vdp1FrameBuff[v1rc_target], 0);
+   glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, _Ygl->rboid_depth);
+   glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, _Ygl->rboid_stencil);
+   if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE)
+   {
+      glDisable(GL_STENCIL_TEST);
+      glDisable(GL_DEPTH_TEST);
+      glDisable(GL_BLEND);
+      glDisable(GL_CULL_FACE);
+      glUseProgram(v1rc_prg.prg);
+      if (v1rc_prg.setupUniform) v1rc_prg.setupUniform((void *)&v1rc_prg);
+      glUniformMatrix4fv(v1rc_prg.mtxModelView, 1, GL_FALSE, (GLfloat *)&_Ygl->mtxModelView.m[0][0]);
+      glVertexAttribPointer(v1rc_prg.vertexp, 2, GL_FLOAT, GL_FALSE, 0, (GLvoid *)v1rc_pos);
+      glVertexAttribPointer(v1rc_prg.texcoordp, 4, GL_FLOAT, GL_FALSE, 0, (GLvoid *)v1rc_tex);
+      if (v1rc_prg.vaid != 0)
+         glVertexAttribPointer(v1rc_prg.vaid, 4, GL_FLOAT, GL_FALSE, 0, v1rc_va);
+      glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, 0, v1rc_va2);
+      glDrawArrays(GL_TRIANGLES, 0, v1rc_n * 6);
+      if (v1rc_prg.cleanupUniform) v1rc_prg.cleanupUniform((void *)&v1rc_prg);
+   }
+   glBindFramebuffer(GL_FRAMEBUFFER, 0);
+   glEnable(GL_DEPTH_TEST);
+   glEnable(GL_BLEND);
+}
 void YglRenderVDP1(void) {
 
    YglLevel * level;
@@ -2468,6 +2614,7 @@ void YglRenderVDP1(void) {
 
    glDisable(GL_DEPTH_TEST);
    glDisable(GL_BLEND);
+   YglV1RecolorKeep(level);   /* [yabause] */
    glCullFace(GL_FRONT_AND_BACK);
    glDisable(GL_CULL_FACE);
 
@@ -2548,6 +2695,7 @@ void YglRenderVDP1(void) {
    start of every YglRenderVDP1. */
 void YglEraseWriteVDP1(void)
 {
+   if (v1rc_target == (int)_Ygl->readframe) YglV1RecolorForget();   /* [yabause] */
    glBindFramebuffer(GL_FRAMEBUFFER, _Ygl->vdp1fbo);
    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, _Ygl->vdp1FrameBuff[_Ygl->readframe], 0);
    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, _Ygl->rboid_depth);
