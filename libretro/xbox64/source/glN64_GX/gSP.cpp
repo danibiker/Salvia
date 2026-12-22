@@ -3182,6 +3182,14 @@ static BOOL _useOnePieceBgCode( u32 address )
 		return FALSE;
 
 	const uObjScaleBg *objBg = (const uObjScaleBg*)&RDRAM[address];
+
+	/* [Yoshi's Story] Sus fondos van de una pieza, como hasta ahora (antes porque
+	 * quedaban en la lista de framebuffers; ver el final de gDPTextureRectangle):
+	 * una textura por capa y no unas 45 tiras.  El salto de fila que hacen las
+	 * tiras al pasar el borde derecho lo hace gSPBgRect1Cyc. */
+	if (gDPEsFondoCopiado( RSP_SegmentToPhysical( objBg->imagePtr ) ))
+		return TRUE;
+
 	const FrameBuffer *buffer = FrameBuffer_FindBuffer( RSP_SegmentToPhysical( objBg->imagePtr ) );
 
 	return (buffer != NULL && buffer->size == objBg->imageSiz) ? TRUE : FALSE;
@@ -3235,6 +3243,9 @@ void gSPBgRect1Cyc( u32 bg )
 	f32 imageX = _FIXED2FLOAT( objScaleBg->imageX, 5 );
 	f32 imageY = _FIXED2FLOAT( objScaleBg->imageY, 5 );
 
+	const BOOL fondoYoshi = (gDP.textureMode == TEXTUREMODE_BGIMAGE &&
+	                         gDPEsFondoCopiado( gSP.bgImage.address )) ? TRUE : FALSE;
+
 	gSP.bgImage.imageX = imageX;
 	gSP.bgImage.imageY = imageY;
 	f32 imageW = objScaleBg->imageW >> 2;
@@ -3261,6 +3272,30 @@ void gSPBgRect1Cyc( u32 bg )
 		frameH *= escala;
 		scaleW = 1.0f;
 		scaleH = 1.0f;
+	}
+
+	/* [Xbox360] ★ [Yoshi's Story, linea que parpadea arriba] EL BORDE DE 1 PIXEL.
+	 * La capa del fondo (el cielo) empieza en 1,1: la primera fila y la primera
+	 * columna no las pinta nadie, y ahi se queda lo de antes, distinto en cada
+	 * uno de sus tres framebuffers.  En la N64 no se ve: VI_ORIGIN apunta a la
+	 * segunda fila (001384C0 + 280h) y el VI tapa el borde izquierdo.  Aqui se
+	 * ensena el buffer entero, asi que la capa se alarga un pixel hacia arriba y
+	 * hacia la izquierda, con los texels que le siguen en el bufer circular. */
+	if (fondoYoshi && frameX == 1.0f && frameY == 1.0f && scaleW == 1.0f && scaleH == 1.0f)
+	{
+		frameX = 0.0f;
+		frameY = 0.0f;
+		frameW += 1.0f;
+		frameH += 1.0f;
+		imageX -= 1.0f;
+		imageY -= 1.0f;
+		if (imageX < 0.0f)
+		{
+			imageX += imageW;
+			imageY -= 1.0f;
+		}
+		if (imageY < 0.0f)
+			imageY += imageH;
 	}
 
 	f32 frameX0 = frameX;
@@ -3295,19 +3330,37 @@ void gSPBgRect1Cyc( u32 bg )
 		gln64_lotModo = GLN64_LOT_HECHO;
 	}
 
+	/* [Xbox360] ★ [Yoshi's Story] AL PASAR EL BORDE DERECHO SE SIGUE EN LA FILA
+	 * SIGUIENTE.  El microcodigo lee la imagen seguida en memoria: el texel que
+	 * va detras del ultimo de una fila es el primero de la fila de abajo, y el
+	 * juego compone sus bufers circulares contando con eso.  Con la misma fila,
+	 * como en BgRect1CycOnePiece de GLideN64, el trozo de la derecha salia una
+	 * fila corrido y su primera linea era una que el juego aun no ha refrescado.
+	 * Solo en los fondos que compone asi. */
 	const f32 spanX[2][2] = { { frameX0, frameX1 }, { frameX1, frameX0 + frameW } };
-	const f32 spanY[2][2] = { { frameY0, frameY1 }, { frameY1, frameY0 + frameH } };
 	const f32 srcX[2] = { imageX, 0.0f };
-	const f32 srcY[2] = { imageY, 0.0f };
 
-	for (int iy = 0; iy < 2; iy++)
+	for (int ix = 0; ix < 2; ix++)
 	{
-		if (spanY[iy][1] <= spanY[iy][0])
+		if (spanX[ix][1] <= spanX[ix][0])
 			continue;
 
-		for (int ix = 0; ix < 2; ix++)
+		f32 filaY   = imageY;
+		f32 corteY  = frameY1;
+		if (fondoYoshi && ix == 1)
 		{
-			if (spanX[ix][1] <= spanX[ix][0])
+			filaY += 1.0f;
+			if (filaY >= imageH)
+				filaY -= imageH;
+			corteY = frameY0 + min( (imageH - filaY) / scaleH, frameH );
+		}
+
+		const f32 spanY[2][2] = { { frameY0, corteY }, { corteY, frameY0 + frameH } };
+		const f32 srcY[2] = { filaY, 0.0f };
+
+		for (int iy = 0; iy < 2; iy++)
+		{
+			if (spanY[iy][1] <= spanY[iy][0])
 				continue;
 
 			gDPTextureRectangle( spanX[ix][0], spanY[iy][0],

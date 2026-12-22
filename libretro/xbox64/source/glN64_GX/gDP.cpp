@@ -2226,6 +2226,31 @@ static void _gDPWriteRDRAM( u32 dst, const u8 *src, u32 fill, u32 numBytes )
 	}
 }
 
+/* [Yoshi's Story] Las imagenes que el juego ha compuesto asi: son sus fondos, y
+ * gSPBgRect1Cyc los dibuja como la N64 (ver gSP.cpp).  Son tres o cuatro por
+ * nivel. */
+#define GDP_FONDOS_COPIADOS 8
+static u32 s_fondoCopiado[GDP_FONDOS_COPIADOS];
+static u32 s_fondoCopiadoSig = 0;
+
+BOOL gDPEsFondoCopiado( u32 address )
+{
+	if (address == 0 || GetGameSpecificHack() != &hack_yoshistory)
+		return FALSE;
+	for (u32 i = 0; i < GDP_FONDOS_COPIADOS; i++)
+		if (s_fondoCopiado[i] == address)
+			return TRUE;
+	return FALSE;
+}
+
+static void _gDPApuntaFondoCopiado( u32 address )
+{
+	if (gDPEsFondoCopiado( address ))
+		return;
+	s_fondoCopiado[s_fondoCopiadoSig] = address;
+	s_fondoCopiadoSig = (s_fondoCopiadoSig + 1) % GDP_FONDOS_COPIADOS;
+}
+
 // GLideN64's texturedRectBGCopy(). Yoshi's Story draws some backgrounds as a texrect
 // into an 8-bit colour image and then reads that image back as a texture, so copy the
 // source texels straight into the colour image in RDRAM and skip the draw.
@@ -2257,10 +2282,15 @@ static BOOL _gDPTextureRectangleBGCopy( f32 ulx, f32 uly, f32 lrx, f32 lry, f32 
 	const s32 rows  = dstY1 - dstY0;
 
 
-	if (texAddr == 0 || texWidth <= 0 || ciWidth <= 0 || width <= 0 || rows <= 0)
+	if (texAddr == 0 || texWidth <= 0 || ciWidth <= 0)
 	{
 		return FALSE;
 	}
+
+	// Clipped out entirely: nothing to copy and nothing to draw either.  Drawing it
+	// would mark the image as rendered (see the end of gDPTextureRectangle).
+	if (width <= 0 || rows <= 0)
+		return TRUE;
 
 	// Clipping moves the source start by the same amount.  s and t are signed.
 	const s32 srcX = (s32)s + (dstX0 - (s32)ulx);
@@ -2287,6 +2317,7 @@ static BOOL _gDPTextureRectangleBGCopy( f32 ulx, f32 uly, f32 lrx, f32 lry, f32 
 			        &RDRAM[srcBase + y * texWidth], (size_t)width );
 
 	FrameBuffer_InvalidateBuffer( gDP.colorImage.address );
+	_gDPApuntaFondoCopiado( gDP.colorImage.address );
 	return TRUE;
 }
 
@@ -2755,7 +2786,21 @@ void gDPTextureRectangle( f32 ulx, f32 uly, f32 lrx, f32 lry, s32 tile, f32 s, f
 	 * 130 (`+8320`) caia DENTRO del buffer y se servia lo que hubiera en el EFB
 	 * ahi -- opaco: el cuadrado negro --.  En la RDRAM esas filas estan a cero
 	 * ([FBACT-RAM], log 16), que leido como I4 es transparente. */
-	gDPBufferChanged( (lry < gDP.scissor.lry) ? lry : gDP.scissor.lry );
+	/* [Xbox360] ★★ [Yoshi's Story, franja sin refrescar en los fondos] LO COPIADO
+	 * A LA RDRAM NO CUENTA COMO DIBUJADO.  GLideN64 quita el buffer
+	 * (texturedRectBGCopy: removeBuffer, que deja m_pCurrent a NULL) y al cambiar
+	 * de color image no hay nada que guardar.  Aqui se quitaba tambien, pero
+	 * despues se marcaba la imagen como cambiada: gDPSetColorImage la guardaba
+	 * otra vez como framebuffer auxiliar y _fbCopiaRdram le escribia encima la
+	 * huella (2,6,4,3) y un 2% a cero.  En los fondos del juego, de 336x256 en
+	 * 8 bits, son 1720 bytes: sus 5 primeras filas, borradas en cada frame.  Son
+	 * bufers circulares, asi que la franja cruza la pantalla al subir la camara.
+	 * MEDIDO en la RDRAM de un savestate: los tres fondos empiezan por 2,6,4,3 y
+	 * el primer texel bueno esta en +1720. */
+	if (blitted)
+		gDP.colorImage.changed = FALSE;
+	else
+		gDPBufferChanged( (lry < gDP.scissor.lry) ? lry : gDP.scissor.lry );
 
 #ifdef DEBUG
 	DebugMsg( DEBUG_HIGH | DEBUG_HANDLED, "gDPTextureRectangle( %f, %f, %f, %f, %i, %i, %f, %f, %f, %f );\n",
