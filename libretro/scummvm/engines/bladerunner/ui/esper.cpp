@@ -1125,12 +1125,40 @@ void ESPER::drawMouse(Graphics::Surface &surface) {
 	}
 }
 
+/** One row, taking the source column of each pixel from a table. The tint is blue-ish */
+static void copyImageRow(const Graphics::Surface &src, int srcY, const int16 *columns, Graphics::Surface &dst, const Common::Rect &dstRect, int dstY, bool tint) {
+	if (dstY < 0 || dstY >= dst.h) {
+		return;
+	}
+	const int width = MIN<int>(dstRect.right, dst.w) - dstRect.left;
+
+	if (!tint && src.format == dst.format && src.format.bytesPerPixel == 2) {
+		const uint16 *srcRow = (const uint16 *)src.getBasePtr(0, srcY);
+		uint16 *dstRow = (uint16 *)dst.getBasePtr(dstRect.left, dstY);
+		for (int x = 0; x < width; ++x) {
+			dstRow[x] = srcRow[columns[x]];
+		}
+		return;
+	}
+
+	for (int x = 0; x < width; ++x) {
+		uint32 pixel = src.getPixel(columns[x], srcY);
+		if (tint) {
+			uint8 r, g, b;
+			src.format.colorToRGB(pixel, r, g, b);
+			b *= 2;
+			pixel = dst.format.RGBToColor(r, g, b);
+		}
+		drawPixel(dst, dst.getBasePtr(dstRect.left + x, dstY), pixel);
+	}
+}
+
 void ESPER::flashViewport() {
 	for (int y = 0; y < _surfaceViewport.h; ++y) {
 		for (int x = 0; x < _surfaceViewport.w; ++x) {
 			uint8 r, g, b;
 			void *ptr = _surfaceViewport.getBasePtr(x, y);
-			_surfaceViewport.format.colorToRGB(READ_UINT32(ptr), r, g, b);
+			_surfaceViewport.format.colorToRGB(_surfaceViewport.getPixel(x, y), r, g, b);
 			b *= 2;
 			drawPixel(_surfaceViewport, ptr, _surfaceViewport.format.RGBToColor(r, g, b));
 		}
@@ -1147,81 +1175,47 @@ void ESPER::copyImageScale(Graphics::Surface &src, Common::Rect srcRect, Graphic
 	int srcDstHeightRatio = srcRect.height() / dstRect.height();
 	int srcDstHeightRest  = srcRect.height() % dstRect.height();
 
-	if (srcRect.width() > dstRect.width() && srcRect.height() > dstRect.height()) {
-		// reduce
-		int srcY = srcRect.top;
-		int srcYCounter = 0;
-		for (int dstY = dstRect.top; dstY < dstRect.bottom; ++dstY) {
-			int srcX = srcRect.left;
-			int srcXCounter = 0;
-			for (int dstX = dstRect.left; dstX < dstRect.right; ++dstX) {
-				srcX = CLIP(srcX, 0, src.w - 1);
-				srcY = CLIP(srcY, 0, src.h - 1);
+	const bool reduce = srcRect.width() > dstRect.width() && srcRect.height() > dstRect.height();
 
-				dstX = CLIP(dstX, 0, dst.w - 1);
-				dstY = CLIP(dstY, 0, dst.h - 1);
+	// The columns are the same in all the rows
+	Common::Array<int16> columns;
+	columns.resize(dstRect.width());
+	int srcX = srcRect.left;
+	int srcXCounter = 0;
+	for (int x = 0; x < dstRect.width(); ++x) {
+		if (reduce) {
+			srcX = CLIP(srcX, 0, src.w - 1);
+			columns[x] = srcX;
+			srcX += srcDstWidthRatio;
+			srcXCounter += srcDstWidthRest;
+		} else {
+			srcXCounter += srcRect.width();
+		}
+		if (srcXCounter >= dstRect.width()) {
+			srcXCounter -= dstRect.width();
+			++srcX;
+		}
+		if (!reduce) {
+			srcX = CLIP(srcX, 0, src.w - 1);
+			columns[x] = srcX;
+		}
+	}
 
-				uint32 pixel = READ_UINT32(src.getBasePtr(srcX, srcY));
-				if (_flash) {
-					uint8 r, g, b;
-					src.format.colorToRGB(pixel, r, g, b);
-					// add blue-ish tint
-					b *= 2;
-					pixel = dst.format.RGBToColor(r, g, b);
-				}
-				drawPixel(dst, dst.getBasePtr(dstX, dstY), pixel);
+	int srcY = srcRect.top;
+	int srcYCounter = 0;
+	for (int dstY = dstRect.top; dstY < dstRect.bottom; ++dstY) {
+		srcY = CLIP(srcY, 0, src.h - 1);
+		copyImageRow(src, srcY, columns.begin(), dst, dstRect, dstY, _flash);
 
-				srcX += srcDstWidthRatio;
-				srcXCounter += srcDstWidthRest;
-				if (srcXCounter >= dstRect.width()) {
-					srcXCounter -= dstRect.width();
-					++srcX;
-				}
-			}
-
+		if (reduce) {
 			srcY += srcDstHeightRatio;
 			srcYCounter += srcDstHeightRest;
-			if (srcYCounter >= dstRect.height()) {
-				srcYCounter -= dstRect.height();
-				++srcY;
-			}
-		}
-	} else {
-		// enlarge
-		int srcY = srcRect.top;
-		int srcYCounter = 0;
-		for (int dstY = dstRect.top; dstY < dstRect.bottom; ++dstY) {
-			int srcX = srcRect.left;
-			int srcXCounter = 0;
-			for (int dstX = dstRect.left; dstX < dstRect.right; ++dstX) {
-				srcXCounter += srcRect.width();
-				if (srcXCounter >= dstRect.width()) {
-					srcXCounter -= dstRect.width();
-					++srcX;
-				}
-
-				srcX = CLIP(srcX, 0, src.w - 1);
-				srcY = CLIP(srcY, 0, src.h - 1);
-
-				dstX = CLIP(dstX, 0, dst.w - 1);
-				dstY = CLIP(dstY, 0, dst.h - 1);
-
-				uint32 pixel = READ_UINT32(src.getBasePtr(srcX, srcY));
-				if (_flash) {
-					uint8 r, g, b;
-					src.format.colorToRGB(pixel, r, g, b);
-					// add blue-ish tint
-					b *= 2;
-					pixel = dst.format.RGBToColor(r, g, b);
-				}
-				drawPixel(dst, dst.getBasePtr(dstX, dstY), pixel);
-			}
-
+		} else {
 			srcYCounter += srcRect.height();
-			if (srcYCounter >= dstRect.height()) {
-				srcYCounter -= dstRect.height();
-				++srcY;
-			}
+		}
+		if (srcYCounter >= dstRect.height()) {
+			srcYCounter -= dstRect.height();
+			++srcY;
 		}
 	}
 	_flash = false;
@@ -1237,149 +1231,92 @@ void ESPER::copyImageBlur(Graphics::Surface &src, Common::Rect srcRect, Graphics
 	int srcDstHeightRatio = srcRect.height() / dstRect.height();
 	int srcDstHeightRest  = srcRect.height() % dstRect.height();
 
-	int skipStep = (blur - (int)blur) * 1000.0f;
-	if (srcRect.width() > dstRect.width() && srcRect.height() > dstRect.height()) {
-		// reduce
-		int srcY = srcRect.top;
-		int dstY = dstRect.top;
-		int srcYCounter = 0;
-		int skipYMaxCounter = 0;
-		while (dstY < dstRect.bottom) {
-			skipYMaxCounter += skipStep;
-			int skipYMax = blur;
-			if (skipYMaxCounter >= 1000) {
-				skipYMaxCounter -= 1000;
-				++skipYMax;
+	const bool reduce = srcRect.width() > dstRect.width() && srcRect.height() > dstRect.height();
+	const int skipBase = blur;
+	const int skipStep = (blur - (int)blur) * 1000.0f;
+
+	// The columns are the same in all the rows
+	Common::Array<int16> columns;
+	columns.resize(dstRect.width());
+	{
+		int srcX = srcRect.left;
+		int srcXCounter = 0;
+		int skipXMaxCounter = 0;
+		int x = 0;
+		while (x < dstRect.width()) {
+			skipXMaxCounter += skipStep;
+			int skipXMax = skipBase;
+			if (skipXMaxCounter >= 1000) {
+				skipXMaxCounter -= 1000;
+				++skipXMax;
 			}
-			int skipY = 0;
-			while (dstY < dstRect.bottom && skipY < skipYMax) {
-				int srcX = srcRect.left;
-				int dstX = dstRect.left;
-				int srcXCounter = 0;
-				int skipXMaxCounter = 0;
-				while (dstX < dstRect.right) {
-					skipXMaxCounter += skipStep;
-					int skipXMax = blur;
-					if (skipXMaxCounter >= 1000) {
-						skipXMaxCounter -= 1000;
-						++skipXMax;
-					}
-					int skipX = 0;
-					while (dstX < dstRect.right && skipX < skipXMax) {
-
-						srcX = CLIP(srcX, 0, src.w - 1);
-						srcY = CLIP(srcY, 0, src.h - 1);
-
-						dstX = CLIP(dstX, 0, dst.w - 1);
-						dstY = CLIP(dstY, 0, dst.h - 1);
-
-						uint32 pixel = READ_UINT32(src.getBasePtr(srcX, srcY));
-						if (_flash) {
-							uint8 r, g, b;
-							src.format.colorToRGB(pixel, r, g, b);
-							// add blue-ish tint
-							b *= 2;
-							dst.format.RGBToColor(r, g, b);
-						}
-						drawPixel(dst, dst.getBasePtr(dstX, dstY), pixel);
-
-						++dstX;
-						++skipX;
-					}
-					srcXCounter += srcDstWidthRest;
-					srcX += srcDstWidthRatio * skipX;
+			int skipX = 0;
+			while (x < dstRect.width() && skipX < skipXMax) {
+				if (!reduce) {
+					srcXCounter += srcRect.width();
 					if (srcXCounter >= dstRect.width()) {
 						srcXCounter -= dstRect.width();
-						srcX += skipX;
+						++srcX; // bug in original game? Advancing by 1 instead of skipX as for Y
 					}
 				}
-
-				++dstY;
-				++skipY;
+				srcX = CLIP(srcX, 0, src.w - 1);
+				columns[x] = srcX;
+				++x;
+				++skipX;
 			}
-
-			srcYCounter += srcDstHeightRest;
-			srcY += srcDstHeightRatio * skipY;
-			if (srcYCounter >= dstRect.height()) {
-				srcYCounter -= dstRect.height();
-				srcY += skipY;
+			if (reduce) {
+				srcXCounter += srcDstWidthRest;
+				srcX += srcDstWidthRatio * skipX;
+				if (srcXCounter >= dstRect.width()) {
+					srcXCounter -= dstRect.width();
+					srcX += skipX;
+				}
 			}
 		}
-	} else {
-		// enlarge
-		int srcY = srcRect.top;
-		int dstY = dstRect.top;
-		int srcYCounter = srcRect.height(); // TODO: look at this again because in original source this is 0, but then first line is doubled
-		int skipYMaxCounter = 0;
-		while (dstY < dstRect.bottom) {
-			skipYMaxCounter += skipStep;
-			int skipYMax = blur;
-			if (skipYMaxCounter >= 1000) {
-				skipYMaxCounter -= 1000;
-				++skipYMax;
-			}
-			int skipY = 0;
-			while (dstY < dstRect.bottom && skipY < skipYMax) {
-				int srcX = srcRect.left;
-				int dstX = dstRect.left;
-				int srcXCounter = 0;
-				int skipXMaxCounter = 0;
-				while (dstX < dstRect.right) {
-					skipXMaxCounter += skipStep;
-					int skipXMax = blur;
-					if (skipXMaxCounter >= 1000) {
-						skipXMaxCounter -= 1000;
-						++skipXMax;
-					}
-					int skipX = 0;
-					while (dstX < dstRect.right && skipX < skipXMax) {
-						srcXCounter += srcRect.width();
-						if (srcXCounter >= dstRect.width()) {
-							srcXCounter -= dstRect.width();
-							++srcX; // bug in original game? Advancing by 1 instead of skipX as for Y
-						}
+	}
 
-						srcX = CLIP(srcX, 0, src.w - 1);
-						srcY = CLIP(srcY, 0, src.h - 1);
+	int srcY = srcRect.top;
+	int dstY = dstRect.top;
+	// TODO: look at this again because in original source this is 0, but then first line is doubled
+	int srcYCounter = reduce ? 0 : srcRect.height();
+	int skipYMaxCounter = 0;
+	while (dstY < dstRect.bottom) {
+		skipYMaxCounter += skipStep;
+		int skipYMax = skipBase;
+		if (skipYMaxCounter >= 1000) {
+			skipYMaxCounter -= 1000;
+			++skipYMax;
+		}
+		int skipY = 0;
+		while (dstY < dstRect.bottom && skipY < skipYMax) {
+			srcY = CLIP(srcY, 0, src.h - 1);
+			copyImageRow(src, srcY, columns.begin(), dst, dstRect, dstY, _flash && !reduce);
+			++dstY;
+			++skipY;
+		}
 
-						dstX = CLIP(dstX, 0, dst.w - 1);
-						dstY = CLIP(dstY, 0, dst.h - 1);
-
-						uint32 pixel = READ_UINT32(src.getBasePtr(srcX, srcY));
-						if (_flash) {
-							uint8 r, g, b;
-							src.format.colorToRGB(pixel, r, g, b);
-							// add blue-ish tint
-							b *= 2;
-							pixel = dst.format.RGBToColor(r, g, b);
-						}
-						drawPixel(dst, dst.getBasePtr(dstX, dstY), pixel);
-
-						++dstX;
-						++skipX;
-					}
-				}
-
-				++dstY;
-				++skipY;
-			}
-
+		if (reduce) {
+			srcYCounter += srcDstHeightRest;
+			srcY += srcDstHeightRatio * skipY;
+		} else {
 			srcYCounter += srcRect.height();
-			if (srcYCounter >= dstRect.height()) {
-				srcYCounter -= dstRect.height();
-				srcY += skipY;
-			}
+		}
+		if (srcYCounter >= dstRect.height()) {
+			srcYCounter -= dstRect.height();
+			srcY += skipY;
 		}
 	}
 	_flash = false;
 }
 
 void ESPER::copyImageBlit(Graphics::Surface &src, Common::Rect srcRect, Graphics::Surface &dst, Common::Rect dstRect) {
+	Common::Array<int16> columns;
+	columns.resize(dstRect.width());
+	for (int x = 0; x < dstRect.width(); ++x) {
+		columns[x] = CLIP(srcRect.left + x, 0, src.w - 1);
+	}
 	for (int y = 0; y < dstRect.height(); ++y) {
-		for (int x = 0; x < dstRect.width(); ++x) {
-			uint32 pixel = READ_UINT32(src.getBasePtr(CLIP(srcRect.left + x, 0, src.w - 1), CLIP(srcRect.top + y, 0, src.h - 1)));
-			drawPixel(dst, dst.getBasePtr(CLIP(dstRect.left + x, 0, dst.w - 1), CLIP(dstRect.top + y, 0, dst.h - 1)), pixel);
-		}
+		copyImageRow(src, CLIP(srcRect.top + y, 0, src.h - 1), columns.begin(), dst, dstRect, dstRect.top + y, false);
 	}
 }
 

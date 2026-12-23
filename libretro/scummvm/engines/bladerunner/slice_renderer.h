@@ -85,8 +85,13 @@ class SliceRenderer {
 	Vector3 _shadowPolygonDefault[12];
 	Vector3 _shadowPolygonCurrent[12];
 
-	Color _setEffectColor;
-	Color _lightsColor;
+	// Red, green and blue of the current line, 16 bits of fixed point
+	int _setEffectColor[3];
+	int _lightsColor[3];
+
+	uint32 _redTable[256];
+	uint32 _greenTable[256];
+	uint32 _blueTable[256];
 
 	Graphics::PixelFormat _pixelFormat;
 
@@ -113,6 +118,11 @@ private:
 	Matrix3x2 calculateFacingRotationMatrix();
 	void loadFrame(int animation, int frame);
 
+	void setupColorTables();
+	void setLineColors(float coeficient, const Color &lights, const Color &effect);
+
+	template<typename Pixel>
+	void drawSlice(int slice, bool advanced, int y, Graphics::Surface &surface, uint16 *zbufferLine);
 	void drawSlice(int slice, bool advanced, int y, Graphics::Surface &surface, uint16 *zbufferLine);
 	void drawShadowInWorld(int transparency, Graphics::Surface &surface, uint16 *zbuffer);
 	void drawShadowPolygon(int transparency, Graphics::Surface &surface, uint16 *zbuffer);

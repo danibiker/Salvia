@@ -875,6 +875,16 @@ bool VQADecoder::VQAVideoTrack::readCBFZ(Common::SeekableReadStream *s, uint32 s
 		uint16 *block_src = (uint16 *)codebookInfo.data;
 		uint8 *mask_src = (uint8 *)codebookInfo.data + (bpp * _maxBlocks * _blockW * _blockH);
 
+		if (isRGB565(dstFormat)) {
+			// Mask and colors at once
+			for (uint x = 0; x < static_cast<uint>(_maxBlocks * _blockW * _blockH); ++x) {
+				const uint16 color = FROM_LE_16(block_src[x]);
+				mask_src[x] = (color >> 15) ^ 0x01;
+				block_src[x] = gameDataColorTo565(color);
+			}
+			return true;
+		}
+
 		for (uint x = 0; x < static_cast<uint>(_maxBlocks * _blockW * _blockH); ++x) {
 #ifdef SCUMM_BIG_ENDIAN
 			// Swap bytes to big endian as the source is little endian
@@ -1172,6 +1182,152 @@ void VQADecoder::VQAVideoTrack::VPTRWriteBlock(Graphics::Surface *surface, unsig
 	}
 }
 
+/** A block of 4 pixels of width, 16 bits per pixel. Aligned: to 4 bytes */
+template<bool aligned>
+static inline void copyBlock4x16(uint8 *dst, const uint16 *src, int pitch, int height) {
+	do {
+		if (aligned) {
+			const uint32 a = ((const uint32 *)src)[0];
+			const uint32 b = ((const uint32 *)src)[1];
+			((uint32 *)dst)[0] = a;
+			((uint32 *)dst)[1] = b;
+		} else {
+			uint16 *d = (uint16 *)dst;
+			d[0] = src[0];
+			d[1] = src[1];
+			d[2] = src[2];
+			d[3] = src[3];
+		}
+		src += 4;
+		dst += pitch;
+	} while (--height);
+}
+
+static inline void maskBlock4x16(uint8 *dst, const uint16 *src, const uint8 *mask, int pitch, int height) {
+	do {
+		uint16 *d = (uint16 *)dst;
+		if (mask[0])
+			d[0] = src[0];
+		if (mask[1])
+			d[1] = src[1];
+		if (mask[2])
+			d[2] = src[2];
+		if (mask[3])
+			d[3] = src[3];
+		src += 4;
+		mask += 4;
+		dst += pitch;
+	} while (--height);
+}
+
+/**
+ * The same as decodeFrame(), for the usual case: blocks of 4 pixels of width in a
+ * 16 bit surface. It goes along the surface instead of calculating the position of
+ * each block.
+ */
+template<bool aligned>
+void VQADecoder::VQAVideoTrack::decodeBlocks4x16(Graphics::Surface *surface) {
+	const uint8 *src = _vpointer;
+	const uint8 *const end = _vpointer + _vpointerSize;
+
+	const int pitch = surface->pitch;
+	const int height = _blockH;
+	const uint blockSize = 4 * height;
+	const uint16 *const blocks = (const uint16 *)_codebook;
+	const uint8 *const masks = _codebook + 2 * _maxBlocks * blockSize;
+
+	const uint blocksPerLine = _width / 4;
+	uint linesLeft = _height / height;
+	uint column = 0;
+	uint8 *line = (uint8 *)surface->getBasePtr(_offsetX, _offsetY);
+
+	while (end - src >= 2 && linesLeft > 0) {
+		const uint command = src[0] | (src[1] << 8);
+		const uint prefix = command >> 13;
+		src += 2;
+
+		uint count = 1;
+		uint block = command & 0x1fff;
+		bool masked = false;
+		bool list = false;
+
+		switch (prefix) {
+		case 0: // skip
+			column += block;
+			while (column >= blocksPerLine && linesLeft > 0) {
+				column -= blocksPerLine;
+				line += pitch * height;
+				--linesLeft;
+			}
+			continue;
+
+		case 1:
+			count = 2 * (((command >> 8) & 0x1f) + 1);
+			block = command & 0x00ff;
+			break;
+
+		case 2:
+			// The first block is in the command, the rest follow
+			count = 2 * (((command >> 8) & 0x1f) + 1) + 1;
+			block = command & 0x00ff;
+			list = true;
+			break;
+
+		case 3:
+			break;
+
+		case 4:
+			masked = true;
+			break;
+
+		case 5:
+			count = *src++;
+			break;
+
+		case 6:
+			count = *src++;
+			masked = true;
+			break;
+
+		default:
+			warning("VQAVideoTrack::decodeFrame: Undefined case %d", prefix);
+			continue;
+		}
+
+		while (count > 0 && linesLeft > 0) {
+			uint run = MIN(count, blocksPerLine - column);
+			count -= run;
+			uint8 *dst = line + column * 8;
+			column += run;
+
+			if (list) {
+				do {
+					copyBlock4x16<aligned>(dst, blocks + block * blockSize, pitch, height);
+					dst += 8;
+					if (run > 1 || count > 0)
+						block = *src++;
+				} while (--run);
+			} else if (masked) {
+				do {
+					maskBlock4x16(dst, blocks + block * blockSize, masks + block * blockSize, pitch, height);
+					dst += 8;
+				} while (--run);
+			} else {
+				do {
+					copyBlock4x16<aligned>(dst, blocks + block * blockSize, pitch, height);
+					dst += 8;
+				} while (--run);
+			}
+
+			if (column == blocksPerLine) {
+				column = 0;
+				line += pitch * height;
+				--linesLeft;
+			}
+		}
+	}
+}
+
 bool VQADecoder::VQAVideoTrack::decodeFrame(Graphics::Surface *surface) {
 	CodebookInfo &codebookInfo = _vqaDecoder->codebookInfoForFrame(_vqaDecoder->_decodingFrame);
 
@@ -1182,6 +1338,16 @@ bool VQADecoder::VQAVideoTrack::decodeFrame(Graphics::Surface *surface) {
 	_codebook = codebookInfo.data;
 	if (!_codebook || !_vpointer)
 		return false;
+
+	if (!_vqaDecoder->_oldV2VQA && _blockW == 4 && _blockH > 0 && surface->format.bytesPerPixel == 2 &&
+	        _offsetX + _width <= surface->w && _offsetY + _height <= surface->h) {
+		if ((((size_t)surface->getBasePtr(_offsetX, _offsetY) | surface->pitch) & 3) == 0) {
+			decodeBlocks4x16<true>(surface);
+		} else {
+			decodeBlocks4x16<false>(surface);
+		}
+		return true;
+	}
 
 	uint8 *src = _vpointer;
 	uint8 *end = _vpointer + _vpointerSize;

@@ -34,11 +34,11 @@ ENGINES = ('ENABLE_SCUMM=STATIC_PLUGIN;ENABLE_SCUMM_7_8;ENABLE_HE;ENABLE_BLADERU
             'ENABLE_TEENAGENT=STATIC_PLUGIN;ENABLE_NEVERHOOD=STATIC_PLUGIN;ENABLE_MADE=STATIC_PLUGIN;ENABLE_PARALLACTION=STATIC_PLUGIN;'
             'ENABLE_TOUCHE=STATIC_PLUGIN;ENABLE_TUCKER=STATIC_PLUGIN;'
             'ENABLE_ULTIMA=STATIC_PLUGIN;ENABLE_ULTIMA4;ENABLE_ULTIMA6;ENABLE_ULTIMA8')
-# Engines built only for Win32: on Xbox 360 they run too slowly for now.
+# Engines built only for Win32, if any (none now).
 # Their sources are excluded from the Xbox 360 build and their ENABLE_* defines
 # are not set there, so neither the engine nor its detection is linked in.
 WIN32_ONLY_ENGINES = [
-    ('engines/bladerunner/', 'ENABLE_BLADERUNNER=STATIC_PLUGIN'),
+    # ('engines/<name>/', 'ENABLE_<NAME>=STATIC_PLUGIN'),
 ]
 ENGINES_WIN = ENGINES
 _xbox_off = set(d for _, ds in WIN32_ONLY_ENGINES for d in ds.split(';'))

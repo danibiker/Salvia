@@ -36,6 +36,11 @@ namespace BladeRunner {
 SliceRenderer::SliceRenderer(BladeRunnerEngine *vm) {
 	_vm = vm;
 	_pixelFormat = screenPixelFormat();
+	setupColorTables();
+	for (int i = 0; i < 3; ++i) {
+		_setEffectColor[i] = 0;
+		_lightsColor[i] = 0;
+	}
 
 	// original game is going just up to 942 and not 997
 	for (int i = 0; i < ARRAYSIZE(_animationsShadowEnabled); ++i) {
@@ -411,14 +416,6 @@ void SliceRenderer::drawInWorld(int animationId, int animationFrame, Vector3 pos
 		&setEffectsColorCoeficient,
 		&setEffectColor);
 
-	_lightsColor.r = setEffectsColorCoeficient * sliceRendererLights._finalColor.r * 65536.0f;
-	_lightsColor.g = setEffectsColorCoeficient * sliceRendererLights._finalColor.g * 65536.0f;
-	_lightsColor.b = setEffectsColorCoeficient * sliceRendererLights._finalColor.b * 65536.0f;
-
-	_setEffectColor.r = setEffectColor.r * 31.0f * 65536.0f;
-	_setEffectColor.g = setEffectColor.g * 31.0f * 65536.0f;
-	_setEffectColor.b = setEffectColor.b * 31.0f * 65536.0f;
-
 	setupLookupTable(_m12lookup, sliceLineIterator._sliceMatrix(0, 1));
 	setupLookupTable(_m11lookup, sliceLineIterator._sliceMatrix(0, 0));
 	_m13 = sliceLineIterator._sliceMatrix(0, 2);
@@ -459,15 +456,8 @@ void SliceRenderer::drawInWorld(int animationId, int animationFrame, Vector3 pos
 				&setEffectColor);
 		}
 
-		_lightsColor.r = setEffectsColorCoeficient * sliceRendererLights._finalColor.r * 65536.0f;
-		_lightsColor.g = setEffectsColorCoeficient * sliceRendererLights._finalColor.g * 65536.0f;
-		_lightsColor.b = setEffectsColorCoeficient * sliceRendererLights._finalColor.b * 65536.0f;
-
-		_setEffectColor.r = setEffectColor.r * 31.0f * 65536.0f;
-		_setEffectColor.g = setEffectColor.g * 31.0f * 65536.0f;
-		_setEffectColor.b = setEffectColor.b * 31.0f * 65536.0f;
-
 		if (frameY >= 0 && frameY < surface.h) {
+			setLineColors(setEffectsColorCoeficient, sliceRendererLights._finalColor, setEffectColor);
 			drawSlice((int)sliceLine, true, frameY, surface, zBufferLinePtr);
 		}
 
@@ -537,18 +527,66 @@ void SliceRenderer::drawOnScreen(int animationId, int animationFrame, int screen
 	}
 }
 
+/**
+ * The colors have 5 bits per channel. With these tables the final color of a
+ * segment, already in the format of the screen, is only three reads.
+ */
+void SliceRenderer::setupColorTables() {
+	for (int i = 0; i < 256; ++i) {
+		const uint8 value = Color::get8BitColorFrom5Bit(i);
+		_redTable[i]   = _pixelFormat.RGBToColor(value, 0, 0);
+		_greenTable[i] = _pixelFormat.RGBToColor(0, value, 0);
+		_blueTable[i]  = _pixelFormat.RGBToColor(0, 0, value);
+	}
+}
+
+void SliceRenderer::setLineColors(float coeficient, const Color &lights, const Color &effect) {
+	// 16 bits of fixed point. Converting here, and not in each segment, saves a
+	// lot of time on the CPUs where going from float to int is slow
+	_lightsColor[0] = (int)(coeficient * lights.r * 65536.0f);
+	_lightsColor[1] = (int)(coeficient * lights.g * 65536.0f);
+	_lightsColor[2] = (int)(coeficient * lights.b * 65536.0f);
+
+	_setEffectColor[0] = (int)(effect.r * 31.0f * 65536.0f);
+	_setEffectColor[1] = (int)(effect.g * 31.0f * 65536.0f);
+	_setEffectColor[2] = (int)(effect.b * 31.0f * 65536.0f);
+}
+
 void SliceRenderer::drawSlice(int slice, bool advanced, int y, Graphics::Surface &surface, uint16 *zbufferLine) {
 	if (slice < 0 || (uint32)slice >= _frameSliceCount) {
 		return;
 	}
 
-	SliceAnimations::Palette &palette = _vm->_sliceAnimations->getPalette(_framePaletteIndex);
+	if (surface.format.bytesPerPixel == 2) {
+		drawSlice<uint16>(slice, advanced, y, surface, zbufferLine);
+	} else if (surface.format.bytesPerPixel == 4) {
+		drawSlice<uint32>(slice, advanced, y, surface, zbufferLine);
+	}
+}
 
-	byte *p = (byte *)_sliceFramePtr + 0x20 + 4 * slice;
+template<typename Pixel>
+void SliceRenderer::drawSlice(int slice, bool advanced, int y, Graphics::Surface &surface, uint16 *zbufferLine) {
+	const SliceAnimations::Palette &palette = _vm->_sliceAnimations->getPalette(_framePaletteIndex);
 
-	uint32 polyOffset = READ_LE_UINT32(p);
+	// The effects of the screen that touch this line
+	ScreenEffects::Line effects[ScreenEffects::kMaxLines];
+	const int effectCount = advanced ? _screenEffects->getLines(effects, y) : 0;
 
-	p = (byte *)_sliceFramePtr + polyOffset;
+	Pixel *const line = (Pixel *)surface.getBasePtr(0, y);
+	const int maxX = MIN<int>(surface.w, BladeRunnerEngine::kOriginalGameWidth);
+
+	// (in local variables the compiler doesn't have to read them again after each write)
+	const int *const m11 = _m11lookup;
+	const int *const m12 = _m12lookup;
+	const int *const m21 = _m21lookup;
+	const int *const m22 = _m22lookup;
+	const int m13 = _m13;
+	const int m23 = _m23;
+	const int lightsR = _lightsColor[0], lightsG = _lightsColor[1], lightsB = _lightsColor[2];
+	const int effectR = _setEffectColor[0], effectG = _setEffectColor[1], effectB = _setEffectColor[2];
+
+	const byte *p = (const byte *)_sliceFramePtr + 0x20 + 4 * slice;
+	p = (const byte *)_sliceFramePtr + READ_LE_UINT32(p);
 
 	uint32 polyCount = READ_LE_UINT32(p);
 	p += 4;
@@ -560,37 +598,51 @@ void SliceRenderer::drawSlice(int slice, bool advanced, int y, Graphics::Surface
 		if (vertexCount == 0)
 			continue;
 
-		uint32 lastVertex = vertexCount - 1;
-		int lastVertexX = MAX((_m11lookup[p[3 * lastVertex]] + _m12lookup[p[3 * lastVertex + 1]] + _m13) / 65536, 0);
-
-		int previousVertexX = lastVertexX;
+		const byte *const last = p + 3 * (vertexCount - 1);
+		int previousVertexX = MAX((m11[last[0]] + m12[last[1]] + m13) / 65536, 0);
 
 		while (vertexCount--) {
-			int vertexX = CLIP<int32>((_m11lookup[p[0]] + _m12lookup[p[1]] + _m13) / 65536, 0, BladeRunnerEngine::kOriginalGameWidth);
+			const int vertexX = CLIP<int32>((m11[p[0]] + m12[p[1]] + m13) / 65536, 0, maxX);
 
 			if (vertexX > previousVertexX) {
-				int vertexZ = (_m21lookup[p[0]] + _m22lookup[p[1]] + _m23) / 64;
+				const int vertexZ = (m21[p[0]] + m22[p[1]] + m23) / 64;
 
 				if (vertexZ >= 0 && vertexZ < 65536) {
-					uint32 outColor = palette.value[p[2]];
-					if (advanced) {
-						Color256 aescColor = { 0, 0, 0 };
-						_screenEffects->getColor(&aescColor, vertexX, y, vertexZ);
+					const uint16 *z = zbufferLine + previousVertexX;
+					const uint16 *const zEnd = zbufferLine + vertexX;
 
-						Color256 color = palette.color[p[2]];
-						color.r = ((int)(_setEffectColor.r + _lightsColor.r * color.r) / 65536) + aescColor.r;
-						color.g = ((int)(_setEffectColor.g + _lightsColor.g * color.g) / 65536) + aescColor.g;
-						color.b = ((int)(_setEffectColor.b + _lightsColor.b * color.b) / 65536) + aescColor.b;
-						// We need to convert from 5 bits per channel (r,g,b) to 8 bits
-						outColor = _pixelFormat.RGBToColor(Color::get8BitColorFrom5Bit(color.r), Color::get8BitColorFrom5Bit(color.g), Color::get8BitColorFrom5Bit(color.b));
-					}
+					// What is behind something else doesn't need a color
+					while (z != zEnd && vertexZ >= *z)
+						++z;
 
-					for (int x = previousVertexX; x != vertexX; ++x) {
-						if (vertexZ < zbufferLine[x]) {
-							zbufferLine[x] = (uint16)vertexZ;
+					if (z != zEnd) {
+						Pixel outColor;
+						if (advanced) {
+							const Color256 &color = palette.color[p[2]];
+							uint8 r = (effectR + lightsR * color.r) / 65536;
+							uint8 g = (effectG + lightsG * color.g) / 65536;
+							uint8 b = (effectB + lightsB * color.b) / 65536;
 
-							void *dstPtr = surface.getBasePtr(CLIP(x, 0, surface.w - 1), CLIP(y, 0, surface.h - 1));
-							drawPixel(surface, dstPtr, outColor);
+							for (int i = 0; i < effectCount; ++i) {
+								const ScreenEffects::Line &effect = effects[i];
+								const uint x = (uint16)((vertexX >> 1) - effect.x);
+								if (x < effect.width && vertexZ > effect.z) {
+									const Color256 &add = effect.palette[effect.data[x]];
+									r += add.r;
+									g += add.g;
+									b += add.b;
+								}
+							}
+							outColor = (Pixel)(_redTable[r] | _greenTable[g] | _blueTable[b]);
+						} else {
+							outColor = (Pixel)palette.value[p[2]];
+						}
+
+						for (int x = z - zbufferLine; x != vertexX; ++x) {
+							if (vertexZ < zbufferLine[x]) {
+								zbufferLine[x] = (uint16)vertexZ;
+								line[x] = outColor;
+							}
 						}
 					}
 				}
@@ -720,6 +772,35 @@ void SliceRenderer::drawShadowPolygon(int transparency, Graphics::Surface &surfa
 		3, 11,  1,  9,
 		15, 7, 13,  5
 	};
+
+	if (isRGB565(surface.format)) {
+		// 3/4 of each channel, the same as below but without floats
+		uint8 darker5[32], darker6[64];
+		for (int i = 0; i < 32; ++i) {
+			darker5[i] = (((i << 3) | (i >> 2)) * 3 / 4) >> 3;
+		}
+		for (int i = 0; i < 64; ++i) {
+			darker6[i] = (((i << 2) | (i >> 4)) * 3 / 4) >> 2;
+		}
+
+		yMax = MIN<int>(yMax, surface.h);
+		for (int y = yMin; y < yMax; ++y) {
+			const int x1 = CLIP<int32>(polygonLeft[y],  0, BladeRunnerEngine::kOriginalGameWidth);
+			const int x2 = CLIP<int32>(polygonRight[y], 0, BladeRunnerEngine::kOriginalGameWidth);
+			const int xEnd = MIN<int>(MAX(x1, x2), surface.w);
+			const uint16 *zLine = zbuffer + y * BladeRunnerEngine::kOriginalGameWidth;
+			uint16 *line = (uint16 *)surface.getBasePtr(0, y);
+			const int *dither = ditheringFactor + ((y & 3) << 2);
+
+			for (int x = MIN(x1, x2); x < xEnd; ++x) {
+				if (zLine[x] >= zMin && transparency <= dither[x & 3]) {
+					const uint16 color = line[x];
+					line[x] = (darker5[color >> 11] << 11) | (darker6[(color >> 5) & 63] << 5) | darker5[color & 31];
+				}
+			}
+		}
+		return;
+	}
 
 	for (int y = yMin; y < yMax; ++y) {
 		int xMin = CLIP<int32>(polygonLeft[y],  0, BladeRunnerEngine::kOriginalGameWidth);

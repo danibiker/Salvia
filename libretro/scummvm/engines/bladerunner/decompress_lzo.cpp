@@ -20,6 +20,7 @@
  */
 
 #include "bladerunner/decompress_lzo.h"
+#include "bladerunner/decompress_copy.h"
 
 namespace BladeRunner {
 
@@ -37,13 +38,10 @@ static inline uint32 decode_count(const uint8 **pp) {
 static inline void copy(uint8 **dst, const uint8 **src, int count) {
 	assert(count > 0);
 
-	uint8 *d = *dst;
-	const uint8 *s = *src;
+	decompressCopy(*dst, *src, count);
 
 	*dst += count;
 	*src += count;
-
-	do { *d++ = *s++; } while (--count);
 }
 
 int decompress_lzo1x(const uint8 *in, size_t inLen, uint8 *out, size_t *outLen) {

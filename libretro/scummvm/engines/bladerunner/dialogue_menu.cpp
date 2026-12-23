@@ -553,12 +553,26 @@ void DialogueMenu::darkenRect(Graphics::Surface &s, int x1, int y1, int x2, int 
 	x2 = MIN<int32>(x2, BladeRunnerEngine::kOriginalGameWidth);
 	y2 = MIN<int32>(y2, BladeRunnerEngine::kOriginalGameHeight);
 
+	if (x1 < x2 && y1 < y2 && isRGB565(s.format)) {
+		x2 = MIN<int>(x2, s.w);
+		y2 = MIN<int>(y2, s.h);
+		for (int y = y1; y < y2; ++y) {
+			uint16 *p = (uint16 *)s.getBasePtr(0, y);
+			for (int x = x1; x < x2; ++x) {
+				p[x] = (p[x] >> 2) & 0x39E7;
+			}
+		}
+		return;
+	}
+
 	if (x1 < x2 && y1 < y2) {
 		for (int y = y1; y != y2; ++y) {
 			for (int x = x1; x != x2; ++x) {
 				void *p = s.getBasePtr(CLIP(x, 0, s.w - 1), CLIP(y, 0, s.h - 1));
+				uint32 color = 0;
 				uint8 r, g, b;
-				s.format.colorToRGB(READ_UINT32(p), r, g, b);
+				getPixel(s, p, color);
+				s.format.colorToRGB(color, r, g, b);
 				r /= 4;
 				g /= 4;
 				b /= 4;

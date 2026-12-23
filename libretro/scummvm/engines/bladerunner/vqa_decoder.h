@@ -283,6 +283,8 @@ public:
 		Graphics::FastBlitFunc _blitFunc;
 
 		void VPTRWriteBlock(Graphics::Surface *surface, unsigned int dstBlock, unsigned int srcBlock, int count, bool alpha = false);
+		template<bool aligned>
+		void decodeBlocks4x16(Graphics::Surface *surface);
 		bool decodeFrame(Graphics::Surface *surface);
 	};
 

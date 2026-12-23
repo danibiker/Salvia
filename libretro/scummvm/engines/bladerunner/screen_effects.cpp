@@ -183,4 +183,21 @@ void ScreenEffects::getColor(Color256 *outColor, uint16 x, uint16 y, uint16 z) c
 	*outColor = color;
 }
 
+int ScreenEffects::getLines(Line *lines, uint16 y) const {
+	int count = 0;
+	for (uint i = 0; i < _entries.size() && count < kMaxLines; ++i) {
+		const Entry &entry = _entries[i];
+		const uint16 y1 = (y / 2) - entry.y;
+		if (y1 < entry.height) {
+			Line &line = lines[count++];
+			line.palette = entry.palette;
+			line.data    = entry.data + y1 * entry.width;
+			line.x       = entry.x;
+			line.width   = entry.width;
+			line.z       = entry.z;
+		}
+	}
+	return count;
+}
+
 } // End of namespace BladeRunner

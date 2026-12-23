@@ -68,10 +68,10 @@ Salida: `scummvm\<Configuración>\<Plataforma>\scummvm.lib`.
   `neverhood.dat`, `ultima.dat` y `ultima8.dat`. Ya están copiados en `DistroWin\system`; en la Xbox 360 hay
   que copiarlos a `game:\system`.
 
-**Blade Runner** solo se compila en Win32: en Xbox 360 va demasiado lento por
-ahora. `gen_vcxproj.py` (lista `WIN32_ONLY_ENGINES`) marca sus fuentes como `ExcludedFromBuild` para la
-plataforma Xbox 360 y no define allí su `ENABLE_*`, así que tampoco se enlaza
-su detección. Para volver a activarlo, quitarlo de esa lista y regenerar.
+Todos los motores se compilan en las dos plataformas. Para dejar alguno fuera
+de la Xbox 360, añadirlo a la lista `WIN32_ONLY_ENGINES` de `gen_vcxproj.py` y
+regenerar: marca sus fuentes como `ExcludedFromBuild` para esa plataforma y no
+define allí su `ENABLE_*`, así que tampoco se enlaza su detección.
 
 `engines/plugins_table.h` y `engines/detection_table.h` (generados por el
 `configure` de ScummVM) son genéricos: para añadir un motor basta con añadir su
@@ -90,7 +90,7 @@ Larry 7 y Grim Fandango en Windows; The Secret of Monkey Island en Xbox 360.
 | SCUMM (con v7/v8 y HE)                  | Sí      | Sí       |
 | SCI (con SCI32)                         | Sí      | Sí       |
 | Stark (The Longest Journey)             | Sí      | Sí       |
-| Blade Runner                            | Sí      | No       |
+| Blade Runner                            | Sí      | Sí       |
 | Grim (Grim Fandango, Escape from Monkey Island) | Sí | Sí     |
 | Clásicos de prioridad 1 y 2 y Ultima (26 motores, ver arriba) | Sí | Sí |
 
@@ -181,10 +181,10 @@ Larry 7 y Grim Fandango en Windows; The Secret of Monkey Island en Xbox 360.
 
 * The Longest Journey: versión original, Steam y GOG.
 
-### Solo Windows
+**Blade Runner**
 
-* **Blade Runner**: versión original de 1997 (CD o DVD) y la versión con el
-  contenido restaurado (`bladerunner-final`).
+* Versión original de 1997 (CD o DVD) y la versión con el contenido restaurado
+  (`bladerunner-final`).
 
 ### Notas
 
@@ -238,7 +238,12 @@ Larry 7 y Grim Fandango en Windows; The Secret of Monkey Island en Xbox 360.
   la imagen por software. La DLL del core necesita la marca `d3d` en
   `coredll\cores.txt`.
 * Grim Fandango y Escape from Monkey Island no admiten savestates: solo guardan
-  desde su menú. The Longest Journey sí.
+  desde su menú. The Longest Journey y Blade Runner sí.
+* Blade Runner no tiene polígonos (dibuja a los personajes en líneas de píxeles
+  sobre un vídeo con profundidad), así que no usa Direct3D: va por CPU, con la
+  imagen en RGB565 de principio a fin y los bucles de los personajes
+  (`slice_renderer.cpp`), del vídeo (`vqa_decoder.cpp`) y de las fotos de ESPER
+  reescritos. Admite savestates cuando se controla al personaje.
 * Ajustes de los juegos abiertos desde Salvia: si el hook no corresponde a un
   target de `scummvm.ini`, ScummVM crea uno temporal con el id del juego y antes
   perdía sus ajustes al salir (teclas, volúmenes, la verificación de ficheros ya
@@ -271,10 +276,6 @@ La lista completa, juego a juego, está en
 hoja **Juegos** con los 12.252 títulos de los motores no compilados (motor,
 subsistema, id y título; con filtros), hoja **Resumen** con el recuento por
 motor y hoja **Otros que no funcionan** con los casos de abajo.
-
-### Solo en Xbox 360 (motores excluidos)
-
-Blade Runner (original y con contenido restaurado).
 
 ### En ninguna plataforma, aunque su motor esté compilado
 

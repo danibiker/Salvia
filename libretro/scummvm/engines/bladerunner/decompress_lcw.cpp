@@ -20,6 +20,7 @@
  */
 
 #include "bladerunner/decompress_lcw.h"
+#include "bladerunner/decompress_copy.h"
 
 #include "common/util.h"
 
@@ -27,7 +28,7 @@ namespace BladeRunner {
 
 uint32 decompress_lcw(uint8 *inBuf, uint32 inLen, uint8 *outBuf, uint32 outLen) {
 	int version = 1;
-	int count, i, color, pos, relpos;
+	int count, color, pos, relpos;
 
 	uint8 *src = inBuf;
 	uint8 *dst = outBuf;
@@ -47,13 +48,7 @@ uint32 decompress_lcw(uint8 *inBuf, uint32 inLen, uint8 *outBuf, uint32 outLen) 
 			src += 5;
 			count = MIN(count, out_remain);
 
-			if (version == 1) {
-				for (i = 0; i < count; ++i)
-					dst[i] = outBuf[i + pos];
-			} else {
-				for (i = 0; i < count; ++i)
-					dst[i] = *(dst + i - pos);
-			}
+			decompressCopy(dst, version == 1 ? outBuf + pos : dst - pos, count);
 		} else if (src[0] == 0xfe) { // 0b11111110
 			count = src[1] | (src[2] << 8);
 			color = src[3];
@@ -67,13 +62,7 @@ uint32 decompress_lcw(uint8 *inBuf, uint32 inLen, uint8 *outBuf, uint32 outLen) 
 			src += 3;
 			count = MIN(count, out_remain);
 
-			if (version == 1) {
-				for (i = 0; i < count; ++i)
-					dst[i] = outBuf[i + pos];
-			} else {
-				for (i = 0; i < count; ++i)
-					dst[i] = *(dst + i - pos);
-			}
+			decompressCopy(dst, version == 1 ? outBuf + pos : dst - pos, count);
 		} else if (src[0] >= 0x80) { // 0b10??????
 			count = src[0] & 0x3f;
 			++src;
@@ -87,9 +76,7 @@ uint32 decompress_lcw(uint8 *inBuf, uint32 inLen, uint8 *outBuf, uint32 outLen) 
 			src += 2;
 			count = MIN(count, out_remain);
 
-			for (i = 0; i < count; ++i) {
-				dst[i] = *(dst + i - relpos);
-			}
+			decompressCopy(dst, dst - relpos, count);
 		}
 
 		dst += count;

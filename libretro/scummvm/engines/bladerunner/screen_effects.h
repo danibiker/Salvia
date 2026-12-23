@@ -50,6 +50,16 @@ public:
 		uint8  *data;
 	};
 
+	/** What an entry has in one line of the screen */
+	struct Line {
+		const Color256 *palette;
+		const uint8    *data;
+		uint            x;
+		uint            width;
+		int             z;
+	};
+	static const int kMaxLines = kMaxEffectsInScene + 1;
+
 	BladeRunnerEngine *_vm;
 
 	Common::Array<Entry>  _entries;
@@ -66,6 +76,8 @@ public:
 
 	void readVqa(Common::SeekableReadStream *stream);
 	void getColor(Color256 *outColor, uint16 x, uint16 y, uint16 z) const;
+	/** The entries that touch a line, to avoid looking for them in each point. Returns how many */
+	int getLines(Line *lines, uint16 y) const;
 #if BLADERUNNER_ORIGINAL_BUGS
 #else
 	void toggleEntry(int effectId, bool skip); // added method to allow skipping specified effects

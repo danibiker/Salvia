@@ -390,6 +390,11 @@ Common::Error BladeRunnerEngine::run() {
 	// TODO: Determine this programatically?
 	Graphics::PixelFormat fmt5551(2, 5, 5, 5, 1, 11, 6, 1, 0);
 	initGraphics(gameBRWidth, gameBRHeight, &fmt5551);
+#elif defined(__LIBRETRO__)
+	// The game data has 5 bits per channel and the image goes to the frontend
+	// as RGB565: with 32 bits every frame would be twice as big, and converted
+	const Graphics::PixelFormat fmt565(2, 5, 6, 5, 0, 11, 5, 0, 0);
+	initGraphics(gameBRWidth, gameBRHeight, &fmt565);
 #else
 	initGraphics(gameBRWidth, gameBRHeight, nullptr);
 #endif

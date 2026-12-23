@@ -466,6 +466,15 @@ static inline bool getGameDataColor(uint16 color, uint8 &r, uint8 &g, uint8 &b) 
 	return !(color & 0x8000);
 }
 
+/** RGB565, the same as going through 8 bits per channel but without the shifts */
+static inline bool isRGB565(const Graphics::PixelFormat &format) {
+	return format == Graphics::PixelFormat(2, 5, 6, 5, 0, 11, 5, 0, 0);
+}
+
+static inline uint16 gameDataColorTo565(uint16 color) {
+	return ((color & 0x7FE0) << 1) | ((color >> 4) & 0x20) | (color & 0x1F);
+}
+
 static inline const Graphics::PixelFormat &screenPixelFormat() {
 	return ((BladeRunnerEngine*)g_engine)->_screenPixelFormat;
 }
