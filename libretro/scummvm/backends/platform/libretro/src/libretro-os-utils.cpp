@@ -16,6 +16,7 @@
  */
 #define FORBIDDEN_SYMBOL_ALLOW_ALL
 
+#include <time.h>
 #include <features/features_cpu.h>
 
 #include "common/tokenizer.h"
@@ -53,6 +54,21 @@
 #endif
 
 void OSystem_libretro::getTimeAndDate(TimeDate &t, bool skipRecord) const {
+#if defined(_WIN32) || defined(_XBOX)
+	// The clock of libretro-common counts from the last start of the machine here
+	const time_t now = time(NULL);
+	const struct tm *local = localtime(&now);
+	if (local) {
+		t.tm_sec = local->tm_sec;
+		t.tm_min = local->tm_min;
+		t.tm_hour = local->tm_hour;
+		t.tm_mday = local->tm_mday;
+		t.tm_mon = local->tm_mon;
+		t.tm_year = local->tm_year;
+		t.tm_wday = local->tm_wday;
+		return;
+	}
+#endif
 	uint32 curTime = (uint32)(cpu_features_get_time_usec() / 1000000);
 
 #define YEAR0 1900

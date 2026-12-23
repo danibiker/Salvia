@@ -39,7 +39,6 @@ ENGINES = ('ENABLE_SCUMM=STATIC_PLUGIN;ENABLE_SCUMM_7_8;ENABLE_HE;ENABLE_BLADERU
 # are not set there, so neither the engine nor its detection is linked in.
 WIN32_ONLY_ENGINES = [
     ('engines/bladerunner/', 'ENABLE_BLADERUNNER=STATIC_PLUGIN'),
-    ('engines/stark/', 'ENABLE_STARK=STATIC_PLUGIN'),
 ]
 ENGINES_WIN = ENGINES
 _xbox_off = set(d for _, ds in WIN32_ONLY_ENGINES for d in ds.split(';'))

@@ -56,11 +56,15 @@ struct Rd3dVertex {
 };
 
 enum { RD3D_TRIANGLES = 0, RD3D_LINES = 1 };
-enum { RD3D_BLEND_OFF = 0, RD3D_BLEND_ALPHA = 1, RD3D_BLEND_ADD = 2 };
+enum { RD3D_BLEND_OFF = 0, RD3D_BLEND_ALPHA = 1, RD3D_BLEND_ADD = 2,
+       RD3D_BLEND_PREMULTIPLIED = 3 /* the colours already have the alpha in */ };
 enum { RD3D_ZFUNC_LESS = 0, RD3D_ZFUNC_LEQUAL = 1, RD3D_ZFUNC_ALWAYS = 2 };
 enum { RD3D_ALPHA_OFF = 0, RD3D_ALPHA_GREATER = 1, RD3D_ALPHA_GEQUAL = 2 };
-enum { RD3D_STENCIL_OFF = 0, RD3D_STENCIL_MARK = 1, RD3D_STENCIL_MARKED = 2 };
-enum { RD3D_PROGRAM_COLOR = 0, RD3D_PROGRAM_DEPTH = 1, RD3D_PROGRAM_GREY = 2, RD3D_PROGRAM_BOUNDED = 3 };
+enum { RD3D_STENCIL_OFF = 0, RD3D_STENCIL_MARK = 1, RD3D_STENCIL_MARKED = 2,
+       RD3D_STENCIL_ONCE = 3 /* each pixel is drawn once at most (since the last clear) */ };
+enum { RD3D_WRAP_OFF = 0, RD3D_WRAP_REPEAT = 1, RD3D_WRAP_MIRROR = 2 };
+enum { RD3D_PROGRAM_COLOR = 0, RD3D_PROGRAM_DEPTH = 1, RD3D_PROGRAM_GREY = 2, RD3D_PROGRAM_BOUNDED = 3,
+       RD3D_PROGRAM_FADE = 4 };
 
 /* Compared with memcmp(): clear it before filling it */
 struct Rd3dState {
@@ -68,7 +72,9 @@ struct Rd3dState {
 	uint8_t primitive;
 	uint8_t program;      /* DEPTH: the texture (L16) goes to the depth buffer
 	                       * BOUNDED: the texture is not read further than nx, ny
-	                       * (lowest u, v) and nz, z (highest); z is taken as 0 */
+	                       * (lowest u, v) and nz, z (highest); z is taken as 0
+	                       * FADE: nx is added to the colour, by the alpha; z is
+	                       * taken as 0 */
 	uint8_t blend;
 	uint8_t depth_test;
 	uint8_t depth_func;
@@ -117,10 +123,18 @@ void rd3d_image_size(unsigned *width, unsigned *height);
 bool rd3d_main_poll(void); /* false: nothing to do */
 
 Rd3dTexture *rd3d_texture_create(int width, int height, Rd3dFormat format, Rd3dUsage usage, const void *data, int pitch);
+/* For models, ARGB8888, with smaller versions of the image: each level has half
+ * the size of the previous one, its rows are together. The ones too small to
+ * matter are skipped. */
+Rd3dTexture *rd3d_texture_create_levels(int width, int height, int levels, const uint32_t *const *data);
 void rd3d_texture_update(Rd3dTexture *texture, const void *data, int pitch);
 void rd3d_texture_destroy(Rd3dTexture *texture);
 
 void rd3d_clear(bool color, bool depth, bool stencil);
+/* Part of the image to draw to, in its pixels (y downwards). The clip space
+ * covers it and nothing gets out of it. rd3d_clear() is always for the whole
+ * image. */
+void rd3d_set_viewport(int x, int y, int width, int height);
 /* OpenGL conventions: column major, clip space z in [-w, w] */
 void rd3d_set_matrices(const float modelview[16], const float projection[16]);
 void rd3d_set_lights(const Rd3dLight *lights, int count);

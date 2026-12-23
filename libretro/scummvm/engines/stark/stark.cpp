@@ -102,7 +102,9 @@ Common::Error StarkEngine::run() {
 		return Common::kNoError;
 	gfx->init();
 
-	if (StarkSettings->isAssetsModEnabled() && !gfx->supportsModdedAssets()) {
+	// (the option is on by default: only if there is something to load)
+	if (StarkSettings->isAssetsModEnabled() && !gfx->supportsModdedAssets() &&
+	        Common::FSNode(ConfMan.getPath("path")).getChild("mods").exists()) {
 		GUI::displayErrorDialog(_("Software renderer does not support modded assets"));
 	}
 
@@ -209,7 +211,7 @@ void StarkEngine::processEvents() {
 		} else if (e.type == Common::EVENT_LBUTTONUP) {
 			StarkUserInterface->handleMouseUp();
 		} else if (e.type == Common::EVENT_MOUSEMOVE) {
-			StarkUserInterface->handleMouseMove(e.mouse);
+			StarkUserInterface->handleMouseMove(StarkGfx->convertSystemToCurrent(e.mouse));
 		} else if (e.type == Common::EVENT_LBUTTONDOWN) {
 			StarkUserInterface->handleClick();
 			if (_system->getMillis() - _lastClickTime < _doubleClickDelay) {
@@ -538,7 +540,7 @@ void StarkEngine::pauseEngineIntern(bool pause) {
 	// The user may have moved the mouse or resized the window while the engine was paused
 	if (!pause && StarkUserInterface) {
 		onScreenChanged();
-		StarkUserInterface->handleMouseMove(_eventMan->getMousePos());
+		StarkUserInterface->handleMouseMove(StarkGfx->convertSystemToCurrent(_eventMan->getMousePos()));
 	}
 }
 

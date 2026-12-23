@@ -20,11 +20,16 @@
  */
 
 #include "engines/stark/gfx/driver.h"
+#include "engines/stark/gfx/d3d9.h"
 #include "engines/stark/gfx/opengl.h"
 #include "engines/stark/gfx/opengls.h"
 #include "engines/stark/gfx/tinygl.h"
 #include "engines/stark/services/services.h"
 #include "engines/stark/services/settings.h"
+
+#if defined(USE_SALVIA_D3D9)
+#include "backends/platform/libretro/include/libretro-core.h"
+#endif
 
 #include "common/config-manager.h"
 
@@ -42,6 +47,18 @@ namespace Stark {
 namespace Gfx {
 
 Driver *Driver::create() {
+#if defined(USE_SALVIA_D3D9)
+	if (retro_setting_get_3d_scale() > 0.0f) {
+		D3D9Driver *driver = new D3D9Driver();
+		if (driver->start(retro_setting_get_3d_scale())) {
+			// For the GUI
+			const Graphics::PixelFormat format(2, 5, 6, 5, 0, 11, 5, 0, 0);
+			initGraphics(kOriginalWidth, kOriginalHeight, &format);
+			return driver;
+		}
+		delete driver;
+	}
+#endif
 	Common::String rendererConfig = ConfMan.get("renderer");
 	Graphics::RendererType desiredRendererType = Graphics::Renderer::parseTypeCode(rendererConfig);
 	Graphics::RendererType matchingRendererType = Graphics::Renderer::getBestMatchingAvailableType(desiredRendererType,
@@ -86,9 +103,14 @@ const Graphics::PixelFormat Driver::getRGBAPixelFormat() {
 	return Graphics::PixelFormat::createFormatRGBA32();
 }
 
+void Driver::getOutputSize(int32 &width, int32 &height) const {
+	width = g_system->getWidth();
+	height = g_system->getHeight();
+}
+
 bool Driver::computeScreenViewport() {
-	int32 screenWidth = g_system->getWidth();
-	int32 screenHeight = g_system->getHeight();
+	int32 screenWidth, screenHeight;
+	getOutputSize(screenWidth, screenHeight);
 
 	Common::Rect viewport;
 	if (g_system->getFeatureState(OSystem::kFeatureAspectRatioCorrection)) {

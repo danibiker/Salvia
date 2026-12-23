@@ -56,6 +56,7 @@ struct Rd3dTexture {
 	D3DFORMAT format;
 	int bytes;
 	bool dynamic;
+	int levels;
 	int count, current;
 	uint32_t used; /* last frame it was drawn in */
 	LPDIRECT3DTEXTURE9 tex[VIDEO_RING];
@@ -128,6 +129,9 @@ static const char *const kShaders =
 	"float4 ps_bounded(float4 col : COLOR0, float2 uv : TEXCOORD0, float4 lim : TEXCOORD1) : COLOR0 {\n"
 	"  return tex2D(s0, min(max(uv, lim.xy), lim.zw)) * col;\n"
 	"}\n"
+	"float4 ps_fade(float4 col : COLOR0, float2 uv : TEXCOORD0, float4 lim : TEXCOORD1) : COLOR0 {\n"
+	"  float4 t = tex2D(s0, uv) * col; return float4(t.rgb + lim.x * t.a, t.a);\n"
+	"}\n"
 	"void ps_depth(float2 uv : TEXCOORD0, out float4 o : COLOR0, out float z : DEPTH) {\n"
 	"  float4 t = tex2D(s0, uv); o = 0; z = (t.r * 255.0 + t.a * 65280.0) / 65535.0;\n"
 	"}\n";
@@ -141,7 +145,7 @@ static int s_width, s_height; /* of the image */
 
 static LPDIRECT3DVERTEXSHADER9 s_vsColor = NULL, s_vsBounded = NULL;
 static LPDIRECT3DVERTEXSHADER9 s_vsLit[2] = { NULL, NULL }; /* up to 4 and 8 lights */
-static LPDIRECT3DPIXELSHADER9 s_ps[4] = { NULL, NULL, NULL, NULL };
+static LPDIRECT3DPIXELSHADER9 s_ps[5] = { NULL, NULL, NULL, NULL, NULL };
 static LPDIRECT3DVERTEXDECLARATION9 s_decl = NULL;
 
 static LPDIRECT3DTEXTURE9 s_frame[2] = { NULL, NULL };
@@ -172,6 +176,13 @@ static int s_batchCount = 0;
 static Rd3dState s_applied;
 static bool s_appliedValid = false;
 static const void *s_appliedVS = NULL;
+static bool s_appliedLevels = false;
+
+struct Area {
+	int x, y, width, height;
+};
+static Area s_view;             /* what the core wants */
+static Area s_appliedView;
 
 static float s_modelview[16], s_projection[16];
 static bool s_matricesDirty = true;
@@ -221,6 +232,7 @@ static struct {
 	LPDIRECT3DVERTEXDECLARATION9 decl;
 	LPDIRECT3DSURFACE9 target, depth;
 	D3DVIEWPORT9 viewport;
+	RECT scissor;
 	float constants[VSC_COUNT][4];
 #ifndef _XBOX
 	LPDIRECT3DVERTEXBUFFER9 stream;
@@ -241,6 +253,7 @@ static void save_frontend_state() {
 	s_dev->GetPixelShader(&s_saved.ps);
 	s_dev->GetVertexDeclaration(&s_saved.decl);
 	s_dev->GetViewport(&s_saved.viewport);
+	s_dev->GetScissorRect(&s_saved.scissor);
 	s_dev->GetVertexShaderConstantF(0, s_saved.constants[0], VSC_COUNT);
 	if (FAILED(s_dev->GetRenderTarget(0, &s_saved.target)))
 		s_saved.target = NULL;
@@ -281,8 +294,9 @@ static void restore_frontend_state() {
 	SAFE_RELEASE(s_saved.vs);
 	SAFE_RELEASE(s_saved.ps);
 	SAFE_RELEASE(s_saved.decl);
-	/* after SetRenderTarget, which changes it */
+	/* after SetRenderTarget, which changes them */
 	s_dev->SetViewport(&s_saved.viewport);
+	s_dev->SetScissorRect(&s_saved.scissor);
 	s_dev->SetVertexShaderConstantF(0, s_saved.constants[0], VSC_COUNT);
 }
 
@@ -293,7 +307,7 @@ static void write_rows(void *dst, int dstPitch, const void *src, int pitch, int 
 		memcpy((uint8_t *)dst + y * dstPitch, (const uint8_t *)src + y * pitch, rowBytes);
 }
 
-static bool fill_texture(LPDIRECT3DTEXTURE9 tex, bool discard, const void *data, int pitch, int rowBytes, int rows) {
+static bool fill_texture(LPDIRECT3DTEXTURE9 tex, int level, bool discard, const void *data, int pitch, int rowBytes, int rows) {
 	D3DLOCKED_RECT lr;
 #ifdef _XBOX
 	DWORD flags = 0;
@@ -301,10 +315,10 @@ static bool fill_texture(LPDIRECT3DTEXTURE9 tex, bool discard, const void *data,
 #else
 	DWORD flags = discard ? D3DLOCK_DISCARD : 0;
 #endif
-	if (FAILED(tex->LockRect(0, &lr, NULL, flags)))
+	if (FAILED(tex->LockRect(level, &lr, NULL, flags)))
 		return false;
 	write_rows(lr.pBits, lr.Pitch, data, pitch, rowBytes, rows);
-	tex->UnlockRect(0);
+	tex->UnlockRect(level);
 	return true;
 }
 
@@ -319,38 +333,82 @@ static HRESULT create_cached_texture(int width, int height, LPDIRECT3DTEXTURE9 *
 }
 #endif
 
-static LPDIRECT3DTEXTURE9 create_model_texture(int width, int height, const void *data, int pitch) {
+/* data: one image per level, each half the size of the previous one. pitch: of
+ * the first one; the rest have their rows together */
+static LPDIRECT3DTEXTURE9 create_model_texture(int width, int height, int levels, const void *const *data, int pitch) {
 	LPDIRECT3DTEXTURE9 tex = NULL;
 	LPDIRECT3DTEXTURE9 temp = NULL;
-	bool ok = false;
+	int i;
+	HRESULT hr = s_dev->CreateTexture(width, height, levels, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &tex, NULL);
 #ifdef _XBOX
 	/* Only tiled textures can wrap, and the CPU can't write them directly */
-	HRESULT hr = s_dev->CreateTexture(width, height, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &tex, NULL);
-	if (SUCCEEDED(hr))
-		hr = create_cached_texture(width, height, &temp);
-	if (SUCCEEDED(hr) && fill_texture(temp, false, data, pitch, width * 4, height)) {
+	for (i = 0; i < levels && SUCCEEDED(hr); i++) {
+		const int w = width >> i, h = height >> i;
 		LPDIRECT3DSURFACE9 src = NULL, dst = NULL;
-		temp->GetSurfaceLevel(0, &src);
-		tex->GetSurfaceLevel(0, &dst);
-		if (src && dst)
-			ok = SUCCEEDED(D3DXLoadSurfaceFromSurface(dst, NULL, NULL, src, NULL, NULL, D3DX_FILTER_NONE, 0));
-		SAFE_RELEASE(src);
-		SAFE_RELEASE(dst);
+		hr = create_cached_texture(w, h, &temp);
+		if (SUCCEEDED(hr) && !fill_texture(temp, 0, false, data[i], i ? w * 4 : pitch, w * 4, h))
+			hr = E_FAIL;
+		if (SUCCEEDED(hr)) {
+			temp->GetSurfaceLevel(0, &src);
+			tex->GetSurfaceLevel(i, &dst);
+			hr = (src && dst) ? D3DXLoadSurfaceFromSurface(dst, NULL, NULL, src, NULL, NULL, D3DX_FILTER_NONE, 0) : E_FAIL;
+			SAFE_RELEASE(src);
+			SAFE_RELEASE(dst);
+		}
+		SAFE_RELEASE(temp);
 	}
 #else
-	HRESULT hr = s_dev->CreateTexture(width, height, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &tex, NULL);
 	if (SUCCEEDED(hr))
-		hr = s_dev->CreateTexture(width, height, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &temp, NULL);
-	if (SUCCEEDED(hr) && fill_texture(temp, false, data, pitch, width * 4, height))
-		ok = SUCCEEDED(s_dev->UpdateTexture(temp, tex));
-#endif
+		hr = s_dev->CreateTexture(width, height, levels, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &temp, NULL);
+	for (i = 0; i < levels && SUCCEEDED(hr); i++) {
+		const int w = width >> i, h = height >> i;
+		if (!fill_texture(temp, i, false, data[i], i ? w * 4 : pitch, w * 4, h))
+			hr = E_FAIL;
+	}
+	if (SUCCEEDED(hr))
+		hr = s_dev->UpdateTexture(temp, tex);
 	SAFE_RELEASE(temp);
-	if (!ok)
+#endif
+	if (FAILED(hr))
 		SAFE_RELEASE(tex);
 	return tex;
 }
 
+static Rd3dTexture *new_model_texture(int width, int height, int levels, const void *const *data, int pitch) {
+	if (!s_dev || width <= 0 || height <= 0 || levels <= 0 || !data[0])
+		return NULL;
+	Rd3dTexture *t = (Rd3dTexture *)calloc(1, sizeof(Rd3dTexture));
+	if (!t)
+		return NULL;
+	t->width = width;
+	t->height = height;
+	t->bytes = 4;
+	t->format = D3DFMT_A8R8G8B8;
+	t->levels = levels;
+	t->count = 1;
+	t->tex[0] = create_model_texture(width, height, levels, data, pitch);
+	if (!t->tex[0]) {
+		log_hr(true, "D3D9: a texture could not be created", E_FAIL);
+		free(t);
+		return NULL;
+	}
+	return t;
+}
+
+Rd3dTexture *rd3d_texture_create_levels(int width, int height, int levels, const uint32_t *const *data) {
+	/* (On Xbox 360 the ones of 16 pixels and less share a block) */
+	int count = 1;
+	while (count < levels && count < 8 && (width >> count) >= 32 && (height >> count) >= 32)
+		count++;
+	const void *rows[8];
+	for (int i = 0; i < count; i++)
+		rows[i] = data[i];
+	return new_model_texture(width, height, count, rows, width * 4);
+}
+
 Rd3dTexture *rd3d_texture_create(int width, int height, Rd3dFormat format, Rd3dUsage usage, const void *data, int pitch) {
+	if (usage == RD3D_USAGE_MODEL)
+		return new_model_texture(width, height, 1, &data, pitch);
 	if (!s_dev || width <= 0 || height <= 0)
 		return NULL;
 
@@ -361,17 +419,8 @@ Rd3dTexture *rd3d_texture_create(int width, int height, Rd3dFormat format, Rd3dU
 	t->height = height;
 	t->bytes = (format == RD3D_FMT_ARGB8888) ? 4 : 2;
 	t->format = (format == RD3D_FMT_ARGB8888) ? FMT_ARGB8888 : (format == RD3D_FMT_RGB565) ? FMT_RGB565 : FMT_L16;
+	t->levels = 1;
 	t->count = 1;
-
-	if (usage == RD3D_USAGE_MODEL) {
-		t->tex[0] = data ? create_model_texture(width, height, data, pitch) : NULL;
-		if (!t->tex[0]) {
-			log_hr(true, "D3D9: a texture could not be created", E_FAIL);
-			free(t);
-			return NULL;
-		}
-		return t;
-	}
 
 	HRESULT hr = S_OK;
 #ifdef _XBOX
@@ -393,7 +442,7 @@ Rd3dTexture *rd3d_texture_create(int width, int height, Rd3dFormat format, Rd3dU
 		hr = s_dev->CreateTexture(width, height, 1, 0, t->format, D3DPOOL_DEFAULT, &t->tex[0], NULL);
 		if (SUCCEEDED(hr))
 			hr = s_dev->CreateTexture(width, height, 1, 0, t->format, D3DPOOL_SYSTEMMEM, &temp, NULL);
-		if (SUCCEEDED(hr) && data && fill_texture(temp, false, data, pitch, width * t->bytes, height))
+		if (SUCCEEDED(hr) && data && fill_texture(temp, 0, false, data, pitch, width * t->bytes, height))
 			hr = s_dev->UpdateTexture(temp, t->tex[0]);
 		SAFE_RELEASE(temp);
 	}
@@ -418,7 +467,7 @@ void rd3d_texture_update(Rd3dTexture *t, const void *data, int pitch) {
 		/* it's another texture for the device */
 		s_appliedValid = false;
 	}
-	fill_texture(t->tex[t->current], t->dynamic, data, pitch, t->width * t->bytes, t->height);
+	fill_texture(t->tex[t->current], 0, t->dynamic, data, pitch, t->width * t->bytes, t->height);
 }
 
 void rd3d_texture_destroy(Rd3dTexture *t) {
@@ -449,6 +498,41 @@ static void multiply_row(float out[4], const float *a, int row, const float *b) 
 		out[c] = a[row] * b[c * 4] + a[4 + row] * b[c * 4 + 1] + a[8 + row] * b[c * 4 + 2] + a[12 + row] * b[c * 4 + 3];
 }
 
+static void apply_view(const Area &a) {
+	if (!memcmp(&a, &s_appliedView, sizeof(a)))
+		return;
+	D3DVIEWPORT9 vp;
+	vp.X = a.x;
+	vp.Y = a.y;
+	vp.Width = a.width;
+	vp.Height = a.height;
+	vp.MinZ = 0.0f;
+	vp.MaxZ = 1.0f;
+	s_dev->SetViewport(&vp);
+	const bool whole = (a.x == 0 && a.y == 0 && a.width == s_width && a.height == s_height);
+	if (!whole) {
+		RECT rect;
+		rect.left = a.x;
+		rect.top = a.y;
+		rect.right = a.x + a.width;
+		rect.bottom = a.y + a.height;
+		s_dev->SetScissorRect(&rect);
+	}
+	s_dev->SetRenderState(D3DRS_SCISSORTESTENABLE, !whole);
+	s_appliedView = a;
+	s_alpha = -1.0f; /* its constant has the size of a pixel too */
+}
+
+/* Clearing and copying are for the whole image */
+static void apply_whole_view() {
+	Area a;
+	a.x = 0;
+	a.y = 0;
+	a.width = s_width;
+	a.height = s_height;
+	apply_view(a);
+}
+
 static void apply_constants(const Rd3dState &st) {
 	if (s_matricesDirty) {
 		float c[7][4];
@@ -467,8 +551,8 @@ static void apply_constants(const Rd3dState &st) {
 	}
 	if (st.alpha != s_alpha) {
 		float params[4];
-		params[0] = -1.0f / s_width;
-		params[1] = 1.0f / s_height;
+		params[0] = -1.0f / s_appliedView.width;
+		params[1] = 1.0f / s_appliedView.height;
 		params[2] = st.alpha;
 		params[3] = 0.0f;
 		s_dev->SetVertexShaderConstantF(VSC_PARAMS, params, 1);
@@ -509,7 +593,7 @@ static void apply_state(const Rd3dState &st) {
 #define CHANGED(f) (all || old.f != st.f)
 #define RS(s, v) s_dev->SetRenderState(s, v)
 
-	LPDIRECT3DVERTEXSHADER9 vs = st.lighting ? s_vsLit[s_lightCount > 4] : st.program == RD3D_PROGRAM_BOUNDED ? s_vsBounded : s_vsColor;
+	LPDIRECT3DVERTEXSHADER9 vs = st.lighting ? s_vsLit[s_lightCount > 4] : (st.program == RD3D_PROGRAM_BOUNDED || st.program == RD3D_PROGRAM_FADE) ? s_vsBounded : s_vsColor;
 	if (all || vs != s_appliedVS) {
 		s_dev->SetVertexShader(vs);
 		s_appliedVS = vs;
@@ -520,19 +604,24 @@ static void apply_state(const Rd3dState &st) {
 		Rd3dTexture *t = st.texture ? st.texture : s_white;
 		t->used = s_frameNumber;
 		s_dev->SetTexture(0, t->tex[t->current]);
+		if (all || (t->levels > 1) != s_appliedLevels) {
+			s_appliedLevels = t->levels > 1;
+			s_dev->SetSamplerState(0, D3DSAMP_MIPFILTER, s_appliedLevels ? D3DTEXF_POINT : D3DTEXF_NONE);
+		}
 	}
 	if (CHANGED(linear)) {
 		s_dev->SetSamplerState(0, D3DSAMP_MINFILTER, st.linear ? D3DTEXF_LINEAR : D3DTEXF_POINT);
 		s_dev->SetSamplerState(0, D3DSAMP_MAGFILTER, st.linear ? D3DTEXF_LINEAR : D3DTEXF_POINT);
 	}
 	if (CHANGED(wrap)) {
-		s_dev->SetSamplerState(0, D3DSAMP_ADDRESSU, st.wrap ? D3DTADDRESS_WRAP : D3DTADDRESS_CLAMP);
-		s_dev->SetSamplerState(0, D3DSAMP_ADDRESSV, st.wrap ? D3DTADDRESS_WRAP : D3DTADDRESS_CLAMP);
+		const DWORD mode = st.wrap == RD3D_WRAP_MIRROR ? D3DTADDRESS_MIRROR : st.wrap ? D3DTADDRESS_WRAP : D3DTADDRESS_CLAMP;
+		s_dev->SetSamplerState(0, D3DSAMP_ADDRESSU, mode);
+		s_dev->SetSamplerState(0, D3DSAMP_ADDRESSV, mode);
 	}
 	if (CHANGED(blend)) {
 		RS(D3DRS_ALPHABLENDENABLE, st.blend != RD3D_BLEND_OFF);
 		if (st.blend != RD3D_BLEND_OFF) {
-			RS(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+			RS(D3DRS_SRCBLEND, st.blend == RD3D_BLEND_PREMULTIPLIED ? D3DBLEND_ONE : D3DBLEND_SRCALPHA);
 			RS(D3DRS_DESTBLEND, st.blend == RD3D_BLEND_ADD ? D3DBLEND_ONE : D3DBLEND_INVSRCALPHA);
 			/* On Xbox 360 the alpha channel always has factors of its own */
 			RS(D3DRS_SRCBLENDALPHA, D3DBLEND_ONE);
@@ -557,14 +646,15 @@ static void apply_state(const Rd3dState &st) {
 	if (CHANGED(stencil)) {
 		RS(D3DRS_STENCILENABLE, st.stencil != RD3D_STENCIL_OFF);
 		if (st.stencil != RD3D_STENCIL_OFF) {
+			const bool once = (st.stencil == RD3D_STENCIL_ONCE);
 			const DWORD op = (st.stencil == RD3D_STENCIL_MARK) ? D3DSTENCILOP_REPLACE : D3DSTENCILOP_KEEP;
 			RS(D3DRS_STENCILFUNC, st.stencil == RD3D_STENCIL_MARK ? D3DCMP_ALWAYS : D3DCMP_EQUAL);
-			RS(D3DRS_STENCILREF, 1);
+			RS(D3DRS_STENCILREF, once ? 0 : 1);
 			RS(D3DRS_STENCILMASK, 0xFF);
 			RS(D3DRS_STENCILWRITEMASK, 0xFF);
 			RS(D3DRS_STENCILFAIL, op);
 			RS(D3DRS_STENCILZFAIL, op);
-			RS(D3DRS_STENCILPASS, op);
+			RS(D3DRS_STENCILPASS, once ? D3DSTENCILOP_INCRSAT : op);
 		}
 	}
 	if (CHANGED(offset_slope) || CHANGED(offset_units)) {
@@ -627,6 +717,7 @@ static void flush() {
 #ifndef _XBOX
 	unlock_vb();
 #endif
+	apply_view(s_view);
 	apply_constants(s_batch);
 	apply_state(s_batch);
 	s_dev->DrawPrimitive(s_batch.primitive == RD3D_LINES ? D3DPT_LINELIST : D3DPT_TRIANGLELIST, s_batchStart, s_batchCount / per);
@@ -661,6 +752,7 @@ static void draw_whole(LPDIRECT3DTEXTURE9 tex, bool linear) {
 	int i;
 
 	flush();
+	apply_whole_view();
 	memset(v, 0, sizeof(v));
 	for (i = 0; i < 4; i++) {
 		v[i].u = (float)(i & 1);
@@ -710,17 +802,10 @@ static void open_frame(bool restore) {
 	s_dev->SetRenderTarget(0, s_frameSurface[s_front ^ 1]);
 #endif
 	s_dev->SetDepthStencilSurface(s_depth);
-	D3DVIEWPORT9 vp;
-	vp.X = 0;
-	vp.Y = 0;
-	vp.Width = s_width;
-	vp.Height = s_height;
-	vp.MinZ = 0.0f;
-	vp.MaxZ = 1.0f;
-	s_dev->SetViewport(&vp);
+	memset(&s_appliedView, 0, sizeof(s_appliedView));
+	apply_whole_view();
 	s_dev->SetVertexDeclaration(s_decl);
 	s_dev->SetStreamSource(0, s_vb[s_vbIndex], 0, sizeof(Rd3dVertex));
-	RS(D3DRS_SCISSORTESTENABLE, FALSE);
 	RS(D3DRS_BLENDOP, D3DBLENDOP_ADD);
 	s_dev->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
 #ifdef _XBOX
@@ -754,6 +839,7 @@ static void open_frame(bool restore) {
 
 static void resolve_to(LPDIRECT3DTEXTURE9 tex) {
 #ifdef _XBOX
+	apply_whole_view();
 	D3DRECT rect;
 	D3DPOINT point;
 	rect.x1 = 0;
@@ -779,7 +865,22 @@ void rd3d_clear(bool color, bool depth, bool stencil) {
 	flush();
 	DWORD flags = (color ? D3DCLEAR_TARGET : 0) | (depth ? D3DCLEAR_ZBUFFER : 0) | (stencil ? D3DCLEAR_STENCIL : 0);
 	if (flags)
+		apply_whole_view();
+	if (flags)
 		s_dev->Clear(0, NULL, flags, 0xFF000000, 1.0f, 0);
+}
+
+void rd3d_set_viewport(int x, int y, int width, int height) {
+	Area a;
+	a.x = x < 0 ? 0 : x;
+	a.y = y < 0 ? 0 : y;
+	a.width = (x + width > s_width ? s_width : x + width) - a.x;
+	a.height = (y + height > s_height ? s_height : y + height) - a.y;
+	if (a.width <= 0 || a.height <= 0 || !memcmp(&a, &s_view, sizeof(a)))
+		return;
+	if (s_batchCount)
+		flush();
+	s_view = a;
 }
 
 void rd3d_set_matrices(const float modelview[16], const float projection[16]) {
@@ -870,6 +971,7 @@ static Rd3dTexture *create_target_texture() {
 	t->height = s_height;
 	t->format = D3DFMT_A8R8G8B8;
 	t->bytes = 4;
+	t->levels = 1;
 	t->count = 1;
 #ifdef _XBOX
 	HRESULT hr = s_dev->CreateTexture(s_width, s_height, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &t->tex[0], NULL);
@@ -1028,7 +1130,7 @@ static void release_all() {
 	SAFE_RELEASE(s_vsBounded);
 	SAFE_RELEASE(s_vsLit[0]);
 	SAFE_RELEASE(s_vsLit[1]);
-	for (i = 0; i < 4; i++)
+	for (i = 0; i < 5; i++)
 		SAFE_RELEASE(s_ps[i]);
 	SAFE_RELEASE(s_decl);
 	s_active = false;
@@ -1050,6 +1152,7 @@ static bool create_all() {
 	    !compile("vs_lit8", "vs_3_0", &s_vsLit[1], NULL) ||
 	    !compile("vs_bounded", "vs_3_0", &s_vsBounded, NULL) ||
 	    !compile("ps_bounded", "ps_3_0", NULL, &s_ps[RD3D_PROGRAM_BOUNDED]) ||
+	    !compile("ps_fade", "ps_3_0", NULL, &s_ps[RD3D_PROGRAM_FADE]) ||
 	    !compile("ps_color", "ps_3_0", NULL, &s_ps[RD3D_PROGRAM_COLOR]) ||
 	    !compile("ps_depth", "ps_3_0", NULL, &s_ps[RD3D_PROGRAM_DEPTH]) ||
 	    !compile("ps_grey", "ps_3_0", NULL, &s_ps[RD3D_PROGRAM_GREY]))
@@ -1100,6 +1203,10 @@ bool rd3d_main_poll(void) {
 		retro_d3d_log(false, "D3D9: the frontend has no Direct3D device to share");
 		return true;
 	}
+	s_view.x = 0;
+	s_view.y = 0;
+	s_view.width = s_width;
+	s_view.height = s_height;
 	s_vbIndex = 0;
 	s_vbUsed = 0;
 	s_batchCount = 0;
@@ -1156,9 +1263,11 @@ bool rd3d_active(void) { return false; }
 void rd3d_image_size(unsigned *width, unsigned *height) { *width = *height = 0; }
 bool rd3d_main_poll(void) { return false; }
 Rd3dTexture *rd3d_texture_create(int, int, Rd3dFormat, Rd3dUsage, const void *, int) { return NULL; }
+Rd3dTexture *rd3d_texture_create_levels(int, int, int, const uint32_t *const *) { return NULL; }
 void rd3d_texture_update(Rd3dTexture *, const void *, int) {}
 void rd3d_texture_destroy(Rd3dTexture *) {}
 void rd3d_clear(bool, bool, bool) {}
+void rd3d_set_viewport(int, int, int, int) {}
 void rd3d_set_matrices(const float *, const float *) {}
 void rd3d_set_lights(const Rd3dLight *, int) {}
 Rd3dVertex *rd3d_vertices(const Rd3dState &, int) { return NULL; }

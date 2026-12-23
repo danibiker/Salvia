@@ -623,7 +623,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
 		"scummvm_3d_renderer",
 		"Video > 3D renderer (Restart)",
 		"3D renderer (Restart)",
-		"Who draws the 3D games (Grim Fandango, Escape from Monkey Island). Direct3D uses the graphics card; the software renderer is much slower.",
+		"Who draws the 3D games (Grim Fandango, Escape from Monkey Island, The Longest Journey). Direct3D uses the graphics card; the software renderer is much slower.",
 		NULL,
 		"video",
 		{

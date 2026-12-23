@@ -2084,6 +2084,7 @@ engines/stark/formats/tm.cpp
 engines/stark/formats/xarc.cpp
 engines/stark/formats/xmg.cpp
 engines/stark/formats/xrc.cpp
+engines/stark/gfx/d3d9.cpp
 engines/stark/gfx/driver.cpp
 engines/stark/gfx/opengl.cpp
 engines/stark/gfx/openglactor.cpp

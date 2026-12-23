@@ -37,7 +37,7 @@ Salida: `scummvm\<Configuración>\<Plataforma>\scummvm.lib`.
 
 * **SCUMM** (incluye v7/v8 y HE): `ENABLE_SCUMM=STATIC_PLUGIN;ENABLE_SCUMM_7_8;ENABLE_HE`
 * **Blade Runner**: `ENABLE_BLADERUNNER=STATIC_PLUGIN`
-* **The Longest Journey** (`stark`, TinyGL + FreeType): `ENABLE_STARK=STATIC_PLUGIN`
+* **The Longest Journey** (`stark`, Direct3D o TinyGL, y FreeType): `ENABLE_STARK=STATIC_PLUGIN`
 * **Grim Fandango** y **Escape from Monkey Island** (`grim`, Direct3D o TinyGL):
   `ENABLE_GRIM=STATIC_PLUGIN;ENABLE_MONKEY4`. Necesitan `grim-patch.lab` y
   `monkey4-patch.m4b` (de `dists/engine-data`) en la carpeta `extra` de ScummVM.
@@ -68,12 +68,10 @@ Salida: `scummvm\<Configuración>\<Plataforma>\scummvm.lib`.
   `neverhood.dat`, `ultima.dat` y `ultima8.dat`. Ya están copiados en `DistroWin\system`; en la Xbox 360 hay
   que copiarlos a `game:\system`.
 
-**Blade Runner** y **The Longest Journey** solo se
-compilan en Win32: en Xbox 360 van (o se espera que vayan, en el caso de The
-Longest Journey, también 3D con TinyGL) demasiado lentos por ahora. `gen_vcxproj.py` (lista
-`WIN32_ONLY_ENGINES`) marca sus fuentes como `ExcludedFromBuild` para la
-plataforma Xbox 360 y no define allí sus `ENABLE_*`, así que tampoco se enlaza
-su detección. Para volver a activarlos, quitarlos de esa lista y regenerar.
+**Blade Runner** solo se compila en Win32: en Xbox 360 va demasiado lento por
+ahora. `gen_vcxproj.py` (lista `WIN32_ONLY_ENGINES`) marca sus fuentes como `ExcludedFromBuild` para la
+plataforma Xbox 360 y no define allí su `ENABLE_*`, así que tampoco se enlaza
+su detección. Para volver a activarlo, quitarlo de esa lista y regenerar.
 
 `engines/plugins_table.h` y `engines/detection_table.h` (generados por el
 `configure` de ScummVM) son genéricos: para añadir un motor basta con añadir su
@@ -91,7 +89,7 @@ Larry 7 y Grim Fandango en Windows; The Secret of Monkey Island en Xbox 360.
 |-----------------------------------------|:-------:|:--------:|
 | SCUMM (con v7/v8 y HE)                  | Sí      | Sí       |
 | SCI (con SCI32)                         | Sí      | Sí       |
-| Stark (The Longest Journey)             | Sí      | No       |
+| Stark (The Longest Journey)             | Sí      | Sí       |
 | Blade Runner                            | Sí      | No       |
 | Grim (Grim Fandango, Escape from Monkey Island) | Sí | Sí     |
 | Clásicos de prioridad 1 y 2 y Ultima (26 motores, ver arriba) | Sí | Sí |
@@ -179,9 +177,12 @@ Larry 7 y Grim Fandango en Windows; The Secret of Monkey Island en Xbox 360.
   se compila Theora). Necesita `grim-patch.lab` en la carpeta `system`.
 * Escape from Monkey Island (PC). Necesita `monkey4-patch.m4b`.
 
+**Stark** (con Direct3D, ver Notas)
+
+* The Longest Journey: versión original, Steam y GOG.
+
 ### Solo Windows
 
-* **The Longest Journey** (`stark`): versión original, Steam y GOG.
 * **Blade Runner**: versión original de 1997 (CD o DVD) y la versión con el
   contenido restaurado (`bladerunner-final`).
 
@@ -224,17 +225,20 @@ Larry 7 y Grim Fandango en Windows; The Secret of Monkey Island en Xbox 360.
   `engine`, `gameid`, `language` y `platform`. Se regenera cada vez, así que
   siempre coincide con los hooks creados (incluidos duplicados como
   `monkey-es-1` y targets renombrados).
-* Direct3D (`USE_SALVIA_D3D9`): Grim Fandango y Escape from Monkey Island se
-  dibujan con el `IDirect3DDevice9` de Salvia (environment 30002) en una textura
-  que se le entrega (30003). `libretro-d3d9.cpp` es la capa genérica (EDRAM y
-  `Resolve` en la 360, render targets en Windows; triángulos, luces, texturas) y
-  `engines/grim/gfx_d3d9.cpp` el renderer del motor. Opciones del core: "3D
-  renderer" (Direct3D o Software, que es TinyGL) y "3D resolution" (640x480,
-  960x720 por defecto, 1280x960). Si el frontend no da un device se usa TinyGL.
+* Direct3D (`USE_SALVIA_D3D9`): Grim Fandango, Escape from Monkey Island y The
+  Longest Journey se dibujan con el `IDirect3DDevice9` de Salvia (environment
+  30002) en una textura que se le entrega (30003). `libretro-d3d9.cpp` es la
+  capa genérica (EDRAM y `Resolve` en la 360, render targets en Windows;
+  triángulos, luces, texturas); los renderers de los motores son
+  `engines/grim/gfx_d3d9.cpp` y `engines/stark/gfx/d3d9.cpp`. Opciones del core:
+  "3D renderer" (Direct3D o Software, que es TinyGL) y "3D resolution" (640x480,
+  960x720 por defecto, 1280x960; en The Longest Journey también los textos se
+  dibujan a esa resolución). Si el frontend no da un device se usa TinyGL.
   Con la GUI de ScummVM o el teclado virtual en pantalla se vuelve un momento a
   la imagen por software. La DLL del core necesita la marca `d3d` en
   `coredll\cores.txt`.
-* Estos dos juegos no admiten savestates: solo guardan desde su menú.
+* Grim Fandango y Escape from Monkey Island no admiten savestates: solo guardan
+  desde su menú. The Longest Journey sí.
 * Ajustes de los juegos abiertos desde Salvia: si el hook no corresponde a un
   target de `scummvm.ini`, ScummVM crea uno temporal con el id del juego y antes
   perdía sus ajustes al salir (teclas, volúmenes, la verificación de ficheros ya
@@ -270,7 +274,7 @@ motor y hoja **Otros que no funcionan** con los casos de abajo.
 
 ### Solo en Xbox 360 (motores excluidos)
 
-The Longest Journey y Blade Runner (original y con contenido restaurado).
+Blade Runner (original y con contenido restaurado).
 
 ### En ninguna plataforma, aunque su motor esté compilado
 

@@ -112,6 +112,9 @@ public:
 	/** Convert a coordinate from current to original resolution */
 	Common::Point convertCoordinateCurrentToOriginal(const Common::Point &point) const;
 
+	/** Convert a coordinate of the events to the current resolution */
+	virtual Common::Point convertSystemToCurrent(const Common::Point &point) const { return point; }
+
 	/** Scale a width value from original resolution to current resolution */
 	uint scaleWidthOriginalToCurrent(uint width) const;
 
@@ -153,6 +156,9 @@ public:
 	static const int32 kGameViewportWidth = 640;
 
 protected:
+	/** Size of the image being drawn */
+	virtual void getOutputSize(int32 &width, int32 &height) const;
+
 	Common::Rect _screenViewport;
 	bool         _computeLights;
 };
