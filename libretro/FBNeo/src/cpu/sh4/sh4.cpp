@@ -806,6 +806,42 @@ void Sh3BurnCycles(INT32 cycles)
 	sh3_total_cycles += cycles;
 }
 
+#ifdef _XBOX
+// [liujiny 3670b17] CV1000: espera de la CPU mientras el blitter ocupa el bus.
+// Descontarla de golpe (Sh3BurnCycles) retrasaba los timers y sus interrupciones, y
+// el juego pedia tarde la siguiente pista de musica (ddpdfk, mmpork). Ahora lo que no
+// cabe en el slice actual se reparte entre los siguientes. El driver aporta el
+// contador, valido solo durante DrvFrame, y guarda el resto en nExtraCycles.
+static INT32 *sh3_blit_wait;
+void Sh3SetBlitWait(INT32 *remaining) { sh3_blit_wait = remaining; }
+
+void Sh3BurnBlitCycles(INT32 cycles)
+{
+	if (!sh3_blit_wait) {
+		Sh3BurnCycles(cycles);
+		return;
+	}
+	const INT32 left = m_sh4_icount > 0 ? m_sh4_icount : 0;
+	const INT32 now = cycles < left ? cycles : left;
+	Sh3BurnCycles(now);
+	if (cycles - now > *sh3_blit_wait) *sh3_blit_wait = cycles - now;
+}
+
+// Consume la espera pendiente en este slice y avanza los timers. Si hay una
+// interrupcion por atender devuelve 0 para que la CPU la sirva: ese tiempo transcurre
+// a la vez que el blitter.
+static int sh3_wait_slice(int budget)
+{
+	if (!sh3_blit_wait || *sh3_blit_wait <= 0 || budget <= 0) return 0;
+	const int elapsed = *sh3_blit_wait < budget ? *sh3_blit_wait : budget;
+	*sh3_blit_wait -= elapsed;
+	if (m_test_irq || m_delay || (m_sr & BL)) return 0;
+	sh3_total_cycles += elapsed;
+	sh4_run_timers(elapsed);
+	return elapsed;
+}
+#endif
+
 INT32 Sh3GetRemainingCycles()
 {
 	return m_sh4_icount;
@@ -4886,7 +4922,14 @@ static int Sh3Run_normal(int cycles)
 
 int Sh3Run(int cycles)
 {
-	return (timer_granularity == 0) ? Sh3Run_normal(cycles) : Sh3Run_timerhack(cycles);
+#ifdef _XBOX
+	const int wait = sh3_wait_slice(cycles);
+	if (wait && wait == cycles) return wait;
+	cycles -= wait;
+#else
+	const int wait = 0;
+#endif
+	return wait + ((timer_granularity == 0) ? Sh3Run_normal(cycles) : Sh3Run_timerhack(cycles));
 }
 
 #if 0

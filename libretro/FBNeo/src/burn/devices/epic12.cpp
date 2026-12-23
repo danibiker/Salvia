@@ -1250,7 +1250,7 @@ static void gfx_exec_write(UINT32 data)
 #ifdef _XBOX
 					// ibara360 architecture: CV1000 Blitter SDRAM bus contention stalls the SH-3 CPU.
 					if (dips && !(dips[1] & 0x08)) {
-						Sh3BurnCycles(cycles);
+						Sh3BurnBlitCycles(cycles);
 					}
 #endif
 				}

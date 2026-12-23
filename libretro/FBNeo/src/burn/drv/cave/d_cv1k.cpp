@@ -690,6 +690,18 @@ static INT32 DrvFrame()
 	INT32 nInterleave = 240;
 	INT32 nCyclesTotal[1] = { DriverClock / 60 };
 	INT32 nCyclesDone[1] = { nExtraCycles[0] };
+#ifdef _XBOX
+	// [liujiny 3670b17] Espera del blitter repartida entre slices (ver Sh3BurnBlitCycles).
+	// Solo con "Arcade PCB Fit (Bus Stall)" y "Accurate (Buffis)".
+	INT32 bus_wait = 0;
+	if (!(DrvDips[1] & 0x08) && !(DrvDips[2] & 0x20)) {
+		if (nCyclesDone[0] > 0) {
+			bus_wait = nCyclesDone[0];
+			nCyclesDone[0] = 0;
+		}
+		Sh3SetBlitWait(&bus_wait);
+	}
+#endif
 
 	Sh3Open(0);
 
@@ -705,6 +717,10 @@ static INT32 DrvFrame()
 	}
 
 	nExtraCycles[0] = nCyclesDone[0] - nCyclesTotal[0];
+#ifdef _XBOX
+	Sh3SetBlitWait(NULL);
+	nExtraCycles[0] += bus_wait;
+#endif
 
 	Sh3Close();
 

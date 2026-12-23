@@ -74,6 +74,10 @@ INT32 Sh3TotalCycles();
 INT32 Sh3GetRemainingCycles();
 void Sh3NewFrame();
 void Sh3BurnCycles(INT32 cycles);
+#ifdef _XBOX
+void Sh3SetBlitWait(INT32 *remaining);
+void Sh3BurnBlitCycles(INT32 cycles);
+#endif
 INT32 Sh3Idle(INT32 cycles);
 void Sh3SetEatCycles(INT32 i);
 

@@ -29,26 +29,36 @@ static bool sh3_drc_service_movll(unsigned opcode)
  unsigned idle_ram = 0, idle_pc = 0, device = 2;
  const unsigned handler_pc = (m_delay ? m_pc : m_pc + 2u) & AM;
  bool eligible = false;
- if((opcode & 0xf00fu) == 0x6002u && address < 0xe0000000u) {
-  if(physical == sh3_ppc_state.mirror_watch && sh3_idle_watch_ram && sh3_idle_watch_pc) {
-   // Live idle metadata, including the PC observed AFTER delay-slot prologue.
-   idle_ram = *sh3_idle_watch_ram; idle_pc = *sh3_idle_watch_pc;
-   eligible = (physical == idle_ram) &&
-    ((physical & ~(unsigned)SH3_PAGEM) == sh3_ppc_state.mirror_page) &&
-    ((uintptr_t)sh3_ppc_state.read_mirror >= SH3_MAXHANDLER) &&
-    ((uintptr_t)MemMapR[physical >> SH3_SHIFT] == sh3_ppc_state.mirror_handler);
-  } else {
-   for(unsigned i = 0; i < 2; ++i) {
-    const Sh3DrcDeviceRead &read = sh3_device_reads[i];
-    if(read.callback && physical == read.address &&
-       (uintptr_t)MemMapR[physical >> SH3_SHIFT] == read.handler &&
-       ReadLong[read.handler] == read.callback) {
-     device = i; eligible = true; break;
+ if(address < 0xe0000000u) {
+  if(is_read) {
+   const uintptr_t rmap = (uintptr_t)MemMapR[physical >> SH3_SHIFT];
+   if((uintptr_t)sh3_ppc_state.read_mirror >= SH3_MAXHANDLER &&
+      rmap == sh3_ppc_state.mirror_handler &&
+      (physical & ~(unsigned)SH3_PAGEM) == sh3_ppc_state.mirror_page) {
+    if((opcode & 0xf00fu) == 0x6002u && sh3_idle_watch_ram && sh3_idle_watch_pc) {
+     // Live idle metadata, including the PC observed AFTER delay-slot prologue.
+     idle_ram = *sh3_idle_watch_ram; idle_pc = *sh3_idle_watch_pc;
+     eligible = (physical == sh3_ppc_state.mirror_watch) && (physical == idle_ram);
     }
+   } else if(rmap < SH3_MAXHANDLER) {
+    if((opcode & 0xf00fu) == 0x6002u) {
+     for(unsigned i = 0; i < 2; ++i) {
+      const Sh3DrcDeviceRead &read = sh3_device_reads[i];
+      if(read.callback && physical == read.address &&
+         rmap == read.handler && ReadLong[read.handler] == read.callback) {
+       device = i; break;
+      }
+     }
+    }
+    eligible = (size != 4u) || (ReadLong[rmap] != NULL);
+   }
+  } else {
+   const uintptr_t wmap = (uintptr_t)MemMapW[physical >> SH3_SHIFT];
+   if(wmap < SH3_MAXHANDLER) {
+    eligible = true;
    }
   }
- }
- if(!eligible && address >= SH3_UPPER_REGBASE && address <= SH3_UPPER_REGEND) {
+ } else if(address >= SH3_UPPER_REGBASE && address <= SH3_UPPER_REGEND) {
   eligible = true;
  }
  if(!eligible) {
