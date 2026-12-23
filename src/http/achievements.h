@@ -894,6 +894,10 @@ public:
 		core_descriptor_count = count;
 	}
 
+	/* XOR que hay que aplicar a cada direccion de la RAM del core para verla como
+	 * en un PC (0 = nada). La usan los logros y los cheats de memoria. */
+	static uint32_t memoryByteXor(uint32_t console_id);
+
     // Getters
     const std::string& getUser() const { return ra_user; }
     uint32_t getScore() const { return ra_score; }

@@ -8687,6 +8687,7 @@
     <ClInclude Include="src\audio\musicplayer.h" />
     <ClInclude Include="libs\tinysoundfont\tsf.h" />
     <ClInclude Include="src\beans\structures.h" />
+    <ClInclude Include="src\cheats\cheatlocator.h" />
     <ClInclude Include="src\cheats\cheatmanager.h" />
     <ClInclude Include="src\cheats\rdbreader.h" />
     <ClInclude Include="src\compat\dirent.h" />

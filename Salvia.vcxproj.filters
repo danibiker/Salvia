@@ -538,6 +538,9 @@
     <ClInclude Include="src\io\statesram.h">
       <Filter>Source Files\io</Filter>
     </ClInclude>
+    <ClInclude Include="src\cheats\cheatlocator.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <None Include="DistroWin\assets\i18n\en.ini">

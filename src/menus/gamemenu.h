@@ -145,6 +145,7 @@ class GameMenu : public Engine{
 		FILE_STATUS extractFileFromZip(const std::string& internalPath, const std::string& extractionPath, ZipBrowser& zb, ListMenu &listMenu);
         void showMessage(string);
 		bool updateFps();
+		int translateSystemAchievement();   // id de consola de RetroAchievements del emulador actual
 		CfgLoader * getCfgLoader();
         void setCfgLoader(CfgLoader *cfgLoader);
 	    bool isDebug();
@@ -200,10 +201,11 @@ class GameMenu : public Engine{
 		struct retro_system_av_info getAvInfo();
 		void checkDisplayOptions();
 		void loadBgImageAndTitleEmu();
-		void drawLoadingProgressBar(SDL_Surface*& screen, float progress);
+		void drawLoadingProgressBar(SDL_Surface*& screen, const t_progress &progressData);
 		void loadRetroJoyIni(std::string ruta);
 		void resetRetroJoyIni();
 		void showMessageBox(const std::string& titleMsg, const std::string& gameMsg);
+		void clearMenuImages();
 
     private:
 		std::vector<Message> messages;
@@ -225,6 +227,7 @@ class GameMenu : public Engine{
 		bool     crosshairDrawn[MAX_PLAYERS];
 		Uint32 bkgTextFps;
 		SDL_Surface* fpsSurface;
+		SDL_Rect fpsLineRects[3];   // zonas con texto de fpsSurface: MEM, CPU y FPS
 		SDL_Surface* cpuSurface;
 		SDL_Surface* memSurface;
 		uint32_t lastFpsUpdate;
@@ -244,11 +247,11 @@ class GameMenu : public Engine{
 		CRITICAL_SECTION m_csBox2d;
 		CRITICAL_SECTION m_csSnaptit;
 		CRITICAL_SECTION m_csSynopsis;
+		CRITICAL_SECTION m_csSnapFs;
 		bool             m_csInited;
 		MenuAssetLoader  m_menuAssetLoader;
 
 		bool cargarSystemAchievementTranslation(const std::string& nombreArchivo);
-		int translateSystemAchievement();
 		std::string configButtonsJOY();
 		void processMessages();
 		void processMessagesAchievements();
@@ -274,4 +277,6 @@ class GameMenu : public Engine{
 		string getAssetsDir(const ConfigEmu &emu);
 		std::string reduceWords(const std::string &sentence1, const std::string &sentence2);
 		void loadResources(ListMenu &menuData);
+		void invalidateAssets();
+		std::string lastPackagePath;	// images.bin del sistema que se esta mostrando, exista o no
 };

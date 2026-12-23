@@ -558,6 +558,38 @@ static std::string resolveFirstFileFromCue(const std::string& cuePath) {
 	return resolved;
 }
 
+/* --- Deteccion automatica de byte-swap ---
+ * Cores que emulan CPUs big-endian de 16 bits (Motorola 68000) almacenan
+ * work_ram en orden nativo cuando el host tambien es BE.  Los logros de
+ * RetroAchievements estan escritos contra el layout LE (byte-swapped) que
+ * se usa en PC, asi que en hosts BE necesitamos XOR cada direccion con 1
+ * para intercambiar bytes dentro de cada word de 16 bits.
+ * En hosts LE esto NO es necesario porque el core ya hace el swap.
+ *
+ * Nintendo 64 (MIPS R4300i, big-endian): el core entrega la RDRAM como un
+ * array de u32 en el orden del host.  En PC (mupen64plus, LE), que es donde
+ * se escribieron los logros, cada palabra de 32 bits queda con sus 4 bytes
+ * invertidos respecto a la consola; en Xbox 360 (BE) quedan en el orden de
+ * la N64.  Para ver lo mismo que en PC hay que hacer XOR con 3. */
+uint32_t Achievements::memoryByteXor(uint32_t console_id) {
+#if SALVIA_HOST_IS_BIG_ENDIAN
+	switch (console_id) {
+		case RC_CONSOLE_MEGA_DRIVE:  /* Genesis / Mega Drive (68000) */
+		case RC_CONSOLE_SEGA_CD:     /* Sega CD / Mega CD (68000) */
+		case RC_CONSOLE_SEGA_32X:    /* 32X (68000 + SH-2) */
+		case RC_CONSOLE_SATURN:      /* Saturn: el core guarda la work RAM en words de 16 bits del host */
+			return 1;
+		case RC_CONSOLE_NINTENDO_64: /* RDRAM en palabras de 32 bits */
+			return 3;
+		default:
+			return 0;
+	}
+#else
+	(void)console_id;
+	return 0;
+#endif
+}
+
 void Achievements::load_game(const uint8_t* rom, std::size_t rom_size, std::string path, uint32_t console_id, th_messages& messagesAchievement) {
 	LoadContext* ctx = new LoadContext();
 	ctx->messages = &messagesAchievement;
@@ -568,39 +600,10 @@ void Achievements::load_game(const uint8_t* rom, std::size_t rom_size, std::stri
 
 	current_console_id = console_id;
 
-	/* --- Deteccion automatica de byte-swap ---
-	 * Cores que emulan CPUs big-endian de 16 bits (Motorola 68000) almacenan
-	 * work_ram en orden nativo cuando el host tambien es BE.  Los logros de
-	 * RetroAchievements estan escritos contra el layout LE (byte-swapped) que
-	 * se usa en PC, asi que en hosts BE necesitamos XOR cada direccion con 1
-	 * para intercambiar bytes dentro de cada word de 16 bits.
-	 * En hosts LE esto NO es necesario porque el core ya hace el swap.
-	 *
-	 * Nintendo 64 (MIPS R4300i, big-endian): el core entrega la RDRAM como un
-	 * array de u32 en el orden del host.  En PC (mupen64plus, LE), que es donde
-	 * se escribieron los logros, cada palabra de 32 bits queda con sus 4 bytes
-	 * invertidos respecto a la consola; en Xbox 360 (BE) quedan en el orden de
-	 * la N64.  Para ver lo mismo que en PC hay que hacer XOR con 3. */
-#if SALVIA_HOST_IS_BIG_ENDIAN
-	switch (console_id) {
-		case RC_CONSOLE_MEGA_DRIVE:  /* Genesis / Mega Drive (68000) */
-		case RC_CONSOLE_SEGA_CD:     /* Sega CD / Mega CD (68000) */
-		case RC_CONSOLE_SEGA_32X:    /* 32X (68000 + SH-2) */
-		case RC_CONSOLE_SATURN:      /* Saturn: el core guarda la work RAM en words de 16 bits del host */
-			byte_swap_memory = 1;
-			break;
-		case RC_CONSOLE_NINTENDO_64: /* RDRAM en palabras de 32 bits */
-			byte_swap_memory = 3;
-			break;
-		default:
-			byte_swap_memory = 0;
-			break;
-	}
+	/* Orden de bytes de la RAM del core: ver memoryByteXor(). */
+	byte_swap_memory = memoryByteXor(console_id);
 	LOG_DEBUG("RetroAchievements: console_id=%u, byte_swap_memory=xor %u",
 	          console_id, (unsigned)byte_swap_memory);
-#else
-	byte_swap_memory = 0;
-#endif
 
 	/* Construir mapa de memoria basado en las regiones de la consola */
 	build_memory_map(console_id);
@@ -961,7 +964,7 @@ uint32_t Achievements::read_memory(uint32_t address, uint8_t* buffer, uint32_t n
             if (self.byte_swap_memory) {
                 /* XOR con la mascara: 1 intercambia los bytes de cada word
                  * de 16 bits (68000), 3 invierte los de cada palabra de 32
-                 * bits (N64).  Solo en hosts big-endian; ver load_game(). */
+                 * bits (N64).  Solo en hosts big-endian; ver memoryByteXor(). */
                 const uint32_t mascara = self.byte_swap_memory;
                 uint32_t j;
                 for (j = 0; j < num_bytes; j++)
@@ -1137,12 +1140,13 @@ void Achievements::game_mastered(void)
 	char message[128], submessage[128];
 	Achievements* self = Achievements::instance();
 	const rc_client_game_t* game = rc_client_get_game_info(self->g_client);
+	const std::string estado = LanguageManager::instance()->get(rc_client_get_hardcore_enabled(self->g_client) ? 
+		"menu.achievement.mastered" : "menu.achievement.completed");
 
-	snprintf(message, sizeof(message), "%s %s", 
-      rc_client_get_hardcore_enabled(self->g_client) ? LanguageManager::instance()->get("menu.achievement.mastered") : LanguageManager::instance()->get("menu.achievement.completed"),
-      game->title);
+	// _TRUNCATE garantiza el terminador nulo \0 si el texto es muy largo
+	_snprintf_s(message, sizeof(message), _TRUNCATE, "%s %s", estado.c_str(), game->title);
 
-	snprintf(submessage, sizeof(submessage), "%s (%s)",
+	_snprintf_s(submessage, sizeof(submessage), _TRUNCATE, "%s (%s)",
       rc_client_get_user_info(self->g_client)->display_name,
 	  Constant::formatPlayTime(self->updatePlayTime(self->game_id)).c_str());
 
@@ -1150,8 +1154,9 @@ void Achievements::game_mastered(void)
 	AchievementEventData* data = new AchievementEventData();
 	data->title = message;
 	data->description = submessage;
-	data->badgeUrl = game->badge_url;
-	data->badgeName = game->badge_name;
+	data->badgeUrl = game->badge_url ? game->badge_url : "";
+	data->badgeName = game->badge_name ? game->badge_name : "";
+	data->type = ACH_UNLOCKED;
 	data->id = game->id;
 
 	self->worker.enqueue(AchievementTriggeredThread, (LPVOID)data);
@@ -1161,12 +1166,12 @@ void Achievements::subset_completed(const rc_client_subset_t* subset)
 {
 	char message[128], submessage[128];
 	Achievements* self = Achievements::instance();
+	const std::string estado = LanguageManager::instance()->get(rc_client_get_hardcore_enabled(self->g_client) ? 
+		"menu.achievement.mastered" : "menu.achievement.completed");
 
-	snprintf(message, sizeof(message), "%s %s",
-      rc_client_get_hardcore_enabled(self->g_client) ? LanguageManager::instance()->get("menu.achievement.mastered") : LanguageManager::instance()->get("menu.achievement.completed"),
-      subset->title);
+	_snprintf_s(message, sizeof(message), _TRUNCATE, "%s %s", estado.c_str(), subset->title);
 
-	snprintf(submessage, sizeof(submessage), "%s (%s)",
+	_snprintf_s(submessage, sizeof(submessage), _TRUNCATE, "%s (%s)",
       rc_client_get_user_info(self->g_client)->display_name,
 	  Constant::formatPlayTime(self->updatePlayTime(self->game_id)).c_str());
 
@@ -1174,8 +1179,9 @@ void Achievements::subset_completed(const rc_client_subset_t* subset)
 	AchievementEventData* data = new AchievementEventData();
 	data->title = message;
 	data->description = submessage;
-	data->badgeUrl = subset->badge_url;
+	data->badgeUrl = subset->badge_url ? subset->badge_url : "";
 	data->badgeName = subset->badge_name;
+	data->type = ACH_UNLOCKED;
 	data->id = subset->id;
 
 	self->worker.enqueue(AchievementTriggeredThread, (LPVOID)data);

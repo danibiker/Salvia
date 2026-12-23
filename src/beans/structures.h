@@ -396,6 +396,19 @@ struct GameData {
 	bool isSystem() const { return *cloneof != '\0' && *romof != '\0'; }
 };
 
+struct t_progress{
+	float progress;
+	bool showProgress;
+	std::string title;
+	std::string txt0;
+	std::string txt1;
+	
+	t_progress(){
+		progress = 0;
+		showProgress = true;
+	}
+};
+
 enum FILE_TYPE
 {
 	FT_DIR = 0, 

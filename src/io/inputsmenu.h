@@ -431,12 +431,19 @@ void startSaveThread(ListMenu &listMenu, const std::string& romToLaunch, const F
 	}
 	saveStatus->gh->consoleName = emu->name;
 
-	HANDLE hSaveToDiskThread = CreateThread(NULL, 0, saveToDiskThread, saveStatus, CREATE_SUSPENDED, NULL);
-	if (hSaveToDiskThread) {
-		Constant::setup_and_run_thread(hSaveToDiskThread, IO_THREAD, true);
-	} else {
-		delete saveStatus;
-	}
+	/**TODO: Do it properly in a thread*/
+	//HANDLE hSaveToDiskThread = CreateThread(NULL, 0, saveToDiskThread, saveStatus, CREATE_SUSPENDED, NULL);
+	//if (hSaveToDiskThread) {
+	//	Constant::setup_and_run_thread(hSaveToDiskThread, IO_THREAD, true);
+	//} else {
+	//	delete saveStatus;
+	//}
+	saveToDiskThread(saveStatus);
+}
+
+void freeMenuMemory(ListMenu &listMenu){
+	listMenu.clearCache();
+	gameMenu->clearMenuImages();
 }
 
 int procesarAccionesMenu(ListMenu &listMenu){
@@ -543,6 +550,7 @@ int procesarAccionesMenu(ListMenu &listMenu){
 		startSaveThread(listMenu, romToLaunch, fs);
 
 		if (launch(romToLaunch, deleteTmpDir, game->gameTitle) == 0){
+			freeMenuMemory(listMenu);
 			return 0;
 		}
 	}
@@ -749,6 +757,8 @@ int processInputs(GameMenu*& gameMenu, ListMenu &listMenu, bool generalConfig){
 				gameMenu->clearOverlay();
 				//Volvemos al juego
 				gameMenu->setEmuStatus(gameMenu->getLastStatus());
+				//Make some space freeing some memory used by the menu
+				freeMenuMemory(listMenu);
 				//Update the startPlaying counter
 				if (listMenu.curPos >= 0 && listMenu.curPos < (int)listMenu.filteredGames.size()){
 					auto& game = listMenu.filteredGames.at(listMenu.curPos);

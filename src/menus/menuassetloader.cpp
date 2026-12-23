@@ -12,11 +12,10 @@
  * compara la secuencia entre pasos para cancelar cargas obsoletas en
  * cuanto el usuario sigue navegando.
  *
- * El worker lee filepath + isAttempted sin lock (solo el propio worker
- * los escribe bajo CS, o createMenuImages adquiriendo los CS). El lock
- * se toma unicamente durante addAttempt/adoptSurface (~microsegundos)
- * para que el main thread pueda dibujar bajo TryEnterCriticalSection
- * sin bloquearse.
+ * El lock se toma unicamente para leer filepath + isAttempted (el main
+ * thread los borra en GameMenu::invalidateAssets) y durante
+ * addAttempt/adoptSurface (~microsegundos), para que el main thread
+ * pueda dibujar bajo TryEnterCriticalSection sin bloquearse.
  * ====================================================================== */
 MenuAssetLoader::MenuAssetLoader()
     : m_owner(NULL), m_event(NULL), m_thread(NULL), m_seqSubmitted(0),
@@ -110,6 +109,16 @@ void MenuAssetLoader::submit(const std::string& fileNoExt,
     SetEvent(m_event);
 }
 
+void MenuAssetLoader::cancel()
+{
+    if (!m_started) return;
+
+    EnterCriticalSection(&m_reqCS);
+    m_pendFileNoExt.clear();
+    InterlockedIncrement(&m_seqSubmitted);
+    LeaveCriticalSection(&m_reqCS);
+}
+
 DWORD WINAPI MenuAssetLoader::WorkerProc(LPVOID self_ptr)
 {
     MenuAssetLoader* self = static_cast<MenuAssetLoader*>(self_ptr);
@@ -125,8 +134,10 @@ void MenuAssetLoader::loadMenuImage(const std::string& menuImgId, const std::str
     std::string relPath = menuImgId + sep + fileNoExt + ".png";
     std::string assetsPath = assetsDir + menuImgId + sep + fileNoExt + ".png";
 
+    EnterCriticalSection(m_owner->menuImages[menuImgId].m_objCS);
     const std::string currentPath = m_owner->menuImages[menuImgId].getFilepath();
     const bool prevLoadFailed = m_owner->menuImages[menuImgId].isAttempted(relPath) || m_owner->menuImages[menuImgId].isAttempted(assetsPath);
+    LeaveCriticalSection(m_owner->menuImages[menuImgId].m_objCS);
 
     if (currentPath != relPath && currentPath != assetsPath && !prevLoadFailed) {
         std::size_t outSize = 0;
@@ -142,12 +153,15 @@ void MenuAssetLoader::loadMenuImage(const std::string& menuImgId, const std::str
             surface = Image::loadConvertedSurface(relPath, format);
         }
 
+        /* La cancelacion se mira con el lock cogido: asi una imagen del sistema
+         * anterior no puede colarse despues de invalidateAssets. */
+        EnterCriticalSection(m_owner->menuImages[menuImgId].m_objCS);
         if (m_stop || mySeq != m_seqSubmitted) {
+            LeaveCriticalSection(m_owner->menuImages[menuImgId].m_objCS);
             if (surface) SDL_FreeSurface(surface);
             return;
         }
 
-        EnterCriticalSection(m_owner->menuImages[menuImgId].m_objCS);
         if (binaryMiss) m_owner->menuImages[menuImgId].addAttempt(binaryPath);
         if (surface) {
             m_owner->menuImages[menuImgId].adoptSurface(surface, relPath);
@@ -171,8 +185,10 @@ void MenuAssetLoader::loadMenuText(const std::string& menuTxtId,
     const std::string assetsPath  = assetsDir + menuTxtId + sep + fileNoExt + ".txt";
 
     TextArea& ta       = m_owner->menuTextAreas[menuTxtId];
+    EnterCriticalSection(ta.m_objCS);
     const std::string currentPath    = ta.getFilepath();
     const bool        prevLoadFailed = ta.isAttempted(relPath) || ta.isAttempted(assetsPath);
+    LeaveCriticalSection(ta.m_objCS);
 
     if (!m_workerFont || maxW <= 0
         || currentPath == relPath || currentPath == assetsPath
@@ -189,12 +205,12 @@ void MenuAssetLoader::loadMenuText(const std::string& menuTxtId,
         ? TextArea::wrapTextFileWithFont(assetsPath, m_workerFont, maxW)
         : TextArea::wrapStringWithFont(txt, m_workerFont, maxW);
 
-    if (m_stop || mySeq != m_seqSubmitted)
-        return;
-
     {
-        EnterCriticalSection(m_owner->menuTextAreas[menuTxtId].m_objCS);
-        TextArea& ta = m_owner->menuTextAreas[menuTxtId];
+        EnterCriticalSection(ta.m_objCS);
+        if (m_stop || mySeq != m_seqSubmitted) {
+            LeaveCriticalSection(ta.m_objCS);
+            return;
+        }
         if (useAssets) ta.addAttempt(relPath);
         ta.setFilepath(activePath);
         if (wrapped.empty()) {
@@ -205,7 +221,7 @@ void MenuAssetLoader::loadMenuText(const std::string& menuTxtId,
             ta.resetTicks(m_owner->gameTicks);
             ta.clearAttempts();
         }
-        LeaveCriticalSection(m_owner->menuTextAreas[menuTxtId].m_objCS);
+        LeaveCriticalSection(ta.m_objCS);
     }
 }
 

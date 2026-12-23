@@ -105,9 +105,6 @@ static int g_display_overflow   = 0; /* 1 = integer scale puede salirse de panta
 static int g_display_scale_type = 0; /* 0=reduce,1=increase,2..6=escala fija 1x..5x */
 static int g_texture_width = 0;
 static int g_texture_height = 0;
-static LPDIRECT3DTEXTURE9 s_capTex = NULL;
-static int s_capW   = 0;
-static int s_capH   = 0;
 
 /* >>> TEXTURA EXTERNA: cores que renderizan ellos mismos con Direct3D.
  *
@@ -1193,77 +1190,66 @@ int SDL_XBOX_SetExternalGameTexture(void *texture, int width, int height)
  * entonces el llamante simplemente se queda sin miniatura. */
 int SDL_XBOX_CaptureGameTexture(void *dst, int w, int h)
 {
+	LPDIRECT3DTEXTURE9 capTex  = NULL;
 	LPDIRECT3DSURFACE9 srcSurf = NULL;
 	LPDIRECT3DSURFACE9 dstSurf = NULL;
 	D3DLOCKED_RECT     lr;
 	int                y;
 	HRESULT            hr;
+	int                ok = 0;
 
 	if (!dst || w <= 0 || h <= 0 || !D3D_Device || !g_extGameTex)
 		return 0;
 
-	/* La de destilado, cacheada: una captura no deberia crear una textura
-	 * cada vez, y ademas el tamaño casi nunca cambia. */
-	if (s_capTex && (s_capW != w || s_capH != h))
-	{
-		IDirect3DTexture9_Release(s_capTex);
-		s_capTex = NULL;
-	}
-	if (!s_capTex)
-	{
-		/* LINEAL a proposito: es lo que hace que el LockRect de abajo
-		 * devuelva filas y no bloques. */
-		hr = IDirect3DDevice9_CreateTexture(D3D_Device, w, h, 1, 0,
-		                                    D3DFMT_LIN_A8R8G8B8,
-		                                    D3DPOOL_DEFAULT, &s_capTex, NULL);
-		if (FAILED(hr) || !s_capTex) { s_capTex = NULL; return 0; }
-		s_capW = w;
-		s_capH = h;
-	}
+	/* La de destilado se crea y se suelta en cada captura.  Antes se quedaba
+	 * cacheada, y eran hasta 3,5 MB ocupados el resto de la sesion, tambien
+	 * con otros cores.  Solo se captura al abrir el menu o al guardar estado,
+	 * asi que crearla cada vez no se nota.
+	 *
+	 * LINEAL a proposito: es lo que hace que el LockRect de abajo devuelva
+	 * filas y no bloques. */
+	hr = IDirect3DDevice9_CreateTexture(D3D_Device, w, h, 1, 0,
+	                                    D3DFMT_LIN_A8R8G8B8,
+	                                    D3DPOOL_DEFAULT, &capTex, NULL);
+	if (FAILED(hr) || !capTex) return 0;
 
-	if (FAILED(IDirect3DTexture9_GetSurfaceLevel(g_extGameTex, 0, &srcSurf)) || !srcSurf)
-		return 0;
-	if (FAILED(IDirect3DTexture9_GetSurfaceLevel(s_capTex, 0, &dstSurf)) || !dstSurf)
+	if (SUCCEEDED(IDirect3DTexture9_GetSurfaceLevel(g_extGameTex, 0, &srcSurf)) && srcSurf &&
+	    SUCCEEDED(IDirect3DTexture9_GetSurfaceLevel(capTex, 0, &dstSurf)) && dstSurf)
 	{
-		IDirect3DSurface9_Release(srcSurf);
-		return 0;
-	}
+		/* Destila y escala en una sola llamada.  Con filtro, que esto es una
+		 * miniatura y puede venir de una resolucion mayor. */
+		hr = D3DXLoadSurfaceFromSurface(dstSurf, NULL, NULL, srcSurf, NULL, NULL,
+		                                D3DX_FILTER_LINEAR, 0);
 
-	/* Destila y escala en una sola llamada.  Con filtro, que esto es una
-	 * miniatura y puede venir de una resolucion mayor. */
-	hr = D3DXLoadSurfaceFromSurface(dstSurf, NULL, NULL, srcSurf, NULL, NULL,
-	                                D3DX_FILTER_LINEAR, 0);
-	IDirect3DSurface9_Release(srcSurf);
+		if (SUCCEEDED(hr) &&
+		    SUCCEEDED(IDirect3DSurface9_LockRect(dstSurf, &lr, NULL, D3DLOCK_READONLY)))
+		{
+			/* Fila a fila: el pitch de la superficie no tiene por que ser w*4. */
+			for (y = 0; y < h; ++y)
+			{
+				memcpy((unsigned char *)dst + (size_t)y * (size_t)w * 4,
+				       (unsigned char *)lr.pBits + (size_t)y * (size_t)lr.Pitch,
+				       (size_t)w * 4);
+			}
 
-	if (FAILED(hr))
-	{
-		IDirect3DSurface9_Release(dstSurf);
-		return 0;
+			IDirect3DSurface9_UnlockRect(dstSurf);
+			ok = 1;
+		}
 	}
 
-	if (FAILED(IDirect3DSurface9_LockRect(dstSurf, &lr, NULL, D3DLOCK_READONLY)))
-	{
-		IDirect3DSurface9_Release(dstSurf);
-		return 0;
-	}
-
-	/* Fila a fila: el pitch de la superficie no tiene por que ser w*4. */
-	for (y = 0; y < h; ++y)
-	{
-		memcpy((unsigned char *)dst + (size_t)y * (size_t)w * 4,
-		       (unsigned char *)lr.pBits + (size_t)y * (size_t)lr.Pitch,
-		       (size_t)w * 4);
-	}
-
-	IDirect3DSurface9_UnlockRect(dstSurf);
-	IDirect3DSurface9_Release(dstSurf);
-	return 1;
+	if (dstSurf) IDirect3DSurface9_Release(dstSurf);
+	if (srcSurf) IDirect3DSurface9_Release(srcSurf);
+	IDirect3DTexture9_Release(capTex);
+	return ok;
 }
 
+/* 1 si la imagen del juego la pone el core con su textura, y su tamano.
+ * Tiene que mirar la textura del CORE: antes miraba la de captura, asi que
+ * daba 0 hasta la primera captura y seguia dando 1 con el siguiente core. */
 int SDL_XBOX_hasExternalGameTexture(int *w, int *h){
-	*w = s_capW;
-	*h = s_capH;
-	return s_capTex && s_capW > 0 && s_capH > 0 ? 1 : 0;
+	*w = g_extGameW;
+	*h = g_extGameH;
+	return g_extGameTex && g_extGameW > 0 && g_extGameH > 0 ? 1 : 0;
 }
 
 void SDL_XBOX_SetScreenResolution(int w, int h) {

@@ -9,8 +9,9 @@ typedef unsigned int uint32;
 
 class DeltaRewindBuffer {
 private:
-    uint32* memoryPool;     // Unico bloque fijo reservado al iniciar la aplicacion
-    std::size_t totalPoolWords;  // Capacidad total del bloque en palabras de 32 bits
+    uint32* memoryPool;     // Bloque unico. NULL mientras el juego no use el rewind
+    std::size_t totalPoolWords;  // Capacidad del bloque en palabras de 32 bits (reservado o no)
+    bool prepared;               // InitForGame() ya se ha intentado con el juego actual
 
     uint32* prevState;      // Sub-puntero dentro de memoryPool (Estado de referencia)
     uint32* currState;      // Sub-puntero dentro de memoryPool (Estado temporal)
@@ -33,34 +34,48 @@ private:
     DeltaRewindBuffer& operator=(const DeltaRewindBuffer&);
 
 public:
-    // 1. Llamar UNA SOLA VEZ al iniciar el frontend (ej. 32 * 1024 * 1024)
+    // 1. Llamar UNA SOLA VEZ al iniciar el frontend (ej. 32 * 1024 * 1024).  Solo anota
+    // el tamanyo: el bloque lo reserva InitForGame() si el juego lo va a usar.  Antes se
+    // reservaba aqui y se perdia siempre, aunque el rewind estuviera desactivado: a los
+    // juegos que van justos de RAM en la 360 (CV1000 en FBNeo) les faltaba esa memoria.
     DeltaRewindBuffer(std::size_t totalMemoryBytes)
-        : memoryPool(NULL), totalPoolWords(0),
+        : memoryPool(NULL), totalPoolWords(totalMemoryBytes / sizeof(uint32)), prepared(false),
           prevState(NULL), currState(NULL), ringBuffer(NULL),
           stateWords(0), stateBytes(0), ringCapacity(0),
           head(0), tail(0), usedWords(0),
           rewindButtonPressed(false), saveInterval(2), rewindInterval(1) {
-        
-        if (totalMemoryBytes >= sizeof(uint32) * 4) {
-            totalPoolWords = totalMemoryBytes / sizeof(uint32);
-            memoryPool = new (std::nothrow) uint32[totalPoolWords];
-            
-            if (memoryPool == NULL) {
-                totalPoolWords = 0;
-            }
-        }
     }
 
     // 2. Llamar UNA SOLA VEZ al cerrar el frontend
     ~DeltaRewindBuffer() {
-        if (memoryPool != NULL) {
-            delete[] memoryPool;
-            memoryPool = NULL;
-        }
+        Release();
     }
 
-    // 3. Llamar en cada LoadGame(): Reparte memoryPool sin reservar ni fragmentar RAM
+    // Devuelve la memoria al sistema.  Llamar al cerrar el juego o al desactivar el rewind;
+    // el siguiente InitForGame() vuelve a reservar.
+    void Release() {
+        Clear();
+        delete[] memoryPool;
+        memoryPool = NULL;
+        prevState = NULL;
+        currState = NULL;
+        ringBuffer = NULL;
+        stateWords = 0;
+        stateBytes = 0;
+        ringCapacity = 0;
+        rewindButtonPressed = false;
+        prepared = false;
+    }
+
+    // Si ya se ha llamado a InitForGame() con este juego, haya ido bien o no
+    bool IsPrepared() const {
+        return prepared;
+    }
+
+    // 3. Llamar una vez por juego, si tiene el rewind activado: reserva memoryPool y lo
+    // reparte.  No reserva nada si el estado del core no cabe.
     bool InitForGame(std::size_t serializeSize) {
+        prepared = true;
         Clear();
         prevState = NULL;
         currState = NULL;
@@ -70,7 +85,7 @@ public:
         ringCapacity = 0;
         rewindButtonPressed = false;
 
-        if (memoryPool == NULL || serializeSize == 0) return false;
+        if (serializeSize == 0) return false;
 
         // Redondear hacia arriba a multiplos de 4 bytes (32 bits)
         stateWords = (serializeSize + 3) / 4;
@@ -79,6 +94,14 @@ public:
         if (totalPoolWords <= stateWords * 3) {
             stateWords = 0;
             return false;
+        }
+
+        if (memoryPool == NULL) {
+            memoryPool = new (std::nothrow) uint32[totalPoolWords];
+            if (memoryPool == NULL) {
+                stateWords = 0;
+                return false;
+            }
         }
 
         // Particionamos el bloque unico mediante aritmetica de punteros (coste 0 ms)

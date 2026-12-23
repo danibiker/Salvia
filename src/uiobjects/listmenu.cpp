@@ -85,6 +85,19 @@ void ListMenu::clear(){
 	}
 }
 
+void ListMenu::clearCache(){
+	for (int i=0; i < filteredGames.size(); i++){
+		auto& game = filteredGames[i];
+		SDL_FreeSurface(game->cache);
+		game->cache = NULL;
+	}
+
+	if (selecAlphaRec != NULL){
+		SDL_FreeSurface(selecAlphaRec);
+		selecAlphaRec = NULL;
+	}
+}
+
 std::size_t ListMenu::getNumGames(){
     return filteredGames.size();
 }

@@ -102,6 +102,9 @@ public:
 	int idxIdioma;
 	t_scale_props current_video_settings;
 
+	//Fields loaded at the initializacion code
+	bool firstStart;
+
 private:
 	static const std::string CONFIGFILE; 
 	void initMainConfig();

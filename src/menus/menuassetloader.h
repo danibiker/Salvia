@@ -35,6 +35,9 @@ public:
                 int overlayW,
                 int synopsisMaxW);
 
+    /* Descarta la peticion pendiente y la que este en curso, sin pedir otra. */
+    void cancel();
+
 private:
     static DWORD WINAPI WorkerProc(LPVOID self_ptr);
     void run();

@@ -35,6 +35,7 @@ CfgLoader::CfgLoader(){
 	emuCfgPos = 0;
 	idxRegion = 0;
 	idxIdioma = 0;
+	firstStart = true;
 	loadSavedMenuPos();
 	initMainConfig();
 	loadMainConfig();
@@ -829,7 +830,7 @@ ConfigEmu* CfgLoader::findCfgEmu(std::string execName){
 ConfigEmu* CfgLoader::setCfgEmuForConsoleName(const std::string& consoleName){
 	LOG_DEBUG("Buscando el system %s\n", consoleName.c_str());
 	for (unsigned int i=0; i < emulators.size(); i++){
-		if (emulators.at(i)->config.name.find(consoleName) != std::string::npos){
+		if (emulators.at(i)->config.name == consoleName){
 			LOG_DEBUG("Ejecutable %s\n", emulators.at(i)->config.executable.c_str());
 			emuCfgPos = i;
 			//menuBeforeExit.emuLoaded = emuCfgPos;

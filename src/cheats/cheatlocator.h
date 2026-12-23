@@ -404,16 +404,15 @@ std::string downloadCheatWithProgress(){
 	const int fBig   = Fonts::getLineSkip(Fonts::FONTBIG);
 	const int fSmall = Fonts::getLineSkip(Fonts::FONTSMALL);
 
+	t_progress progressData;
+	progressData.title = LanguageManager::instance()->get("msg.cheats.downloading");
+
 	while (InterlockedExchangeAdd(&g_cheatDone, 0) == 0){
 		if (gameMenu && gameMenu->overlay){
 			gameMenu->fillOverlay(clBackground);
-			Fonts::drawTextCentTransparent(gameMenu->overlay, Fonts::getFont(Fonts::FONTBIG),
-				LanguageManager::instance()->get("msg.cheats.downloading").c_str(),
-				0, -fBig - fSmall, true, true, Constant::colors[clWhite].sdlColor, 0);
-			Fonts::drawTextCentTransparent(gameMenu->overlay, Fonts::getFont(Fonts::FONTSMALL),
-				LanguageManager::instance()->get(cheatStageKey(InterlockedExchangeAdd(&g_cheatStage, 0))).c_str(),
-				0, -fSmall, true, true, Constant::colors[clWhite].sdlColor, 0);
-			gameMenu->drawLoadingProgressBar(gameMenu->overlay, g_cheatProgress);  // barra + % y hace salviaFlip
+			progressData.txt0 = LanguageManager::instance()->get(cheatStageKey(InterlockedExchangeAdd(&g_cheatStage, 0)));
+			progressData.progress = g_cheatProgress;
+			gameMenu->drawLoadingProgressBar(gameMenu->overlay, progressData);  // barra + % y hace salviaFlip
 		}
 		SDL_Delay(30);
 	}

@@ -321,6 +321,14 @@ bool FilePackage::Load(const std::string& packageFile)
     return true;
 }
 
+void FilePackage::Clear()
+{
+    // m_readBuf no se toca: otro hilo puede estar leyendo aun lo que le devolvio GetFile.
+    LockGuard lock(m_cs);
+    m_entries.clear();
+    m_filePath.clear();
+}
+
 const unsigned char* FilePackage::GetFile(const std::string& fileName, std::size_t& outSize)
 {
     LockGuard lock(m_cs);

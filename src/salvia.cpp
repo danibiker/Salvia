@@ -102,7 +102,8 @@ static std::size_t rotation_buffer_size = 0;
 int audio_opened = 0;
 // En tu clase/global:
 volatile bool audio_closing = false;
-// Definir cuanta RAM de Xbox 360 dedicar al rewind (ej. 32 MB)
+// Cuanta RAM se dedica al rewind (ej. 32 MB). Solo se reserva mientras hay un juego que
+// lo usa: ver el principio de updateGame y DeltaRewindBuffer::InitForGame.
 const size_t REWIND_MEMORY_BUDGET = 32 * 1024 * 1024; 
 
 /* Tasa a la que se PIDE abrir el dispositivo de audio.  Se abre una sola vez al
@@ -156,6 +157,8 @@ bool g_currentCoreSupportsNoGame;
 
 bool g_start_from_exception = false;
 static std::string g_excp_emulator_path;
+std::string g_launchData;
+
 
 struct retro_core_variable {
    const char *key;    // Nombre técnico: "nestopia_region"
@@ -401,14 +404,19 @@ static void unescape_newlines(std::string& str) {
     }
 }
 
-void update_load_progress(const char *){
+void update_load_progress(const char * data){
 	//This code is intended to detect loading process for fbanext and mame
 	if (progress_loader.total_rom_files > 0 && gameMenu != NULL && !gameMenu->romLoaded
 	    && gameMenu->overlay != NULL) {
-		float progress;
+		t_progress progressData;
 		progress_loader.current_rom_file++;
-		progress = (float)progress_loader.current_rom_file / (float)progress_loader.total_rom_files;
-		gameMenu->drawLoadingProgressBar(gameMenu->overlay, (progress > 1.0f) ? 1.0f : progress);
+		progressData.progress = (float)progress_loader.current_rom_file / (float)progress_loader.total_rom_files;
+
+		if (progressData.progress > 1.0f) {
+			progressData.progress = 1.0f;
+		}
+
+		gameMenu->drawLoadingProgressBar(gameMenu->overlay, progressData);
 	}
 }
 
@@ -623,7 +631,8 @@ bool extractAndLoadGame(std::string rompath, bool tmpDelete = true){
 
 			if (!container){
 				// Dibujamos la barra inicial al 0%
-				gameMenu->drawLoadingProgressBar(gameMenu->overlay, 0.0f);
+				t_progress progressData;
+				gameMenu->drawLoadingProgressBar(gameMenu->overlay, progressData);
 			}
 			unzipped.errorCode = 0;
 			unzipped.extractedPath = rompath;
@@ -2555,43 +2564,6 @@ void init_audio_output(double sample_rate) {
 	AudioOut::pause(false);
 }
 
-/**
-*
-*/
-std::string initPathAndLog(char** argv){
-	dirutil dir;
-	logger = new Logger(LOG_PATH);
-
-	#if defined(WIN) || defined(DOS) || defined(_XBOX)
-		Constant::tempFileSep[0] = '\\';
-	#else if defined(UNIX)
-		Constant::tempFileSep[0] = '/';
-	#endif
-
-	#ifdef _XBOX
-		Constant::setAppDir(dir.getDirActual() + string(EMU_LIB_NAME) + ".xex");
-	#else
-		Constant::setAppDir(argv[0]);
-	#endif	
-
-	std::size_t pos = Constant::getAppDir().rfind(Constant::getFileSep());
-	if (pos != string::npos && pos < Constant::getAppDir().length()){
-		Constant::setAppExecutable(Constant::getAppDir().substr(pos + 1));
-	}
-
-    Constant::setAppDir(Constant::getAppDir().substr(0, pos));
-    if (!dir.dirExists(Constant::getAppDir().c_str()) || pos == string::npos){
-        Constant::setAppDir(dir.getDirActual());
-    }
-
-	Constant::setExecMethod(launch_spawn);
-
-	LOG_DEBUG("Directorio de app: %s\n", Constant::getAppDir().c_str());
-	LOG_DEBUG("Ejecutable: %s\n", Constant::getAppExecutable().c_str());
-	g_excp_emulator_path = Constant::getAppExecutable();
-	return Constant::getAppDir();
-}
-
 void closeGame(){
 	if (gameMenu->romLoaded){
 		/* IMPORTANTE: NO cerrar el dispositivo de audio entre cargas.
@@ -2672,9 +2644,9 @@ void closeGame(){
 		g_num_mem_descriptors = 0;
 		memset(g_mem_descriptors, 0, sizeof(g_mem_descriptors));
 
-		// Liberar el bufer de rewind ANTES de descargar el juego
+		// Devolver la memoria del rewind: el proximo juego puede no usarlo
 		if (rewindBuffer != NULL) {
-			rewindBuffer->Clear();
+			rewindBuffer->Release();
 		}
 	}
 }
@@ -2766,9 +2738,9 @@ int launchGame(std::string rompath, bool tmpDelete){
 		return 0;
 	}
 
-    if (rewindBuffer != NULL) {
-		// Consultar el tamanyo del savestate al core
-		rewindBuffer->InitForGame(retro_serialize_size());
+	// Juego nuevo: updateGame volvera a preparar el rewind si lo tiene activado
+	if (rewindBuffer != NULL) {
+		rewindBuffer->Release();
 	}
 
 	// En BIOS-only usamos el centinela como rom path: setRomPaths
@@ -2776,15 +2748,17 @@ int launchGame(std::string rompath, bool tmpDelete){
 	// los savestates del shell de la BIOS no machaquen ningun juego.
 	gameMenu->setRomPaths(rompath);
 
-	// Cheats: importar el .cht del juego (formato RetroArch) y aplicarlo al core.
-	// Solo se pasan codigos que el core decodifica (retro_cheat_set). En cores que
-	// dejan esa funcion vacia (pcsxr-360, beetle-vb, 3dox/opera, dosbox...) es no-op.
+	// Cheats: importar el .cht del juego (formato RetroArch). Los de codigo los aplica
+	// el core (retro_cheat_set; en los que dejan esa funcion vacia no hacen nada) y los
+	// de memoria el frontend, en updateGame (CheatManager::applyMemoryCheats).
 	// Cargar la lista de cheats del .cht (formato RetroArch). Arrancan TODOS
 	// desactivados y NO se aplica nada en la carga (como RetroArch con "Apply Cheats
 	// After Load" desactivado): el usuario los activa a mano desde el menu, ya con el
 	// juego arrancado, y se aplican al instante (sApplyCheats). Asi no se parchea la
 	// ROM antes de su checksum de arranque, que colgaba a juegos como Sonic 1.
 	CheatManager::instance()->loadFromFile(resolveCheatPath(romPaths.cht));
+	CheatManager::instance()->setMemoryByteXor(
+		Achievements::memoryByteXor((uint32_t)gameMenu->translateSystemAchievement()));
 	gameMenu->configMenus->poblarCheats(gameMenu->getCfgLoader());
 
 	gameMenu->joystick->updateTypes();
@@ -2851,12 +2825,8 @@ bool loadGameAtStart(int argc, char *argv[]){
 	std::string romToLaunch;
 
 	#ifdef _XBOX
-		DWORD dwLaunchDataSize = 0;    
-		DWORD dwStatus = XGetLaunchDataSize( &dwLaunchDataSize );
-		if( dwStatus == ERROR_SUCCESS ){
-			BYTE* pLaunchData = new BYTE [ dwLaunchDataSize ];
-			dwStatus = XGetLaunchData( pLaunchData, dwLaunchDataSize );
-			romToLaunch = (char*)pLaunchData;
+		if( !g_launchData.empty() ){
+			romToLaunch = g_launchData;
 			#ifdef LIBRETRO_DYNAMIC
 			/* Fuera el "--core=<Core>|": el core ya lo cargo loadDynamicCoreAtStart */
 			CoreDll::takeLaunchParam(romToLaunch);
@@ -2869,7 +2839,7 @@ bool loadGameAtStart(int argc, char *argv[]){
 			} else if (!romToLaunch.empty()) {
 				ret = launchGame(romToLaunch) == 1;	
 			}
-		} else if (dwStatus == ERROR_NOT_FOUND) {
+		} else {
 			// El programa se lanzo normalmente (sin XSetLaunchData)
 			LOG_DEBUG("No se encontraron datos de lanzamiento.\n");
 		}
@@ -2957,9 +2927,24 @@ inline void updateGame() {
 		}
 	}
 
-	const bool canRewind = cfgLoader->getCfgEmu()->enableRewind 
+	const bool wantsRewind = cfgLoader->getCfgEmu()->enableRewind 
                 && !cfgLoader->configMain[cfg::hardcoreRA].valueBool 
                 && (rewindBuffer != NULL);
+
+	/* El bloque del rewind (32 MB) se reserva en el primer frame del juego que lo tiene
+	 * activado, y tambien si se activa con el juego en marcha. Se devuelve al desactivarlo
+	 * o al cerrar el juego. */
+	if (wantsRewind && !rewindBuffer->IsPrepared()) {
+		const std::size_t stateSize = retro_serialize_size();
+		if (rewindBuffer->InitForGame(stateSize))
+			LOG_DEBUG("Rewind: %u MB reservados (estado de %u KB)", (unsigned)(REWIND_MEMORY_BUDGET >> 20), (unsigned)(stateSize >> 10));
+		else
+			LOG_WARN("Rewind: no disponible en este juego (estado de %u KB, o sin memoria)", (unsigned)(stateSize >> 10));
+	} else if (!wantsRewind && rewindBuffer != NULL && rewindBuffer->IsPrepared()) {
+		rewindBuffer->Release();
+	}
+
+	const bool canRewind = wantsRewind && rewindBuffer->IsValid();
 
 	static int frameCounter = 0;
 
@@ -2985,6 +2970,9 @@ inline void updateGame() {
 			frameCounter = 0;
 		}
 	}
+
+	/* Cheats de memoria: como en RetroArch, con el frame del core ya terminado. */
+	CheatManager::instance()->applyMemoryCheats();
 
 #ifdef _XBOX
 	/* Lo que viene (mira, FPS, mensajes) pinta en el overlay.  Aqui la GPU ha
@@ -3301,8 +3289,11 @@ void initObjects(int argc, char *argv[]){
 		logger->errorLevel = L_DEBUG;
 	}
 
-	CurlClient curlClient;
-	curlClient.init();
+	#ifdef _XBOX
+		cfgLoader->firstStart = g_launchData.empty();
+	#else
+		cfgLoader->firstStart = argc <= 1;
+	#endif
 
 	LOG_DEBUG("appdir: %s\n", Constant::getAppDir().c_str());
 	LOG_DEBUG("appexe: %s\n", Constant::getAppExecutable().c_str());
@@ -3346,7 +3337,7 @@ void initObjects(int argc, char *argv[]){
 	listMenu->setLayout(LAYBOXES, gameMenu->overlay->w, gameMenu->overlay->h);
 	tileMap = new TileMap(9, 0, 16, 16);
 	tileMap->load(Constant::getAppDir() + Constant::getFileSep() + "assets" + Constant::getFileSep() + "art" + Constant::getFileSep() + "bricks2.png");
-	rewindBuffer = new (std::nothrow) DeltaRewindBuffer(32 * 1024 * 1024);
+	rewindBuffer = new (std::nothrow) DeltaRewindBuffer(REWIND_MEMORY_BUDGET);
 
 	initializeMenus(*listMenu, *gameMenu, *cfgLoader);
 	
@@ -3368,16 +3359,6 @@ void initObjects(int argc, char *argv[]){
 	ConfigEmu *emu = cfgLoader->getCfgEmu();
 	gameMenu->keyb->setKeyboardLayout(emu->keyboard_type, gameMenu->overlay->w, gameMenu->overlay->h);
 	gameMenu->statesSram.initSaveSystem();
-
-	if (curlClient.getNetInitStat() == NET_NONE){
-		gameMenu->showLangSystemMessage("msg.network.none", 3000);
-	} else if (curlClient.getNetInitStat() == NET_ERROR_IP){
-		gameMenu->showLangSystemMessage("msg.network.noip", 3000);
-	} else if (curlClient.getNetInitStat() == NET_ERROR_WSA){
-		gameMenu->showLangSystemMessage("msg.network.wsa", 3000);
-	} else if (curlClient.getNetInitStat() == NET_ERROR_WINSOCK){
-		gameMenu->showLangSystemMessage("msg.network.winsock", 3000);
-	}
 
 	//Estado inicial del fondo HLSL: el constructor fija EMU_MENU directo,
 	//saltandose setEmuStatus, asi que lo sincronizamos aqui una vez.
@@ -3408,22 +3389,9 @@ static void setDynamicCoreIdentity(const std::string& core){
 * sus extensiones al crearse, y todo lo que Salvia prepara por core sale de ahi.
 * La rom del parametro la sigue leyendo loadGameAtStart, que quita el prefijo.
 */
-static void loadDynamicCoreAtStart(int argc, char *argv[]){
+static void loadDynamicCoreAtStart(std::string launchData){
 	CoreDll::setSelfExecutable(Constant::getAppExecutable());
-
-	std::string param;
-	#ifdef _XBOX
-		DWORD size = 0;
-		if (XGetLaunchDataSize(&size) == ERROR_SUCCESS && size > 0){
-			std::vector<char> data(size + 1, 0);
-			if (XGetLaunchData(&data[0], size) == ERROR_SUCCESS)
-				param = &data[0];
-		}
-	#else
-		if (argc > 1) param = argv[1];
-	#endif
-
-	const std::string core = CoreDll::takeLaunchParam(param);
+	const std::string core = CoreDll::takeLaunchParam(g_launchData);
 	if (core.empty()){
 		LOG_INFO("CoreDll: sin core en el lanzamiento, frontend sin core hasta elegir un juego");
 		return;
@@ -3524,12 +3492,69 @@ bool switchDynamicCore(const std::string& core){
 }
 #endif
 
+/**
+*
+*/
+std::string initPathAndLog(int argc, char** argv){
+	dirutil dir;
+	logger = new Logger(LOG_PATH);
+
+	#if defined(WIN) || defined(DOS) || defined(_XBOX)
+		Constant::tempFileSep[0] = '\\';
+	#else if defined(UNIX)
+		Constant::tempFileSep[0] = '/';
+	#endif
+
+	#ifdef _XBOX
+		Constant::setAppDir(dir.getDirActual() + string(EMU_LIB_NAME) + ".xex");
+	#else
+		Constant::setAppDir(argv[0]);
+	#endif	
+
+	std::size_t pos = Constant::getAppDir().rfind(Constant::getFileSep());
+	if (pos != string::npos && pos < Constant::getAppDir().length()){
+		Constant::setAppExecutable(Constant::getAppDir().substr(pos + 1));
+	}
+
+    Constant::setAppDir(Constant::getAppDir().substr(0, pos));
+    if (!dir.dirExists(Constant::getAppDir().c_str()) || pos == string::npos){
+        Constant::setAppDir(dir.getDirActual());
+    }
+
+	Constant::setExecMethod(launch_spawn);
+
+	LOG_DEBUG("Directorio de app: %s\n", Constant::getAppDir().c_str());
+	LOG_DEBUG("Ejecutable: %s\n", Constant::getAppExecutable().c_str());
+	g_excp_emulator_path = Constant::getAppExecutable();
+
+	#ifdef _XBOX
+		DWORD size = 0;
+		if (XGetLaunchDataSize(&size) == ERROR_SUCCESS && size > 0){
+			BYTE* pLaunchData = new BYTE [ size ];
+			// Solo podemos hacer un XGetLaunchData una vez ya que el sistema copia los datos a tu bufer y 
+			// libera inmediatamente la memoria del kernel (invalidando los datos de lanzamiento)
+			DWORD dwStatus = XGetLaunchData(pLaunchData, size);
+			if (dwStatus == ERROR_SUCCESS){
+				g_launchData =  (char*)pLaunchData;
+				LOG_DEBUG("Launch Data received %s", g_launchData.c_str());
+			} else if (dwStatus == ERROR_NOT_FOUND) {
+				LOG_DEBUG("First start detected");
+			}
+			delete[] pLaunchData;
+		}
+	#else
+		if (argc > 1) g_launchData = argv[1];
+	#endif
+
+	return Constant::getAppDir();
+}
+
 // 1. Creamos una funcion intermedia que ejecute toda la logica de inicializacion de variables.
 // Esta funcion SI puede manejar objetos de C++, std::string, news, etc.
 void initFrontend(int argc, char *argv[]) {
-	initPathAndLog(argv);
+	initPathAndLog(argc, argv);
 	#ifdef LIBRETRO_DYNAMIC
-	loadDynamicCoreAtStart(argc, argv);
+	loadDynamicCoreAtStart(g_launchData);
 	#endif
 	initObjects(argc, argv);
 }

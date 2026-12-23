@@ -80,6 +80,7 @@ class ListMenu : public Object{
         static SDL_Surface* imgText;
         
         void clear();
+		void clearCache();
         std::size_t getNumGames();
         int getScreenNumLines();
         void setLayout(int layout, int screenw, int screenh);

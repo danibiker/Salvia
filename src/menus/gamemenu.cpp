@@ -1,4 +1,5 @@
 #include "gamemenu.h"
+#include <new>
 
 #include <gfx/SDL_gfxPrimitives.h>
 #include <gfx/SDL_rotozoom.h>
@@ -36,9 +37,21 @@ GameMenu::GameMenu(CfgLoader *cfgLoader) : m_csInited(false)
 	gameTicks.ticks = 0;
 
 	this->cfgLoader = cfgLoader;
-	this->initEngine(cfgLoader);
+	if (this->initEngine(cfgLoader) != 0){
+		/* Sin video no se puede seguir: overlay y las fuentes no existen. Se avisa
+		 * y se sale, en vez de reventar mas abajo al usarlos. */
+		LOG_ERROR("No se ha podido iniciar el video. Saliendo...");
+		#ifdef WIN
+			MessageBoxA(NULL, "Salvia could not start the video output.\n\n"
+				"A graphics card with Direct3D 9 and Shader Model 3.0 support is required.", 
+				"Salvia", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+		#endif
+		exit(1);
+	}
 
-	showMessageBox(LanguageManager::instance()->get("msg.loading"), Constant::getAppExecutable());
+	if (!cfgLoader->firstStart){
+		showMessageBox(LanguageManager::instance()->get("msg.loading"), Constant::getAppExecutable());
+	}
 
 	selectedFsImage = 0;
 	fsImage.setX(0);
@@ -51,6 +64,7 @@ GameMenu::GameMenu(CfgLoader *cfgLoader) : m_csInited(false)
 	InitializeCriticalSection(&m_csBox2d);
 	InitializeCriticalSection(&m_csSnaptit);
 	InitializeCriticalSection(&m_csSynopsis);
+	InitializeCriticalSection(&m_csSnapFs);
 	m_csInited = true;
 	m_menuAssetLoader.start(this);
 
@@ -98,6 +112,7 @@ GameMenu::GameMenu(CfgLoader *cfgLoader) : m_csInited(false)
 	}
 
 	fpsSurface = NULL; 
+	memset(fpsLineRects, 0, sizeof(fpsLineRects));
 	cpuSurface = NULL;
 	memSurface = NULL;
 	bg_screenshot = NULL;
@@ -106,9 +121,21 @@ GameMenu::GameMenu(CfgLoader *cfgLoader) : m_csInited(false)
 	lastFpsUpdate = 0;
 	lastMemUpdate = 0;
 	cargarSystemAchievementTranslation(Constant::getAppDir() + ROUTE_ACHIEVEMENT_TRANSLATIONS);
+	CurlClient curlClient;
+	curlClient.init();
 	initAchievements();
 	Launcher::initDrives();
 	joystick->setInfoButtons();
+
+	if (curlClient.getNetInitStat() == NET_NONE){
+		showLangSystemMessage("msg.network.none", 3000);
+	} else if (curlClient.getNetInitStat() == NET_ERROR_IP){
+		showLangSystemMessage("msg.network.noip", 3000);
+	} else if (curlClient.getNetInitStat() == NET_ERROR_WSA){
+		showLangSystemMessage("msg.network.wsa", 3000);
+	} else if (curlClient.getNetInitStat() == NET_ERROR_WINSOCK){
+		showLangSystemMessage("msg.network.winsock", 3000);
+	}
 };
 
 GameMenu::~GameMenu(){
@@ -122,6 +149,7 @@ GameMenu::~GameMenu(){
 		DeleteCriticalSection(&m_csBox2d);
 		DeleteCriticalSection(&m_csSnaptit);
 		DeleteCriticalSection(&m_csSynopsis);
+		DeleteCriticalSection(&m_csSnapFs);
 		m_csInited = false;
 	}
 
@@ -147,6 +175,20 @@ GameMenu::~GameMenu(){
 	Achievements::instance()->shutdown();
 }
 
+void GameMenu::clearMenuImages(){
+	for (auto it = menuImages.begin(); it != menuImages.end(); ++it) {
+		std::string clave = it->first;
+		LOG_DEBUG("Erasing: %s", clave.c_str());
+		Image& image = it->second;
+		EnterCriticalSection(image.m_objCS);
+		image.closeImage();
+		LeaveCriticalSection(image.m_objCS);
+	}
+	this->title_image.closeImage();
+	this->bg_image.closeImage();
+	this->fsImage.closeImage();
+}
+
 /**
  * 
  */
@@ -160,6 +202,7 @@ void GameMenu::createMenuImages(ListMenu &listMenu){
         EnterCriticalSection(&m_csBox2d);
         EnterCriticalSection(&m_csSnaptit);
         EnterCriticalSection(&m_csSynopsis);
+		EnterCriticalSection(&m_csSnapFs);
     }
 
 	title_image.setY(5);
@@ -216,6 +259,7 @@ void GameMenu::createMenuImages(ListMenu &listMenu){
 
     Image imageSnapFs(0, 0, overlay->w, overlay->h);
     menuImages.insert(make_pair(SNAPFS, imageSnapFs));
+	menuImages[SNAPFS].m_objCS = &m_csSnapFs;
 	
 	
 	const int sectionGap = 0;
@@ -260,6 +304,7 @@ void GameMenu::createMenuImages(ListMenu &listMenu){
         LeaveCriticalSection(&m_csSnaptit);
         LeaveCriticalSection(&m_csBox2d);
         LeaveCriticalSection(&m_csSnap);
+		LeaveCriticalSection(&m_csSnapFs);
     }
 }
 
@@ -333,10 +378,14 @@ void GameMenu::refreshScreen(ListMenu &listMenu){
 	}
 
 	if (getEmuStatus() == EMU_MENU_IMAGE_VIEWER){
-		const std::string path = menuImages[FS_IMAGES[selectedFsImage]].getFilepath();
+		//Con el candado de la imagen, porque el worker puede estar sustituyendola
+		Image& selectedImage = menuImages[FS_IMAGES[selectedFsImage]];
+		EnterCriticalSection(selectedImage.m_objCS);
+		const std::string path = selectedImage.getFilepath();
 		if (path != fsImage.getFilepath()){
-			fsImage.cloneSurface(menuImages[FS_IMAGES[selectedFsImage]].getImg(), path, overlay->format);
+			fsImage.cloneSurface(selectedImage.getImg(), path, overlay->format);
 		}
+		LeaveCriticalSection(selectedImage.m_objCS);
 		fsImage.printImage(overlay);
 	} else if (!emu.generalConfig){
 		//Drawing the rest of list and images
@@ -616,6 +665,9 @@ void GameMenu::drawInfoButtons(SDL_Rect &rect){
 	SDL_Surface *txtSrf = SDL_CreateRGBSurface(SDL_SWSURFACE, rect.w, rect.h, overlay->format->BitsPerPixel, 
 			overlay->format->Rmask, overlay->format->Gmask, overlay->format->Bmask, overlay->format->Amask);
 	
+	//Sin memoria: no se pintan los botones y se reintenta en el siguiente frame
+	if (txtSrf == NULL) return;
+
 	const int buttonsColor = clWhite;
 	const int buttonsTransparentColor = clBlack;
 
@@ -684,6 +736,10 @@ void GameMenu::drawInfoButtons(SDL_Rect &rect){
 
 	infoBtnSrf = SDL_CreateRGBSurface(SDL_SWSURFACE, rect.w, rect.h, overlay->format->BitsPerPixel, 
 			overlay->format->Rmask, overlay->format->Gmask, overlay->format->Bmask, overlay->format->Amask);
+	if (infoBtnSrf == NULL){
+		SDL_FreeSurface(txtSrf);
+		return;
+	}
 	SDL_FillRect(infoBtnSrf, NULL, colorkey);
 	
 	SDL_Rect dstRect2 = { (rect.w - drawnRect.w) / 2, 0, 0, 0};
@@ -1223,7 +1279,16 @@ void GameMenu::loadResources(ListMenu &menuData){
 
 	if (dirutil::fileExists(packetAssetsFile.c_str())){
 		filePackage.Load(packetAssetsFile.c_str());
-	} 
+	} else {
+		//Sin esto seguiria cargado el del sistema anterior
+		filePackage.Clear();
+	}
+
+	if (packetAssetsFile != lastPackagePath){
+		//Despues de cambiar el paquete, para que el worker no pueda volver a leer del anterior
+		lastPackagePath = packetAssetsFile;
+		invalidateAssets();
+	}
 	//else {
 	//	filePackage.Pack(dir.getPathPrefix(emu->assets), packetAssetsFile.c_str());
 	//	LOG_DEBUG("Creating assets in %s\n", emu->assets.c_str());
@@ -1233,6 +1298,34 @@ void GameMenu::loadResources(ListMenu &menuData){
 	//Resize the menus if we are showing the navigation bar
 	bool showNavBar = !menuData.listZipped.pathInZip.empty() || !menuData.listZipped.file.empty() || !menuData.listDir.getRelativePath().empty();
 	menuData.resizeMarginTop(showNavBar ? face_h_big : 0, overlay->h);
+}
+
+/**
+* Al cambiar de sistema se olvidan las imagenes y la sinopsis cargadas y los intentos fallidos.
+* El worker identifica cada asset por su ruta relativa (snap\juego.png), que es la misma en todos
+* los sistemas: sin esto, un juego con el mismo nombre conservaria los del sistema anterior.
+*/
+void GameMenu::invalidateAssets(){
+	m_menuAssetLoader.cancel();
+
+	for (auto it = menuImages.begin(); it != menuImages.end(); ++it) {
+		Image& image = it->second;
+		EnterCriticalSection(image.m_objCS);
+		image.closeImage();
+		image.clearAttempts();
+		LeaveCriticalSection(image.m_objCS);
+	}
+
+	auto itSyn = menuTextAreas.find(SYNOPSIS);
+	if (itSyn != menuTextAreas.end()){
+		TextArea& synopsis = itSyn->second;
+		EnterCriticalSection(synopsis.m_objCS);
+		synopsis.clear();
+		synopsis.setFilepath("");
+		synopsis.clearAttempts();
+		LeaveCriticalSection(synopsis.m_objCS);
+	}
+	fsImage.closeImage();
 }
 
 void GameMenu::loadBgImageAndTitleEmu(){
@@ -1624,12 +1717,13 @@ bool GameMenu::updateFps(){
 				const SDL_PixelFormat *fmt = this->overlay->format;
 				fpsSurface = SDL_CreateRGBSurface(SDL_SWSURFACE, allocW, statsH,
 					fmt->BitsPerPixel, fmt->Rmask, fmt->Gmask, fmt->Bmask, fmt->Amask);
-				SDL_SetAlpha(fpsSurface, SDL_RLEACCEL, 0xFF);
+				if (fpsSurface) SDL_SetAlpha(fpsSurface, SDL_RLEACCEL, 0xFF);
 			}
 
 			if (fpsSurface) {
 				// Fondo transparente: al blitear sin SDL_SRCALPHA borra restos previos
 				SDL_FillRect(fpsSurface, NULL, 0);
+				memset(fpsLineRects, 0, sizeof(fpsLineRects));
 
 				const int statsX = this->overlay->w - fpsSurface->w;
 				const int fpsLocalX = rectFps.x - statsX;
@@ -1637,17 +1731,20 @@ bool GameMenu::updateFps(){
 				if (memLine) {
 					SDL_Rect dstMem = { (Sint16)(fpsSurface->w - memLine->w - 3), 0, fpsSurface->w, memLine->h };
 					SDL_FillRect(fpsSurface, &dstMem, bkgTextFps);
+					fpsLineRects[0] = dstMem;   // ya recortado a la superficie
 					SDL_BlitSurface(memLine, NULL, fpsSurface, &dstMem);
 				}
 				if (cpuLine) {
 					SDL_Rect dstCpu = { (Sint16)fpsLocalX, (Sint16)(rectFps.y - cpuLine->h - 1), fpsSurface->w, cpuLine->h };
 					SDL_FillRect(fpsSurface, &dstCpu, bkgTextFps);
+					fpsLineRects[1] = dstCpu;   // ya recortado a la superficie
 					SDL_BlitSurface(cpuLine, NULL, fpsSurface, &dstCpu);
 				}
 		
 				if (fpsLine) {
 					SDL_Rect dstFps = { (Sint16)fpsLocalX, (Sint16)(rectFps.y - 1), fpsSurface->w, (Uint16)rectFps.h };
 					SDL_FillRect(fpsSurface, &dstFps, bkgTextFps);
+					fpsLineRects[2] = dstFps;   // ya recortado a la superficie
 					SDL_BlitSurface(fpsLine, NULL, fpsSurface, &dstFps);
 				}
 			}
@@ -1658,10 +1755,26 @@ bool GameMenu::updateFps(){
 		}
 	}
 
-	// 5. Dibujo: un unico blit 32bpp->32bpp directo sobre el overlay
+	// 5. Dibujo: blit 32bpp->32bpp directo sobre el overlay
 	if (fpsSurface) {
-		SDL_Rect dstStats = { (Sint16)(this->overlay->w - fpsSurface->w), 1, fpsSurface->w, fpsSurface->h };
-		SDL_BlitSurface(fpsSurface, NULL, this->overlay, &dstStats);
+		const int statsX = this->overlay->w - fpsSurface->w;
+		if (getEmuStatus() == EMU_STARTED) {
+			// En juego el overlay no se redibuja y debajo esta la imagen del core:
+			// se copia la superficie entera, y sus pixeles a 0 borran los restos.
+			SDL_Rect dstStats = { (Sint16)statsX, 1, fpsSurface->w, fpsSurface->h };
+			SDL_BlitSurface(fpsSurface, NULL, this->overlay, &dstStats);
+		} else {
+			// En los menus el fondo esta pintado en el propio overlay, que se
+			// redibuja en cada frame: copiar los pixeles a 0 le abriria un hueco
+			// negro.  Solo se copian las zonas con texto.  (Con SDL_SRCALPHA no
+			// vale: SDL conserva el alfa del destino y sobre el fondo HLSL, con el
+			// overlay a 0, el texto no se veria.)
+			for (int i = 0; i < 3; i++) {
+				if (fpsLineRects[i].w == 0 || fpsLineRects[i].h == 0) continue;
+				SDL_Rect dstLine = { (Sint16)(statsX + fpsLineRects[i].x), (Sint16)(1 + fpsLineRects[i].y), 0, 0 };
+				SDL_BlitSurface(fpsSurface, &fpsLineRects[i], this->overlay, &dstLine);
+			}
+		}
 	}
 
 	return shouldUpdateFps;
@@ -1838,7 +1951,7 @@ void GameMenu::processHotkeys(HOTKEYS_LIST hotkey, ListMenu &listMenu){
 			break;
 		case HK_EXIT_GAME:
 			if (!Achievements::instance()->canPause()){
-				showLangSystemMessage(LanguageManager::instance()->get("msg.error.hardcore.pause"), 3000);
+				showLangSystemMessage("msg.error.hardcore.pause", 3000);
 				break;
 			} 
 
@@ -1846,16 +1959,24 @@ void GameMenu::processHotkeys(HOTKEYS_LIST hotkey, ListMenu &listMenu){
 				SDL_FreeSurface(bg_screenshot);
 				bg_screenshot = NULL;
 			}
-			bg_screenshot = clonarPantalla(gameScreen, 180);
+
+			clonarPantallaOrTextura(gameScreen, 180);
 			fillOverlay(clBackground);
 			setEmuStatus(EMU_MENU);
+			
+			//Update assets now because they where freed by clearMenuImages to save memory
+			loadBgImageAndTitleEmu();
+			if (listMenu.curPos >= 0 && (std::size_t)listMenu.curPos < listMenu.filteredGames.size()){
+				listMenu.updateAssets = true;
+				drawSelectedGameAssets(listMenu, listMenu.filteredGames.at(listMenu.curPos));
+			}
 
 			if (listMenu.curPos >= 0 && listMenu.curPos < (int)listMenu.filteredGames.size())
 					listMenu.updateGameTime(*cfgLoader->getCfgEmu(), listMenu.filteredGames[listMenu.curPos]->longFileName);
 			break;
 		case HK_VIEW_MENU:
 			if (!Achievements::instance()->canPause()){
-				showLangSystemMessage(LanguageManager::instance()->get("msg.error.hardcore.pause"), 3000);
+				showLangSystemMessage("msg.error.hardcore.pause", 3000);
 				break;
 			} 
 
@@ -1995,10 +2116,11 @@ struct retro_system_av_info GameMenu::getAvInfo(){
 }
 
 /**
-*
+* Copia de la pantalla del juego para el fondo del menu. Devuelve NULL si no hay memoria
+* (los juegos de CV1000 en la 360 la dejan casi a cero): el menu pinta entonces el fondo liso.
 */
 SDL_Surface* GameMenu::clonarPantalla(SDL_Surface* src, int transparency) {
-    if (!src) return NULL;
+    if (!src || !overlay) return NULL;
 	SDL_Surface* copia = NULL;
 	//Dimensiones y calculo de aspecto
 	Dimension srcDim = {src->w, src->h};
@@ -2011,6 +2133,10 @@ SDL_Surface* GameMenu::clonarPantalla(SDL_Surface* src, int transparency) {
 		copia = SDL_CreateRGBSurface(SDL_SWSURFACE, overlay->w, overlay->h, overlay->format->BitsPerPixel, 
 			overlay->format->Rmask, overlay->format->Gmask, 
 			overlay->format->Bmask, 0);
+		if (!copia) {
+			LOG_WARN("clonarPantalla: sin memoria para el fondo del menu");
+			return NULL;
+		}
 		SDL_BlitSurface(src, NULL, copia, NULL);
 		boxRGBA(copia, 0, 0, copia->w -1, copia->h -1, Constant::colors[clBackground].sdlColor.r, Constant::colors[clBackground].sdlColor.g, Constant::colors[clBackground].sdlColor.b, transparency);
 	} else {
@@ -2020,7 +2146,12 @@ SDL_Surface* GameMenu::clonarPantalla(SDL_Surface* src, int transparency) {
 		
 		double zoomX = (double)dstRect.w / srcDim.w;
 		double zoomY = (double)dstRect.h / srcDim.h;
-		SDL_Surface *tmp2 = zoomSurface(src, zoomX, zoomY, false);
+		SDL_Surface *tmp2 = tmp ? zoomSurface(src, zoomX, zoomY, false) : NULL;
+		if (!tmp2) {
+			LOG_WARN("clonarPantalla: sin memoria para el fondo del menu");
+			if (tmp) SDL_FreeSurface(tmp);
+			return NULL;
+		}
 		SDL_BlitSurface(tmp2, NULL, tmp, &dstRect);
 		SDL_FreeSurface(tmp2);
 
@@ -2034,6 +2165,10 @@ SDL_Surface* GameMenu::clonarPantalla(SDL_Surface* src, int transparency) {
 		copia = SDL_ConvertSurface(tmp, overlay->format, overlay->flags);
 		//copia = SDL_DisplayFormat(tmp);
 		SDL_FreeSurface(tmp);
+		if (!copia) {
+			LOG_WARN("clonarPantalla: sin memoria para el fondo del menu");
+			return NULL;
+		}
 	}
 	// Imagen plana sin transparencias
 	SDL_SetAlpha(copia, SDL_RLEACCEL, 0xFF);
@@ -2046,7 +2181,11 @@ void GameMenu::clonarPantallaOrTextura(SDL_Surface* src, int transparency) {
 	if (SDL_XBOX_hasExternalGameTexture(&widthTex, &heightTex)) {
 		LOG_DEBUG("Has external game texture");
 		const std::size_t total = (std::size_t)widthTex * heightTex * 4;
-		uint8_t *shot = new uint8_t[total];
+		uint8_t *shot = new (std::nothrow) uint8_t[total];
+		if (!shot) {
+			LOG_WARN("clonarPantallaOrTextura: sin memoria para la captura");
+			return;   // bg_screenshot ya es NULL: el menu pinta el fondo liso
+		}
 
 		if (SDL_XBOX_CaptureGameTexture(shot, (int)widthTex, (int)heightTex)) {
 			SDL_Surface *tmp = SDL_CreateRGBSurfaceFrom(
@@ -2205,6 +2344,11 @@ void GameMenu::showSystemMessage(std::string text, uint32_t duration) {
 															overlay->format->Gmask, 
 															overlay->format->Bmask, 
 															overlay->format->Amask);
+	if (msg.cache == NULL){
+		SDL_FreeSurface(line);
+		return;
+	}
+
 	if (!CfgLoader::configMain[cfg::smoothFonts].valueBool)
 		SDL_FillRect(msg.cache, NULL, Constant::colors[clPaleBlue].color);
 	else {
@@ -2247,16 +2391,19 @@ void GameMenu::showProgressMessage(std::string text, float progress, uint32_t du
 		if (text != lastText){
 			if (srfMsg != NULL) SDL_FreeSurface(srfMsg);
 			if (surfaceToScreen != NULL) SDL_FreeSurface(surfaceToScreen);
+			surfaceToScreen = NULL;
 
 			srfMsg = Fonts::renderUtf8Blended(Fonts::getFont(Fonts::FONTBIG), text.c_str(), Constant::colors[clWhite].sdlColor);
-			surfaceToScreen = SDL_CreateRGBSurface(SDL_SWSURFACE, srfMsg->w, srfMsg->h, 
+			if (srfMsg != NULL){
+				surfaceToScreen = SDL_CreateRGBSurface(SDL_SWSURFACE, srfMsg->w, srfMsg->h, 
 																overlay->format->BitsPerPixel,
 																overlay->format->Rmask, 
 																overlay->format->Gmask, 
 																overlay->format->Bmask, 
 																overlay->format->Amask);
-			SDL_SetAlpha(surfaceToScreen, SDL_RLEACCEL, 0xFF);
-			rectBadge.y = this->overlay->h - srfMsg->h - MSG_GAP_Y;
+				rectBadge.y = this->overlay->h - srfMsg->h - MSG_GAP_Y;
+			}
+			if (surfaceToScreen != NULL) SDL_SetAlpha(surfaceToScreen, SDL_RLEACCEL, 0xFF);
 		}
 
 		if (srfMsg != NULL && surfaceToScreen != NULL){
@@ -2414,11 +2561,16 @@ void GameMenu::showAchievementMessage(const std::string &line1Str, const std::st
 		SDL_Surface *line3 = Fonts::renderUtf8Blended(Fonts::getFont(Fonts::FONTSMALL), line3Str.c_str(), Constant::colors[clBlue].sdlColor);
 
 		const int paddingBottom = 10;
-		int maxW = line1->w > line2->w ? line1->w : line2->w;
-		maxW = maxW > line3->w ? maxW : line3->w; 
+		//Una linea es NULL si su texto esta vacio o si no hay memoria
+		int maxW = 0;
+		if (line1 != NULL && line1->w > maxW) maxW = line1->w;
+		if (line2 != NULL && line2->w > maxW) maxW = line2->w;
+		if (line3 != NULL && line3->w > maxW) maxW = line3->w;
 		int line_height, badgeW, badgeH, badgePad;
 		Fonts::getBadgeSize(badgeW, badgeH, badgePad, line_height);
-		maxW = paddingBottom + maxW + badgePad * 3 > overlay->w ? (paddingBottom + maxW + badgePad * 3) - overlay->w : maxW;
+		//Si el texto no cabe, el cartel ocupa el ancho de la pantalla y el texto se corta
+		const int maxTextW = overlay->w - 2 * 10 - badgeW - badgePad * 3;
+		if (maxW > maxTextW) maxW = maxTextW;
 		const int maxH = this->overlay->h -paddingBottom -line_height * 3;
 		SDL_Rect rect = {10 + badgeW, 0, 0, line_height};
 		achievement_surface.pos.x = rect.x - badgeW;
@@ -2439,8 +2591,12 @@ void GameMenu::showAchievementMessage(const std::string &line1Str, const std::st
 															overlay->format->Bmask, 
 															overlay->format->Amask);
 
-		if (achievement_surface.srf == NULL)
+		if (achievement_surface.srf == NULL){
+			SDL_FreeSurface(line1);
+			SDL_FreeSurface(line2);
+			SDL_FreeSurface(line3);
 			return;
+		}
 
 		// Fondo semitransparente: el alpha va escrito en los propios píxeles.
 		// El overlay es una textura ARGB que D3D compone sobre el juego usando
@@ -2484,14 +2640,17 @@ void GameMenu::showAchievementMessage(const std::string &line1Str, const std::st
 void GameMenu::processMessages() {
 	//Se anyaden mensajes recibidos desde achievements para el login
 	Achievements& ach = *Achievements::instance();
-	//EnterCriticalSection(&ach.m_csMessages);
-	while (!ach.messagesToInform.empty()){
-		// 1. Obtener el mensaje mas antiguo (el primero que entro)
-		showSystemMessage(ach.messagesToInform.front(), 3000);
-		// 2. Eliminarlo del deque de forma definitiva
-		ach.messagesToInform.pop_front();
+	//El hilo de red los anyade desde login_callback. Nos los llevamos con el candado cogido
+	//y los pintamos fuera, para no tenerlo mientras se dibuja el texto
+	std::deque<std::string> pendientes;
+	EnterCriticalSection(&ach.m_csMessages);
+	pendientes.swap(ach.messagesToInform);
+	LeaveCriticalSection(&ach.m_csMessages);
+
+	//Del mas antiguo al mas reciente
+	for (std::size_t i = 0; i < pendientes.size(); i++){
+		showSystemMessage(pendientes[i], 3000);
 	}
-	//LeaveCriticalSection(&ach.m_csMessages); // Liberamos el candado inmediatamente
 
     if (messages.empty()) return;
 
@@ -3090,15 +3249,18 @@ void GameMenu::checkDisplayOptions(){
 	}
 }
 
-void GameMenu::drawLoadingProgressBar(SDL_Surface*& screen, float progress) {
+void GameMenu::drawLoadingProgressBar(SDL_Surface*& screen, const t_progress &progressData) {
 	if (!screen) return;
+
+	float progress = progressData.progress;
+	SDL_Surface* copia = SDL_ConvertSurface(screen, screen->format, screen->flags);
 
 	// Clamp progress between 0.0 and 1.0
 	if (progress < 0.0f) progress = 0.0f;
 	if (progress > 1.0f) progress = 1.0f;
 
-	std::string titleMsg = LanguageManager::instance()->get("msg.loading") + "...";
-	TTF_Font* fontTitle  = Fonts::getFont(Fonts::FONTBIG);
+	std::string titleMsg = progressData.title.empty() ? LanguageManager::instance()->get("msg.loading") + "..." : progressData.title;
+	TTF_Font* fontTitle = Fonts::getFont(Fonts::FONTBIG);
 
 	// Define unified Warm Gold color palette mapped to the screen pixel format
 	SDL_PixelFormat* fmt              = screen->format;
@@ -3114,31 +3276,45 @@ void GameMenu::drawLoadingProgressBar(SDL_Surface*& screen, float progress) {
 	const Uint32 COLOR_BOX_FILL_GLOW   = SDL_MapRGB(fmt, 255, 250, 220); // Specular highlight line
 	const Uint32 COLOR_BOX_GOLD_TEXT   = SDL_MapRGB(fmt, 247, 221, 114); // Percentage text color
 
-	// 1. Measure title text dimensions
+	// 1. Measure text dimensions dynamically
 	int titleW = 0, titleH = 0;
 	Fonts::getSize(fontTitle, titleMsg, titleW, titleH);
 
-	// 2. Define unified layout proportions
+	int msgW = 0, msgH = 0;
+	TTF_Font* fontMsg = Fonts::getFont(Fonts::FONTSMALL);
+	if (!progressData.txt0.empty()) {
+		Fonts::getSize(fontMsg, progressData.txt0, msgW, msgH);
+	}
+
+	// 2. Define unified layout proportions separating padding/gaps from element heights
 	const int screenW        = screen->w;
 	const int screenH        = screen->h;
 	const int paddingX       = 30;
 	const int headerPaddingY = 10;
 	const int bodyPaddingY   = 18;
-	const int gapBetweenRows = 12;
-	const int percentRowH    = 18;
-	const int barH           = 20;
+	const int rowGap         = 10;
+	const int barH           = progressData.showProgress ? 20 : 0;
 
-	// Window width: 50% of the screen, expanding if title text is wider
+	const int percentScale   = 2;
+	const int percentRowH    = progressData.showProgress ? 8 * percentScale : 0; // Base glyph height (8px) * scale
+
+	// Window width: 50% of screen, expanding to fit the widest text (title or txt0)
 	int minBoxW = screenW / 2;
 	if (minBoxW < 380) minBoxW = 380;
 
-	int requiredTextW = titleW + (paddingX * 2);
-	int boxW = (requiredTextW > minBoxW) ? requiredTextW : minBoxW;
+	int maxTextW      = (titleW > msgW) ? titleW : msgW;
+	int requiredTextW = maxTextW + (paddingX * 2);
+	int boxW          = (requiredTextW > minBoxW) ? requiredTextW : minBoxW;
 	if (boxW > screenW - 40) boxW = screenW - 40;
 
+	// Calculate total height dynamically by stacking elements and gaps
 	int headerH = titleH + (headerPaddingY * 2);
-	int bodyH   = bodyPaddingY + percentRowH + gapBetweenRows + barH + bodyPaddingY;
-	int boxH    = headerH + bodyH;
+	int bodyH   = bodyPaddingY;
+	if (!progressData.txt0.empty()) {
+		bodyH += msgH + rowGap;
+	}
+	bodyH += percentRowH + rowGap + barH + bodyPaddingY;
+	int boxH = headerH + bodyH;
 
 	// Center the unified dialog on screen
 	int boxX = (screenW - boxW) / 2;
@@ -3160,7 +3336,7 @@ void GameMenu::drawLoadingProgressBar(SDL_Surface*& screen, float progress) {
 	SDL_Rect topHighlight = { static_cast<Sint16>(boxX), static_cast<Sint16>(boxY), static_cast<Uint16>(boxW), 2 };
 	SDL_FillRect(screen, &topHighlight, COLOR_BOX_HIGHLIGHT);
 
-	// 7. Main dialog body background (clears previous frame's bar and percentage cleanly)
+	// 7. Main dialog body background
 	SDL_Rect bodyRect = { static_cast<Sint16>(boxX), static_cast<Sint16>(boxY + headerH), static_cast<Uint16>(boxW), static_cast<Uint16>(bodyH) };
 	SDL_FillRect(screen, &bodyRect, COLOR_BOX_BODY_BG);
 
@@ -3171,146 +3347,76 @@ void GameMenu::drawLoadingProgressBar(SDL_Surface*& screen, float progress) {
 	// 9. Draw Header Title (centered inside the header)
 	int titleX = boxX + (boxW - titleW) / 2;
 	int titleY = boxY + headerPaddingY;
-	Fonts::drawTextCent(screen, fontTitle, titleMsg.c_str(), titleX, titleY, false, false, Constant::colors[clWhite].sdlColor, 0);
+	Fonts::drawText(screen, fontTitle, titleMsg.c_str(), titleX, titleY, Constant::colors[clWhite].sdlColor, 0);
 
-	// 10. Draw Percentage centered inside the body above the progress bar
-	int contentX = boxX + paddingX;
-	int contentW = boxW - (paddingX * 2);
-	int infoRowY = boxY + headerH + bodyPaddingY;
+	// Track vertical cursor inside the body so layout stays synced with calculated bodyH
+	int currentY = boxY + headerH + bodyPaddingY;
 
-	int percentVal = static_cast<int>(progress * 100.0f);
-	int percentX   = boxX + (boxW / 2);
-	PB_drawPercent(screen, percentVal, percentX, infoRowY + 8, 2, COLOR_BOX_GOLD_TEXT);
+	// 9.1 Draw optional message (txt0)
+	if (!progressData.txt0.empty()) {
+		int msgX = boxX + (boxW - msgW) / 2;
+		Fonts::drawText(screen, fontMsg, progressData.txt0.c_str(), static_cast<Sint16>(msgX), static_cast<Sint16>(currentY), Constant::colors[clWhite].sdlColor, 0);
+		currentY += msgH + rowGap;
+	}
 
-	// 11. Draw Progress Bar aligned with the inner margins of the dialog
-	int barX = contentX;
-	int barY = infoRowY + percentRowH + gapBetweenRows;
-	int barW = contentW;
+	if (progressData.showProgress){
+		// 10. Draw Percentage centered inside the body above the progress bar
+		int percentVal = static_cast<int>(progress * 100.0f);
+		int percentX   = boxX + (boxW / 2);
+		PB_drawPercent(screen, percentVal, percentX, currentY + (percentRowH / 2), percentScale, COLOR_BOX_GOLD_TEXT);
+		currentY += percentRowH + rowGap;
 
-	// Bar outer gold border (1px)
-	SDL_Rect barBorderRect = { static_cast<Sint16>(barX - 1), static_cast<Sint16>(barY - 1), static_cast<Uint16>(barW + 2), static_cast<Uint16>(barH + 2) };
-	SDL_FillRect(screen, &barBorderRect, COLOR_BOX_BORDER);
+		// 11. Draw Progress Bar aligned with the inner margins of the dialog
+		int barX = boxX + paddingX;
+		int barY = currentY;
+		int barW = boxW - (paddingX * 2);
 
-	// Bar dark recessed track
-	SDL_Rect trackRect = { static_cast<Sint16>(barX), static_cast<Sint16>(barY), static_cast<Uint16>(barW), static_cast<Uint16>(barH) };
-	SDL_FillRect(screen, &trackRect, COLOR_BOX_TRACK_BG);
+		// Bar outer gold border (1px)
+		SDL_Rect barBorderRect = { static_cast<Sint16>(barX - 1), static_cast<Sint16>(barY - 1), static_cast<Uint16>(barW + 2), static_cast<Uint16>(barH + 2) };
+		SDL_FillRect(screen, &barBorderRect, COLOR_BOX_BORDER);
 
-	// Bar inner top shadow
-	SDL_Rect innerShadowRect = { static_cast<Sint16>(barX), static_cast<Sint16>(barY), static_cast<Uint16>(barW), 3 };
-	SDL_FillRect(screen, &innerShadowRect, COLOR_BOX_TRACK_SHADE);
+		// Bar dark recessed track
+		SDL_Rect trackRect = { static_cast<Sint16>(barX), static_cast<Sint16>(barY), static_cast<Uint16>(barW), static_cast<Uint16>(barH) };
+		SDL_FillRect(screen, &trackRect, COLOR_BOX_TRACK_BG);
 
-	// Bar metallic gold fill
-	const int innerPad = 2;
-	const int maxFillW = barW - (innerPad * 2);
-	const int fillH    = barH - (innerPad * 2);
-	int fillW          = static_cast<int>(maxFillW * progress);
+		// Bar inner top shadow
+		SDL_Rect innerShadowRect = { static_cast<Sint16>(barX), static_cast<Sint16>(barY), static_cast<Uint16>(barW), 3 };
+		SDL_FillRect(screen, &innerShadowRect, COLOR_BOX_TRACK_SHADE);
 
-	if (fillW > 0) {
-		int fillX = barX + innerPad;
-		int fillY = barY + innerPad;
-		int halfH = fillH / 2;
+		// Bar metallic gold fill
+		const int innerPad = 2;
+		const int maxFillW = barW - (innerPad * 2);
+		const int fillH    = barH - (innerPad * 2);
+		int fillW          = static_cast<int>(maxFillW * progress);
 
-		SDL_Rect fillTopRect = { static_cast<Sint16>(fillX), static_cast<Sint16>(fillY), static_cast<Uint16>(fillW), static_cast<Uint16>(halfH) };
-		SDL_FillRect(screen, &fillTopRect, COLOR_BOX_FILL_TOP);
+		if (fillW > 0) {
+			int fillX = barX + innerPad;
+			int fillY = barY + innerPad;
+			int halfH = fillH / 2;
 
-		SDL_Rect fillBotRect = { static_cast<Sint16>(fillX), static_cast<Sint16>(fillY + halfH), static_cast<Uint16>(fillW), static_cast<Uint16>(fillH - halfH) };
-		SDL_FillRect(screen, &fillBotRect, COLOR_BOX_FILL_BOT);
+			SDL_Rect fillTopRect = { static_cast<Sint16>(fillX), static_cast<Sint16>(fillY), static_cast<Uint16>(fillW), static_cast<Uint16>(halfH) };
+			SDL_FillRect(screen, &fillTopRect, COLOR_BOX_FILL_TOP);
 
-		SDL_Rect glowLineRect = { static_cast<Sint16>(fillX), static_cast<Sint16>(fillY), static_cast<Uint16>(fillW), 1 };
-		SDL_FillRect(screen, &glowLineRect, COLOR_BOX_FILL_GLOW);
+			SDL_Rect fillBotRect = { static_cast<Sint16>(fillX), static_cast<Sint16>(fillY + halfH), static_cast<Uint16>(fillW), static_cast<Uint16>(fillH - halfH) };
+			SDL_FillRect(screen, &fillBotRect, COLOR_BOX_FILL_BOT);
+
+			SDL_Rect glowLineRect = { static_cast<Sint16>(fillX), static_cast<Sint16>(fillY), static_cast<Uint16>(fillW), 1 };
+			SDL_FillRect(screen, &glowLineRect, COLOR_BOX_FILL_GLOW);
+		}
 	}
 
 	salviaFlip(gameScreen);
+	// Restore the overlay to avoid darkening the scene in subsequent messages
+	SDL_BlitSurface(copia, NULL, screen, NULL);
+	SDL_FreeSurface(copia);
 }
 
 
+
 void GameMenu::showMessageBox(const std::string& titleMsg, const std::string& gameMsg){
-	TTF_Font* fontMsg   = Fonts::getFont(Fonts::FONTSMALL);
-	TTF_Font* fontTitle = Fonts::getFont(Fonts::FONTBIG); 
-
-	// Define color constants mapped to the overlay pixel format (Warm Gold theme)
-	SDL_PixelFormat* fmt        = overlay->format;
-	const Uint32 COLOR_BOX_SHADOW    = SDL_MapRGB(fmt, 12, 10, 8);
-	const Uint32 COLOR_BOX_BORDER    = SDL_MapRGB(fmt, 247, 221, 114); // Base gold accent
-	const Uint32 COLOR_BOX_HEADER_BG = SDL_MapRGB(fmt, 115, 96, 36);   // Deep warm bronze/gold
-	const Uint32 COLOR_BOX_HIGHLIGHT = SDL_MapRGB(fmt, 255, 242, 180); // Bright pale gold highlight
-	const Uint32 COLOR_BOX_BODY_BG   = SDL_MapRGB(fmt, 30, 27, 22);    // Dark warm charcoal
-
-	// 1. Calculate text dimensions using Fonts::getSize
-	int titleW = 0, titleH = 0;
-	int gameW = 0, gameH = 0;
-	Fonts::getSize(fontTitle, titleMsg, titleW, titleH);
-	Fonts::getSize(fontMsg, gameMsg, gameW, gameH);
-
-	// 2. Define margins and calculate window dimensions
-	int paddingX = 40;
-	int headerPaddingY = 10;
-	int bodyPaddingY = 24;
-
-	int headerH = titleH + (headerPaddingY * 2);
-	int bodyH   = gameH + (bodyPaddingY * 2);
-
-	int maxTextW = (titleW > gameW) ? titleW : gameW;
-	int boxW = maxTextW + (paddingX * 2);
-	int boxH = headerH + bodyH;
-
-	int screenW = overlay->w;
-	int screenH = overlay->h;
-
-	// Enforce minimum and maximum width to keep the dialog proportional
-	if (boxW < 340) boxW = 340;
-	if (boxW > screenW - 40) boxW = screenW - 40;
-
-	// Absolute coordinates for centering the dialog on screen
-	int boxX = (screenW - boxW) / 2;
-	int boxY = (screenH - boxH) / 2;
-
-#ifndef LIBRETRO_DYNAMIC
-	fillOverlay(clBackground);
-#endif
-
-	// 3. Dim the background (modal overlay effect)
-	SDL_Surface* dimSurface = SDL_CreateRGBSurface(SDL_SWSURFACE, screenW, screenH, 32, 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000);
-	if (dimSurface) {
-		SDL_FillRect(dimSurface, NULL, SDL_MapRGBA(dimSurface->format, 0, 0, 0, 165));
-		SDL_BlitSurface(dimSurface, NULL, overlay, NULL);
-		SDL_FreeSurface(dimSurface);
-	}
-
-	// 4. Drop shadow
-	SDL_Rect shadowRect = { static_cast<Sint16>(boxX + 6), static_cast<Sint16>(boxY + 6), static_cast<Uint16>(boxW), static_cast<Uint16>(boxH) };
-	SDL_FillRect(overlay, &shadowRect, COLOR_BOX_SHADOW);
-
-	// 5. Outer accent border
-	SDL_Rect borderRect = { static_cast<Sint16>(boxX - 2), static_cast<Sint16>(boxY - 2), static_cast<Uint16>(boxW + 4), static_cast<Uint16>(boxH + 4) };
-	SDL_FillRect(overlay, &borderRect, COLOR_BOX_BORDER);
-
-	// 6. Header background (top title bar)
-	SDL_Rect headerRect = { static_cast<Sint16>(boxX), static_cast<Sint16>(boxY), static_cast<Uint16>(boxW), static_cast<Uint16>(headerH) };
-	SDL_FillRect(overlay, &headerRect, COLOR_BOX_HEADER_BG);
-
-	// 7. Subtle top edge highlight for 3D depth
-	SDL_Rect topHighlight = { static_cast<Sint16>(boxX), static_cast<Sint16>(boxY), static_cast<Uint16>(boxW), 2 };
-	SDL_FillRect(overlay, &topHighlight, COLOR_BOX_HIGHLIGHT);
-
-	// 8. Main dialog body background
-	SDL_Rect bodyRect = { static_cast<Sint16>(boxX), static_cast<Sint16>(boxY + headerH), static_cast<Uint16>(boxW), static_cast<Uint16>(bodyH) };
-	SDL_FillRect(overlay, &bodyRect, COLOR_BOX_BODY_BG);
-
-	// 9. Divider line between header and body
-	SDL_Rect dividerRect = { static_cast<Sint16>(boxX), static_cast<Sint16>(boxY + headerH), static_cast<Uint16>(boxW), 1 };
-	SDL_FillRect(overlay, &dividerRect, COLOR_BOX_BORDER);
-
-	// 10. Draw text using exact absolute coordinates (centx = false, centy = false)
-	// Title centered horizontally inside the header
-	int titleX = boxX + (boxW - titleW) / 2;
-	int titleY = boxY + headerPaddingY;
-	Fonts::drawTextCent(overlay, fontTitle, titleMsg.c_str(), titleX, titleY, false, false, Constant::colors[clWhite].sdlColor, 0);
-
-	// Game title centered horizontally inside the body
-	int gameX = boxX + (boxW - gameW) / 2;
-	int gameY = boxY + headerH + bodyPaddingY;
-	Fonts::drawTextCent(overlay, fontMsg, gameMsg.c_str(), gameX, gameY, false, false, Constant::colors[clWhite].sdlColor, 0);
-
-	salviaFlip(gameScreen);
+	t_progress progressData;
+	progressData.title = titleMsg;
+	progressData.txt0  = gameMsg;
+	progressData.showProgress = false;
+	drawLoadingProgressBar(overlay, progressData);
 }

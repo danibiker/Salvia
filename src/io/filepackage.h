@@ -20,6 +20,8 @@ public:
 
     bool Pack(const std::string& sourceDir, const std::string& outputFile);
     bool Load(const std::string& packageFile);
+    // Olvida el paquete cargado: a partir de aqui GetFile/GetFileText no encuentran nada.
+    void Clear();
 
     const unsigned char* GetFile(const std::string& fileName, std::size_t& outSize);
     bool AddFileToDisk(const std::string& fileName, const unsigned char* data, std::size_t dataSize, const std::string& text = "");
