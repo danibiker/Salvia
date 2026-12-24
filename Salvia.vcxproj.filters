@@ -541,6 +541,9 @@
     <ClInclude Include="src\cheats\cheatlocator.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="resource.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <None Include="DistroWin\assets\i18n\en.ini">
@@ -549,5 +552,9 @@
     <None Include="DistroWin\assets\i18n\es.ini">
       <Filter>i18n</Filter>
     </None>
+    <None Include="salvia_logo.ico" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="Salvia.rc" />
   </ItemGroup>
 </Project>

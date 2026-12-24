@@ -86,7 +86,7 @@ void ListMenu::clear(){
 }
 
 void ListMenu::clearCache(){
-	for (int i=0; i < filteredGames.size(); i++){
+	for (std::size_t i=0; i < filteredGames.size(); i++){
 		auto& game = filteredGames[i];
 		SDL_FreeSurface(game->cache);
 		game->cache = NULL;

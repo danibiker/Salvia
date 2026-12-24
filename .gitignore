@@ -44,6 +44,7 @@
 *.suo
 *.opensdf
 
+tests/**
 build/**
 DistroWin/**
 Distro360/**

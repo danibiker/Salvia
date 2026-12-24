@@ -1805,7 +1805,7 @@
     <OutDir>$(BUILD_DIR)</OutDir>
     <IntDir>$(BUILD_DIR)</IntDir>
     <OutputFile>$(OutDir)$(TargetName)$(TargetExt)</OutputFile>
-    <ImageXexOutput>$(OutDir)salvia$(ImageExt)</ImageXexOutput>
+    <ImageXexOutput>$(OutDir)$(EMU_LIB_DEFAULT)$(ImageExt)</ImageXexOutput>
     <RemoteRoot>usb0:\$(SolutionName)</RemoteRoot>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release_x68k|Xbox 360'">
@@ -2326,7 +2326,7 @@
     <LinkIncremental>false</LinkIncremental>
     <OutDir>$(BUILD_DIR)</OutDir>
     <IntDir>$(BUILD_DIR)</IntDir>
-    <TargetName>salvia</TargetName>
+    <TargetName>$(SolutionName)</TargetName>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release_x68k|Win32'">
     <LinkIncremental>false</LinkIncremental>
@@ -4513,7 +4513,7 @@
       <MinimalRebuild>false</MinimalRebuild>
       <BufferSecurityCheck>false</BufferSecurityCheck>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
-      <PreprocessorDefinitions>_XBOX;EMU_LIB_NAME="salvia";$(COMMON_PREPROCESSOR_RELEASE);LIBRETRO_DYNAMIC;HAVE_CHD</PreprocessorDefinitions>
+      <PreprocessorDefinitions>_XBOX;EMU_LIB_NAME="$(EMU_LIB_DEFAULT)";$(COMMON_PREPROCESSOR_RELEASE);LIBRETRO_DYNAMIC;HAVE_CHD</PreprocessorDefinitions>
       <CallAttributedProfiling>Disabled</CallAttributedProfiling>
       <AdditionalIncludeDirectories>$(ADDITIONAL_INCLUDE_DIRS_XBOX);NO_LIBRETRO_LIB</AdditionalIncludeDirectories>
       <UndefinePreprocessorDefinitions>_DEBUG</UndefinePreprocessorDefinitions>
@@ -8676,6 +8676,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="libs\rcheevos\include\rc_consoles.h" />
+    <ClInclude Include="resource.h" />
     <ClInclude Include="src\audio\audiobuffer.h" />
     <ClInclude Include="src\audio\audiorate.h" />
     <ClInclude Include="src\audio\audioout.h" />
@@ -8759,6 +8760,10 @@
   <ItemGroup>
     <None Include="DistroWin\assets\i18n\en.ini" />
     <None Include="DistroWin\assets\i18n\es.ini" />
+    <None Include="salvia_logo.ico" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Platform)' == 'Win32'">
+    <ResourceCompile Include="Salvia.rc" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Target Name="DeployToHardDrive" Condition="'$(Platform)' == 'Xbox 360'">

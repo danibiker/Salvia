@@ -41,11 +41,6 @@ GameMenu::GameMenu(CfgLoader *cfgLoader) : m_csInited(false)
 		/* Sin video no se puede seguir: overlay y las fuentes no existen. Se avisa
 		 * y se sale, en vez de reventar mas abajo al usarlos. */
 		LOG_ERROR("No se ha podido iniciar el video. Saliendo...");
-		#ifdef WIN
-			MessageBoxA(NULL, "Salvia could not start the video output.\n\n"
-				"A graphics card with Direct3D 9 and Shader Model 3.0 support is required.", 
-				"Salvia", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
-		#endif
 		exit(1);
 	}
 
