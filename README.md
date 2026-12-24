@@ -186,13 +186,15 @@ Then you can switch a game as a favorite pressing R3
 <img width="1279" height="724" alt="image" src="https://github.com/user-attachments/assets/ff725521-818a-4ec8-85aa-28a5a448d721" />
 
 To filter by favorite, you can do it thanks to the filter option with the L3 button 
+
 <img width="639" height="376" alt="image" src="https://github.com/user-attachments/assets/113d59cd-8ed4-4262-bcab-51c7f23cc6e1" />
 
+> **IMPORTANT NOTE**: If you add a new game while the database option is active, it will not show up in the list until you rescan via **Options > Emulation > Update games database**
+
 ### History
-Every time that a game is loaded, an entry will be created in the History Menu. You can access it through the main Options page. Each entry will launch the corresponding game whereas each of the core, when selected, will remove all the entries associated.
+Whenever a game is loaded, an entry is created in the History Menu, which can be accessed via the main Options page. Selecting a game entry will launch it, whereas selecting a core will clear all entries associated with it.
 
 <img width="422" height="360" alt="image" src="https://github.com/user-attachments/assets/c67ed91a-aa80-48fb-8d91-11019ce801a7" />
-
 
 ### Rewind
 To enable rewind, for each system, it's needed to activate the option in Options > Emulation > System Advanced Settings > [System] > Enable rewind
