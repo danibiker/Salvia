@@ -20,7 +20,7 @@ I had grown weary of juggling a multitude of different emulators, each requiring
 * Image and description **scraper** from screenscraper.fr
 * **F.A.Q and Walktrough** viewer from gamefaqs.gamespot.com
 * **Bios anb sbi** files downloader for each core
-* **Fast forward**
+* **Fast forward and Rewind**
 * **Navigate zipped files** and load contained games directly (they need to have a symbol @ as the first letter to be opened. Search "htgdb-gamepacks" in archive.org and you will thank me XD)
 * **Disc control** to change disks on PSX, SegaCD, PC Engine CD and multi-disk Commodore 64 / Amiga / Atari 
 * **Bios Boot** (To organize PSX memory card savegames)
@@ -34,10 +34,13 @@ I had grown weary of juggling a multitude of different emulators, each requiring
 * **Per-core** libretro configuration
 * **Background music** for each system
 * **Menu Languages**: Spanish, English, Italian, French, German, Portuguese, Polish, Russian, Swedish, Turkish, Norwegian, Dutch, Japanese, Korean, Traditional Chinese, Simplified Chinese
+* Favorites and History
 
 ## Emulators
 Salvia provides the following emulators from the latests releases:
 
+* Sega Saturn
+  - yabasanshiro
 * Megadrive/Genesis/Sega CD/Master System/Game Gear/SG-1000
   - genesis-plus-gx
   - picodrive
@@ -160,6 +163,7 @@ Usb0:\Roms
 ├── prboom\              (Doom Engine --> wad)
 ├── psx\                 (Play Station 1 --> iso chd bin cue m3u img mdf pbp cbn)
 ├── quake\               (Quake 1 Engine -> pak)
+├── saturn\              (Saturn --> iso bin cue m3u chd)
 ├── scummvm\             (SCUMMVM --> scummvm svm)
 ├── sega32x\             (Sega 32x --> 32x zip)
 ├── sms\                 (Master System/SG-1000 --> sms bms sg zip)
@@ -173,6 +177,27 @@ Usb0:\Roms
 To change this paths, you can manually modify the **roms_path** field within the main configuration file (salvia.cfg). Alternatively, this can be adjusted via the in-game menu: Options > Emulation > Roms Main Directory. This property now defines the parent directory for all emulator ROMs. Notably, if configured as usb:\YOUR_ROMS_DIR, the system will dynamically detect the correct USB port, eliminating the need to specify Usb0 or Usb1. To load games from the internal hard disk you must use Hdd:\YOUR_ROMS_DIR
 
 <img width="1275" height="301" alt="image" src="https://github.com/user-attachments/assets/8272f1bb-9f65-4e78-aba9-409f8715476c" />
+
+### Favorites
+To enable favorites for each system, it's needed to activate the option to enable the database in Options > Emulation > System Advanced Settings > [System] > Enable database (favorites)
+
+Then you can switch a game as a favorite pressing R3
+
+<img width="1279" height="724" alt="image" src="https://github.com/user-attachments/assets/ff725521-818a-4ec8-85aa-28a5a448d721" />
+
+To filter by favorite, you can do it thanks to the filter option with the L3 button 
+<img width="639" height="376" alt="image" src="https://github.com/user-attachments/assets/113d59cd-8ed4-4262-bcab-51c7f23cc6e1" />
+
+### History
+Every time that a game is loaded, an entry will be created in the History Menu. You can access it through the main Options page. Each entry will launch the corresponding game whereas each of the core, when selected, will remove all the entries associated.
+
+<img width="422" height="360" alt="image" src="https://github.com/user-attachments/assets/c67ed91a-aa80-48fb-8d91-11019ce801a7" />
+
+
+### Rewind
+To enable rewind, for each system, it's needed to activate the option in Options > Emulation > System Advanced Settings > [System] > Enable rewind
+
+Take into consideration that this option is quite resource intensive, so you can experience slowdowns in the most demanding cores
 
 ### Mouse support in XBOX 360
 To enable mouse support, it's mandatory for your console to have the last kernel available 17559, and a DashLaunch plugin must be installed. Inside the salvia-360.zip archive you downloaded previously, you will find a "plugins" directory with a file named hidmouse.xex. Copy that file to the internal hdd of your console or whatever you want, open the dashlaunch utility and add it into the plugins section. 
